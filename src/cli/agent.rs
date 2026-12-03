@@ -26,12 +26,23 @@ use std::os::unix::process::CommandExt as _;
 /// value is only reached when `exec` itself fails (e.g. `claude` not on PATH).
 #[must_use]
 pub fn run(args: &[String]) -> i32 {
+    exec_program("claude", &[], args)
+}
+
+/// Clear the terminal, then exec `program` with `pre` and then `args`.
+///
+/// `pre` is the launcher's own options (e.g. pi's `--extension <path>`), placed
+/// before the caller's arguments. On Unix this never returns on success (the
+/// process is replaced); the return value is only reached when `exec` itself
+/// fails (e.g. the program is not on PATH).
+#[must_use]
+pub fn exec_program(program: &str, pre: &[String], args: &[String]) -> i32 {
     // Same full clear the app's own launch emits, written straight to the PTY.
     print!("\x1b[3J\x1b[H\x1b[2J");
     let _ = std::io::stdout().flush();
 
-    let mut cmd = std::process::Command::new("claude");
-    cmd.args(args);
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(pre).args(args);
     // Proctitle for `ps`/`top -H`, when the launcher set it. argv[0] override is
     // Unix-only; harmless to skip elsewhere.
     #[cfg(unix)]
@@ -43,7 +54,7 @@ pub fn run(args: &[String]) -> i32 {
     {
         // Replaces the process image; only returns on failure.
         let err = cmd.exec();
-        eprintln!("tab-atelier claude: could not exec `claude` (is it on PATH?): {err}");
+        eprintln!("tab-atelier {program}: could not exec `{program}` (is it on PATH?): {err}");
         127
     }
     #[cfg(not(unix))]
@@ -51,7 +62,7 @@ pub fn run(args: &[String]) -> i32 {
         match cmd.status() {
             Ok(status) => status.code().unwrap_or(1),
             Err(e) => {
-                eprintln!("tab-atelier claude: could not run `claude`: {e}");
+                eprintln!("tab-atelier {program}: could not run `{program}`: {e}");
                 127
             }
         }

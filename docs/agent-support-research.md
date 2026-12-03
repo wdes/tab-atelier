@@ -168,6 +168,25 @@ peut donc déclarer kind, session, état et libellé **sans modifier tab-atelier
 C'est le chemin le plus court pour les points 1 et 3 — et il ne coûte que le
 lancement de codex via ce wrapper.
 
+## 6ter. pi (checked 2026-12-03)
+
+pi is the **simplest** of the four, because it exposes a full JS extension API
+(`pi.on(...)`): no need to discover a session by reading files, since the
+extension is handed `ctx.sessionManager.getSessionId()` and the turn events
+(`agent_settled`, `tool_execution_start`, ...).
+
+Two differences from Claude, both handled in `assets/pi-extension.js`:
+
+- **no system-wide hook file** (there is no `/etc/claude-code` equivalent): the
+  extension is passed on the command line by `tab-atelier pi`;
+- **`ANTHROPIC_BASE_URL` is ignored** by pi (verified: without the extension the
+  request goes to `api.anthropic.com`), whereas Claude honours it natively. The
+  extension registers the `anthropic` provider with that `baseUrl`.
+
+Everything else (the `set-status` channel, `tab-atelier brief`, the `--session`
+resume) reuses what already exists, with no new server route. See
+[pi.md](pi.md).
+
 ## 7. Reproduire ces constats
 
 ```bash

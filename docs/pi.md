@@ -1,0 +1,94 @@
+# pi in a tab
+
+[pi](https://pi.codes) is a terminal coding agent, like Claude Code and codex.
+tab-atelier supports it as a first-class agent tab: the LED, the hover label,
+the notification dot and `--session` auto-resume all work, and pi can reach the
+relay or `tab-atelier-proxy` even when the tab's internet is off.
+
+Launch it with:
+
+```sh
+tab-atelier pi              # or: tab-atelier pi --session <id> to resume
+```
+
+and pick **Agent-only mode: pi** (`tab-atelier agent-only pi`) to have every
+new tab do that.
+
+## Why a launcher rather than hooks
+
+The other agents each have somewhere to put a hook on disk:
+
+| agent | how it gets wired |
+|---|---|
+| `claude` | `/etc/claude-code/managed-settings.json`, installed by the deb |
+| `catbus` | the `catbus-agent` binary itself is the integration |
+| `codex` | `scripts/codex-agent.sh`, plus rollout-file discovery |
+| `pi` | `tab-atelier pi`, which passes `--extension /usr/share/tab-atelier/pi-extension.js` |
+
+pi has no system-wide hook file and no `ANTHROPIC_BASE_URL` support, so both
+halves live in one extension we ship and hand to pi on the command line. Bare
+`pi` therefore runs without any of this — deliberately: tab-atelier only
+redirects the traffic of an agent it launched itself.
+
+## What the extension does
+
+`assets/pi-extension.js` is the whole bridge. Status reporting is gated on the
+tab environment and the gateway half only does anything when
+`ANTHROPIC_BASE_URL` is set, so it is safe to `--extension` anywhere.
+
+**Status hooks.** Over the same `set-status` / `set-context` channel Claude's
+hooks use (binary from `TAB_ATELIER_BIN`, so both editions work):
+
+| pi event | reports |
+|---|---|
+| `session_start` | `thinking`, `--kind pi`, `--session <id>` (the resume token) |
+| `input` (interactive) | `thinking`, and the prompt as the hover label |
+| `tool_execution_start` | `thinking --label <tool>` |
+| `tool_execution_end` | `thinking` (label cleared) |
+| `agent_settled` | `waiting` — the turn ended, the tab is yours |
+| `ui_prompt_start` / `ui_prompt_end` | `waiting` while a dialog blocks, `thinking` after |
+| `session_shutdown` | `idle --label __clear__`, label cleared |
+
+The brief (`tab-atelier brief`, the same text the Claude `SessionStart` hook
+injects) is added once per process as a stable system-prompt section named
+`tab-atelier` — the pi-shaped equivalent of a hook's `additionalContext`. It is
+stable text, so it stays inside pi's cache prefix instead of costing a re-read
+every turn. `TAB_ATELIER_NO_BRIEF=1` opts out, exactly as it does for Claude.
+
+**Gateway.** Claude honours `ANTHROPIC_BASE_URL` natively; pi does not. When
+that variable is set, the extension registers the built-in `anthropic` provider
+with that `baseUrl`, keeping pi's model catalog, and pins the credential to
+`ANTHROPIC_API_KEY` when one is present so a stored pi login cannot race ahead
+of the relay token.
+
+That single mechanism covers both paths, because both are just that variable:
+
+```sh
+# relay mode: every tab already gets these, so pi needs nothing extra
+tab-atelier relay on
+
+# tab-atelier-proxy, per tab
+tab-atelier env set ANTHROPIC_BASE_URL https://proxy.example.com/anthropic
+tab-atelier env set ANTHROPIC_API_KEY  tap_xxxxxxxx
+```
+
+Both accept `x-api-key`, which is what pi sends. The proxy's tool policy still
+applies — a whitelist that does not know pi's tool names strips them before the
+model sees them (see [docs/proxy-tools.md](proxy-tools.md)).
+
+## Resuming
+
+The extension reports pi's session id on `session_start`, so a saved tab has
+`agent_kind = "pi"` and `agent_session_id = <uuid>` in `tabs.json`, and comes
+back as `tab-atelier pi --session <uuid>`. It goes through the launcher, not
+bare `pi`, so the restored tab keeps its hooks and can be resumed again. A
+session in a custom `--session-dir` is not covered: only the id is reported.
+
+## Debugging
+
+- `tab-atelier pi` warns on stderr and still starts pi if the asset is missing.
+- `TAB_ATELIER_PI_EXTENSION=/path/to/pi-extension.js tab-atelier pi` overrides
+  the asset (handy when editing it).
+- The model catalog is untouched: only the endpoint changes. To see which
+  endpoint pi actually calls, point `ANTHROPIC_BASE_URL` at a local listener
+  and watch it get hit.

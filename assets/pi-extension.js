@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * tab-atelier bridge for the pi coding agent.
+ *
+ * Installed at /usr/share/tab-atelier/pi-extension.js and passed with
+ * `--extension` by the `tab-atelier pi` launcher (src/cli/pi.rs). It does two
+ * jobs, and the status half stays inert outside a tab-atelier tab:
+ *
+ *  - status hooks. pi reports thinking/waiting, its session id and the
+ *    submitted prompt over the same `set-status`/`set-context` channel
+ *    Claude's hooks use, so a pi tab gets the LED, the hover label and
+ *    `--session` auto-resume exactly like a claude tab. The agent brief is
+ *    added as a stable system-prompt section, the pi-shaped equivalent of the
+ *    `additionalContext` a Claude SessionStart hook returns.
+ *  - gateway. When `ANTHROPIC_BASE_URL` is set — relay mode exports it in
+ *    every tab, and a per-tab env can point it at tab-atelier-proxy — pi's
+ *    built-in `anthropic` provider is redirected there with the key that
+ *    gateway expects. Claude honours that variable natively; pi does not.
+ *
+ * Everything here is best effort: a missing CLI or a dead daemon must never
+ * disturb the agent, so every failure is swallowed.
+ */
+
+const IN_TAB = Boolean(process.env._TAB_ID);
+
+/** Same opt-out `claude-hook` honours: unset/empty/`0` means "do brief". */
+function briefAllowed() {
+  const optOut = (process.env.TAB_ATELIER_NO_BRIEF ?? "").trim();
+  return !(optOut && optOut !== "0");
+}
+
+/** The daemon's own binary first, then the two package names as fallbacks. */
+const BIN_CANDIDATES = [
+  process.env.TAB_ATELIER_BIN,
+  "tab-atelier",
+  "tab-atelier-headless",
+].filter(Boolean);
+
+/** The prompt label tab-atelier shows on hover; skips what claude-hook skips. */
+function contextLabel(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return null;
+  // Slash commands, flag shims and synthetic wrapper prompts (`<command-name>`)
+  // are not what the user wrote.
+  if (trimmed.startsWith("-") || trimmed.startsWith("/") || trimmed.startsWith("<")) {
+    return null;
+  }
+  return trimmed.slice(0, 200);
+}
+
+export default function tabAtelier(pi) {
+  const baseUrl = (process.env.ANTHROPIC_BASE_URL ?? "").trim();
+  if (baseUrl) {
+    const apiKey = (process.env.ANTHROPIC_API_KEY ?? "").trim();
+    try {
+      // The built-in provider keeps its model catalog; only the endpoint (and,
+      // when relay mode gave us one, the key) changes. Pinning the key also
+      // stops a stored pi login from racing ahead of the relay token.
+      const config = apiKey ? { baseUrl, apiKey: "$ANTHROPIC_API_KEY" } : { baseUrl };
+      pi.registerProvider("anthropic", config);
+    } catch {
+      // An older pi without registerProvider still gets the status hooks.
+    }
+  }
+
+  if (!IN_TAB) return;
+
+  // Resolved lazily: the first name that actually spawns wins and is reused, so
+  // a stale TAB_ATELIER_BIN falls back instead of silently losing the hooks.
+  // (`pi.exec` does not reject on a missing binary — it resolves code 1 with an
+  // ENOENT on stderr — so that is what a spawn failure looks like here.)
+  let bin = null;
+  let binProbe = null;
+  let session = "";
+  let brief = null;
+
+  function spawnFailed(result) {
+    return result?.code !== 0 && /ENOENT/.test(result?.stderr ?? "");
+  }
+
+  // Resolved once, lazily, so that concurrent hooks cannot race ahead of each
+  // other: the first name that actually spawns wins and is reused.
+  function resolveBin() {
+    binProbe ??= (async () => {
+      for (const name of BIN_CANDIDATES) {
+        try {
+          if (!spawnFailed(await pi.exec(name, ["--help"], { timeout: 10_000 }))) {
+            return name;
+          }
+        } catch {
+          // not this one
+        }
+      }
+      return null;
+    })();
+    return binProbe;
+  }
+
+  async function run(args) {
+    bin ??= await resolveBin();
+    if (!bin) return null;
+    return pi.exec(bin, args, { timeout: 10_000 });
+  }
+
+  /** Fire and forget: status reporting must never delay the agent loop. */
+  function fire(args) {
+    try {
+      run(args).catch(() => {});
+    } catch {
+      // best effort only
+    }
+  }
+
+  function status(state, extra = []) {
+    fire([
+      "set-status",
+      state,
+      "--kind",
+      "pi",
+      ...(session ? ["--session", session] : []),
+      ...extra,
+    ]);
+  }
+
+  function refreshSession(ctx) {
+    try {
+      session = ctx.sessionManager.getSessionId() || session;
+    } catch {
+      // an older pi without the accessor: no resume token, status still works
+    }
+  }
+
+  pi.on("session_start", async (_event, ctx) => {
+    refreshSession(ctx);
+    brief = null;
+    status("thinking");
+    if (!briefAllowed()) return;
+    try {
+      const result = await run(["brief"]);
+      if (result?.code === 0 && result.stdout) brief = result.stdout;
+    } catch {
+      // no brief is a missing nicety, not a failure
+    }
+  });
+
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!brief) return;
+    refreshSession(ctx);
+    try {
+      // A named, stable section: pi patches the system prompt once and keeps
+      // the cache prefix intact across turns.
+      event.systemPromptOptions.sections = {
+        ...(event.systemPromptOptions.sections ?? {}),
+        "tab-atelier": brief,
+      };
+    } catch {
+      // no system prompt to shape in this mode
+    }
+  });
+
+  pi.on("input", async (event, ctx) => {
+    if (event.source !== "interactive") return;
+    refreshSession(ctx);
+    status("thinking");
+    const label = contextLabel(event.text);
+    if (label) fire(["set-context", label]);
+  });
+
+  pi.on("tool_execution_start", async (event) => {
+    status("thinking", ["--label", event.toolName]);
+  });
+
+  pi.on("tool_execution_end", async () => {
+    status("thinking");
+  });
+
+  // The turn is over: pi is back at the prompt, waiting for the user.
+  pi.on("agent_settled", async () => {
+    status("waiting");
+  });
+
+  // A dialog/confirm is blocking on the user — that is "waiting", not work.
+  pi.on("ui_prompt_start", async () => {
+    status("waiting");
+  });
+
+  pi.on("ui_prompt_end", async () => {
+    status("thinking");
+  });
+
+  pi.on("session_shutdown", async () => {
+    // The tab outlives the agent: clear both the LED and the hover label.
+    status("idle", ["--label", "__clear__"]);
+    fire(["set-context", "--clear"]);
+  });
+}

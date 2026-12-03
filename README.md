@@ -73,6 +73,7 @@ Always pass `-p tab-atelier` — a bare `cargo deb` in this workspace can packag
 | `/usr/share/icons/hicolor/scalable/apps/tab-atelier.svg` | `0644` | App icon (scalable SVG, via the `Icon=tab-atelier` line in the .desktop) |
 | `/usr/share/icons/hicolor/{16,24,32,48,64,128,256}x…/apps/tab-atelier.png` | `0644` | Rasterized PNG icon fallbacks (KDE/Plasma often won't render an SVG-only app icon) |
 | `/usr/share/tab-atelier/pets/` | `0644` | Screen-mate pet sprite sheets (`*.png`) + animations (`*.xml`) |
+| `/usr/share/tab-atelier/pi-extension.js` | `0644` | The pi bridge the `tab-atelier pi` launcher passes with `--extension` (status hooks + gateway routing; see [docs/pi.md](docs/pi.md)) |
 | `/usr/share/doc/tab-atelier/` | `0644` | `README.md`, `LICENSE`, `copyright`, `openapi.yaml` |
 
 **`conffiles` (per [debian-policy §10.7.2](https://www.debian.org/doc/debian-policy/ch-files.html#behavior)):** two — `/etc/tab-atelier/preferences.json` and `/etc/claude-code/managed-settings.json` (declared in `Cargo.toml`'s `conf-files`). dpkg tracks these across upgrades and prompts before clobbering local edits, the policy-correct way. All **per-user** state — tab list, scrollback, uptime, energy, preferences, single-instance lock — still lives under the user's `$XDG_CONFIG_HOME` / `$XDG_STATE_HOME` (see [State](#state) below), untouched by dpkg.
@@ -110,7 +111,7 @@ Always pass `-p tab-atelier` — a bare `cargo deb` in this workspace can packag
 - Language (English, French)
 - Configurable toggle hotkeys (press any key to register, applied immediately)
 - Configurable browser and code editor for opening links
-- **Agent-only mode** (right-click → *Agent-only mode: Claude* or *Agent-only mode: catbus*): forces every new tab to launch that agent — `claude` in `auto` mode, or `catbus-agent`; right-click → *New bash tab* cancels it and drops back to a shell. Also settable at launch with `--agent-only claude|catbus`, or live on a running instance with `tab-atelier agent-only claude|catbus|off`. Stored as `agent_only` in `preferences.json`; an older `claude_only: true` is read as `claude`.
+- **Agent-only mode** (right-click > *Agent-only mode: Claude*, *catbus* or *pi*): forces every new tab to launch that agent - `claude` in `auto` mode, `catbus-agent`, or `tab-atelier pi` (pi only gets its status hooks, resume and gateway routing through our launcher); right-click > *New bash tab* cancels it and drops back to a shell. Also settable at launch with `--agent-only claude|catbus|pi`, or live on a running instance with `tab-atelier agent-only claude|catbus|pi|off`. Stored as `agent_only` in `preferences.json`; an older `claude_only: true` is read as `claude`.
 
 **Monitoring**
 - Per-tab CPU usage, power draw (watts), energy consumption (Wh), and uptime
@@ -694,13 +695,18 @@ When a tab carries both `agent_kind` and `agent_session_id` in `tabs.json`, the 
 | `catbus` | `catbus-agent --resume <uuid>` (plus ` --plan` if the agent was in plan mode at save time) |
 | `claude` | `claude --resume <uuid>` |
 | `codex` | `codex resume <uuid>` |
+| `pi` | `tab-atelier pi --session <uuid>` |
 | anything else | no-op |
 
 The shape differs per CLI: Claude takes a `--resume` **flag**, codex a `resume`
-**subcommand**. Codex has no hook wired on this machine, so `agent_session_id` is
-discovered by matching the tab's working directory against the `session_meta`
-header of its rollouts (`~/.codex/sessions/…/rollout-*.jsonl`). Launch it through
+**subcommand**, pi a `--session` flag. Codex has no hook wired on this machine,
+so `agent_session_id` is discovered by matching the tab's working directory
+against the `session_meta` header of its rollouts
+(`~/.codex/sessions/…/rollout-*.jsonl`). Launch it through
 `scripts/codex-agent.sh` to have that stamped, along with a state and a label.
+pi has no system-wide hook file at all, so it goes through `tab-atelier pi`,
+which loads the bridge extension that reports the same things and points pi at
+the relay/proxy — see [docs/pi.md](docs/pi.md).
 See [docs/agent-support-research.md](docs/agent-support-research.md).
 
 If the agent CLI is no longer on `PATH`, the shell prints `command not found` and the tab is otherwise unaffected.
@@ -796,6 +802,7 @@ tab-atelier gossip                     # converge boards with configured remotes
 | [`docs/self-organization.md`](docs/self-organization.md) | the model: leases, contract net, gossip, the federation-vs-confederation distinction, and why this is CRDTs rather than Raft |
 | [`docs/fleet-playbook.md`](docs/fleet-playbook.md) | the operational side, written to be handed to an agent: fill a board, spawn workers, and — the part that matters — verify what they report |
 | [`docs/proxy.md`](docs/proxy.md) | `tab-atelier-proxy`: one Claude login shared by a team, with an account and a key per person instead of one token for everybody |
+| [`docs/pi.md`](docs/pi.md) | the pi coding agent in a tab: the bridge extension behind `tab-atelier pi`, and how it reaches the relay |
 
 `scripts/self-org-sandbox.sh` runs the whole thing across two sandboxed daemons without touching anything of yours.
 

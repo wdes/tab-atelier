@@ -4089,6 +4089,28 @@ impl AppState {
                 )
             };
 
+            // `pi` — same pattern as Catbus, but through our own launcher: the
+            // `pi` subcommand loads the bridge extension (status hooks, session
+            // resume, gateway routing), which bare `pi` would not have.
+            container = container.child(
+                div()
+                    .id("menu-pi")
+                    .px(px(12.0))
+                    .py(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(menu_hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev: &MouseDownEvent, _window, cx| {
+                            let cmd = format!("\x15{} pi\n", crate::cli_binary_name());
+                            this.tabs[idx].view.read(cx).send_input_bytes(cmd.into_bytes());
+                            this.context_menu = None;
+                            cx.notify();
+                        }),
+                    )
+                    .child("\u{3c0} pi"),
+            );
+
             // ⛑ Brain — same pattern as Catbus: Ctrl-U + the command +
             // newline, takes over the current tab. Inside the brain
             // tab the user sees the rescue log; the brain watches
@@ -4613,6 +4635,11 @@ impl AppState {
                             "menu-agent-only-catbus",
                             "🚌 Agent-only mode: catbus",
                             Some(crate::AgentOnly::Catbus),
+                        ),
+                        (
+                            "menu-agent-only-pi",
+                            "\u{3c0} Agent-only mode: pi",
+                            Some(crate::AgentOnly::Pi),
                         ),
                     ]
                 };

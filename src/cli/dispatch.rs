@@ -61,9 +61,11 @@ pub struct Cli {
     pub check: bool,
 
     /// Start in forced agent-only mode: every new tab launches the named agent
-    /// (`claude` in `auto` mode, or `catbus-agent`) instead of a shell (the
-    /// right-click "New bash tab" item cancels it). GUI only.
-    #[arg(long, global = true, value_name = "AGENT", value_parser = ["claude", "catbus"])]
+    /// (`claude` in `auto` mode, `catbus-agent`, or `tab-atelier pi`) instead
+    /// of a shell.
+    ///
+    /// The right-click "New bash tab" item cancels it. GUI only.
+    #[arg(long, global = true, value_name = "AGENT", value_parser = ["claude", "catbus", "pi"])]
     pub agent_only: Option<String>,
 
     /// Start in relay mode: claude tabs' Anthropic API calls are forwarded
@@ -287,13 +289,13 @@ pub enum Commands {
     /// Switch forced agent-only mode on the running instance (live, no restart).
     ///
     /// `claude` makes every new tab launch `claude` in `auto` mode instead of a
-    /// shell, `catbus` launches `catbus-agent`; `off` restores normal shell
-    /// tabs. Persists like the right-click menu entries and the `--agent-only`
-    /// launch flag. (Tab forcing is GUI-only; against a headless daemon this
-    /// just records the choice.)
+    /// shell, `catbus` launches `catbus-agent`, `pi` launches `tab-atelier pi`;
+    /// `off` restores normal shell tabs. Persists like the right-click menu
+    /// entries and the `--agent-only` launch flag. (Tab forcing is GUI-only;
+    /// against a headless daemon this just records the choice.)
     AgentOnly {
         /// The agent to force, or `off` to restore shells.
-        #[arg(value_parser = ["claude", "catbus", "off"])]
+        #[arg(value_parser = ["claude", "catbus", "pi", "off"])]
         state: String,
     },
 
@@ -624,6 +626,14 @@ pub enum Commands {
     /// tab's foreground job is `claude` itself.
     Claude {
         /// Arguments forwarded verbatim to `claude` (e.g. `--resume <id>`).
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// `tab-atelier pi` - run the pi coding agent with the tab-atelier bridge loaded
+    /// (status hooks, session resume, gateway routing; see `docs/pi.md`).
+    Pi {
+        /// Arguments forwarded verbatim to `pi` (e.g. `--session <id>`).
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -1038,6 +1048,7 @@ fn command_exit_code(cli: Cli) -> Option<i32> {
         }
         Commands::Resize { tab, cols, rows, clear } => crate::cli::share_link::resize(&tab, cols, rows, clear),
         Commands::Claude { args } => crate::cli::agent::run(&args),
+        Commands::Pi { args } => crate::cli::pi::run(&args),
         Commands::Brain { once, interval } => {
             let mut args: Vec<String> = Vec::new();
             if once {
@@ -1210,6 +1221,7 @@ mod tests {
                 "bg-color --tab clear",
             ),
             (&["tab-atelier-headless", "agent-only", "catbus"], "agent-only catbus"),
+            (&["tab-atelier-headless", "agent-only", "pi"], "agent-only pi"),
             (&["tab-atelier-headless", "agent-only", "off"], "agent-only off"),
             (&["tab-atelier-headless", "relay", "on"], "relay on"),
             (&["tab-atelier-headless", "relay", "off"], "relay off"),
@@ -1300,6 +1312,10 @@ mod tests {
                 "claude passthrough (hyphen args)",
             ),
             (
+                &["tab-atelier-headless", "pi", "--session", "sess-1"],
+                "pi passthrough (hyphen args)",
+            ),
+            (
                 &["tab-atelier-headless", "resize", "0", "--cols", "80", "--rows", "24"],
                 "resize fixed size",
             ),
@@ -1378,7 +1394,7 @@ mod tests {
 
     #[test]
     fn agent_only_subcommand_accepts_an_agent_or_off() {
-        for word in ["claude", "catbus", "off"] {
+        for word in ["claude", "catbus", "pi", "off"] {
             assert!(Cli::try_parse_from(["tab-atelier-headless", "agent-only", word]).is_ok());
         }
         // Anything else is a parse error (value_parser).
@@ -1455,6 +1471,7 @@ mod tests {
             "settings",
             "set-status",
             "claude-hook",
+            "pi",
             "remote",
             "schedule",
         ] {

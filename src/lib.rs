@@ -122,6 +122,9 @@ pub fn clear_env() -> bool {
 pub enum AgentOnly {
     Claude,
     Catbus,
+    /// The pi coding agent, launched through our own wrapper so its bridge
+    /// extension (status hooks, gateway routing) is always loaded.
+    Pi,
 }
 
 impl AgentOnly {
@@ -130,6 +133,7 @@ impl AgentOnly {
         match self {
             Self::Claude => "claude",
             Self::Catbus => "catbus",
+            Self::Pi => "pi",
         }
     }
 
@@ -138,6 +142,7 @@ impl AgentOnly {
         match word {
             "claude" => Some(Self::Claude),
             "catbus" => Some(Self::Catbus),
+            "pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -147,11 +152,19 @@ impl AgentOnly {
     ///
     /// `claude` starts in `auto` permission mode — the classifier-based
     /// "⏵⏵ auto mode on" mode (distinct from `acceptEdits`; see the README).
+    /// `pi` goes through `tab-atelier pi`, our launcher, which passes the
+    /// bridge extension; bare `pi` would run without status hooks or resume.
     #[must_use]
     pub const fn fresh_command(self) -> &'static str {
         match self {
             Self::Claude => "claude --permission-mode auto",
             Self::Catbus => "catbus-agent",
+            // Spelled out per edition because `concat!` cannot take the const
+            // fn's output; `fresh_command_spells_our_own_binary` guards it.
+            #[cfg(feature = "gui")]
+            Self::Pi => "tab-atelier pi",
+            #[cfg(not(feature = "gui"))]
+            Self::Pi => "tab-atelier-headless pi",
         }
     }
 
@@ -160,6 +173,7 @@ impl AgentOnly {
             None => 0,
             Some(Self::Claude) => 1,
             Some(Self::Catbus) => 2,
+            Some(Self::Pi) => 3,
         }
     }
 }
@@ -195,6 +209,7 @@ pub fn agent_only() -> Option<AgentOnly> {
     match AGENT_ONLY.load(Ordering::SeqCst) {
         1 => Some(AgentOnly::Claude),
         2 => Some(AgentOnly::Catbus),
+        3 => Some(AgentOnly::Pi),
         _ => None,
     }
 }
@@ -488,6 +503,14 @@ pub fn tab_env_extras(
     m.insert("_TAB_ID".into(), tab_id.to_string());
     m.insert("TAB_ATELIER_API_URL".into(), api_url.to_string());
     m.insert("TAB_ATELIER_API_TOKEN".into(), api_token.to_string());
+    // Which binary serves this tab's API — the two editions ship different
+    // names, and a headless service has no `tab-atelier` on PATH. Agent
+    // side-channels (`assets/pi-extension.js`, `scripts/codex-agent.sh`) read
+    // this instead of guessing.
+    m.insert(
+        "TAB_ATELIER_BIN".into(),
+        std::env::current_exe().map_or_else(|_| cli_binary_name().to_string(), |exe| exe.display().to_string()),
+    );
     // Relay mode: point every claude tab at the local relay listener. `api_url`
     // is the local API base (`http://127.0.0.1:<port>`); the relay route lives
     // under `/relay/anthropic`.
@@ -1056,7 +1079,11 @@ pub fn is_daemon_kind(kind: &str) -> bool {
     // through to "daemon" — i.e. they would be relaunched as one of our own
     // subcommands (`tab-atelier codex`), which does not exist. Adding an agent
     // therefore means two edits: here and in `build_agent_resume_command`.
-    !matches!(kind, "catbus" | "claude" | "codex")
+    // (`pi` is excluded even though its resume command is one of OUR own
+    // subcommands — `tab-atelier pi --session <id>` — because the tab carries a
+    // session, so it has to go through `build_agent_resume_command` rather than
+    // the session-less daemon path.)
+    !matches!(kind, "catbus" | "claude" | "codex" | "pi")
         && (2..=24).contains(&kind.len())
         && kind.starts_with(|c: char| c.is_ascii_lowercase())
         && kind.chars().all(|c| c.is_ascii_lowercase() || c == '-')
@@ -1094,6 +1121,12 @@ pub fn build_agent_resume_command(kind: &str, session_id: &str, plan: Option<boo
         // to hand it over, so `scripts/codex-agent.sh` works it out from the
         // working directory and stamps it over `set-status`.
         "codex" => Some(format!("codex resume {session_id}")),
+        // pi resumes with a flag, `pi --session <id>` (a UUID; a unique prefix
+        // is enough). It goes through our own launcher rather than bare `pi`
+        // so the bridge extension is loaded again — without it a restored tab
+        // would stop reporting state and could never resume twice.
+        // `assets/pi-extension.js` hands us the id over `set-status`.
+        "pi" => Some(format!("{} pi --session {session_id}", cli_binary_name())),
         // The ⛑ brain watchdog has no session to resume — it's a standalone
         // tool that re-attaches to every OTHER tab over the local API, so
         // restore just relaunches it. `session_id` is unused. Brain predates
@@ -4551,6 +4584,20 @@ mod tests {
     }
 
     #[test]
+    fn fresh_command_spells_our_own_binary() {
+        // `concat!` cannot take a const fn's output, so the pi arm spells the
+        // binary out per edition. This keeps the spelling honest.
+        assert_eq!(
+            AgentOnly::Pi.fresh_command(),
+            format!("{} pi", cli_binary_name()),
+            "a fresh pi tab must go through our launcher, not bare `pi`"
+        );
+        for agent in [AgentOnly::Claude, AgentOnly::Catbus, AgentOnly::Pi] {
+            assert_eq!(AgentOnly::parse(agent.as_str()), Some(agent));
+        }
+    }
+
+    #[test]
     fn brain_resumes_by_relaunch_ignoring_session() {
         // The brain watchdog has no session; auto-resume just relaunches it.
         // `session_id` is ignored, so an empty one still yields the command.
@@ -4608,6 +4655,14 @@ mod tests {
             "codex resume 01a0b392-2f3b"
         );
         assert!(!is_daemon_kind("codex"));
+        // pi resumes with a flag but through OUR launcher, so the bridge
+        // extension comes back with it — a bare `pi --session` would restore
+        // the conversation and lose every hook with it.
+        assert_eq!(
+            build_agent_resume_command("pi", "01a23c05-00e5-7375", None).unwrap(),
+            format!("{} pi --session 01a23c05-00e5-7375", cli_binary_name())
+        );
+        assert!(!is_daemon_kind("pi"));
         assert!(!is_daemon_kind("claude") && !is_daemon_kind("catbus"));
         // Even flagged, anything that isn't a plain lowercase verb is refused:
         // the relaunch is always OUR binary plus one subcommand, leaving no

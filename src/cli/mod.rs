@@ -39,6 +39,8 @@ pub mod gossip;
 /// applied on next launch) without wrangling env vars.
 pub mod logging;
 pub mod logs;
+/// `tab-atelier pi [ARGS…]` — run the pi coding agent, wired into the tab.
+pub mod pi;
 /// `tab-atelier prune` — compact the blackboard.
 ///
 /// The board is append-only because that is what makes it mergeable; this is

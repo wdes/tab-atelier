@@ -413,6 +413,9 @@ assets = [
     # from here (dev falls back to ./assets/pets/).
     ["assets/pets/*.xml", "/usr/share/tab-atelier/pets/", "644"],
     ["assets/pets/*.png", "/usr/share/tab-atelier/pets/", "644"],
+    # pi bridge: status hooks + gateway routing, passed by the `tab-atelier pi`
+    # launcher (src/cli/pi.rs) with `--extension`.
+    ["assets/pi-extension.js", "/usr/share/tab-atelier/pi-extension.js", "644"],
 ]
 # Per debian-policy §10.7.2, conffiles are files in /etc that dpkg
 # treats as user-modifiable: on upgrade, dpkg prompts the admin if
@@ -476,6 +479,10 @@ assets = [
     ["docs/config-guide.md", "/usr/share/doc/tab-atelier-headless/", "644"],
     ["docs/catbus-headless.md", "/usr/share/doc/tab-atelier-headless/", "644"],
     ["crates/catbus-agent/examples/tools.json", "/usr/share/doc/tab-atelier-headless/", "644"],
+    # pi bridge: status hooks + gateway routing, passed by the `tab-atelier pi`
+    # launcher (src/cli/pi.rs) with `--extension`. Claude reads its hooks from
+    # /etc/claude-code; pi takes them on the command line instead.
+    ["assets/pi-extension.js", "/usr/share/tab-atelier/pi-extension.js", "644"],
 ]
 # Service-account lifecycle (adduser/deluser) and unit enable/start
 # are handled by these scripts; cargo-deb installs them as the deb's
