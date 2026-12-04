@@ -158,20 +158,14 @@ fn proc_rss_mb(pid: u32) -> u64 {
         .map_or(0, |pages| pages * 4 / 1024)
 }
 
-/// SIGKILL the process group led by `pid` (== its pgid). SIGKILL — not
-/// TERM — because ghosts sit **stopped**, where TERM only queues until
-/// continued but KILL reaps immediately. `unsafe`-free: shells to
-/// `kill(1)` with the `-- -PGID` form, same as [`crate::kill_tab_pgroup`].
+/// SIGKILL the process group led by `pid` (== its pgid). SIGKILL - not
+/// TERM - because ghosts sit **stopped**, where TERM only queues until
+/// continued but KILL reaps immediately. Sent through `killpg(2)` via
+/// [`crate::signal_group`], never by spawning `kill(1)`: that binary is absent
+/// from slim images, where the spawn fails with `ENOENT` behind a `let _` and
+/// the ghosts survive.
 fn kill_group(pid: u32) {
-    if pid <= 1 {
-        return;
-    }
-    let target = format!("-{pid}");
-    let _ = std::process::Command::new("kill")
-        .args(["-s", "KILL", "--", &target])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    crate::signal_group(pid, rustix::process::Signal::KILL);
 }
 
 #[cfg(test)]

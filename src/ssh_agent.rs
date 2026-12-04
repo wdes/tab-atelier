@@ -165,13 +165,11 @@ pub fn teardown(tab_id: &str) {
         return;
     };
     if h.pid != 0 {
-        // `ssh-agent -k` needs the env to find itself; a direct kill is simpler
-        // and we hold the pid.
-        let _ = std::process::Command::new("kill")
-            .arg(h.pid.to_string())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        // `ssh-agent -k` needs the env to find itself; signalling the pid we
+        // hold is simpler. Through `kill(2)` rather than `kill(1)`: the binary
+        // is not guaranteed to exist, and its absence would otherwise be a
+        // silent no-op that leaves the agent running.
+        crate::signal_process(h.pid, rustix::process::Signal::TERM);
     }
     let _ = std::fs::remove_file(&h.sock);
 }

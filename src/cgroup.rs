@@ -349,13 +349,13 @@ pub fn terminate_tab(tab_id: &str) {
     if pids.is_empty() {
         return;
     }
-    let mut args = vec!["-s".to_string(), "TERM".to_string()];
-    args.extend(pids.iter().map(u32::to_string));
-    let _ = std::process::Command::new("kill")
-        .args(&args)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    // One syscall per pid rather than one `kill(1)` taking the whole list: the
+    // external binary is not guaranteed to exist (a slim image has `kill` only
+    // as a shell builtin), and behind a `let _` its absence is indistinguishable
+    // from success — the tab's processes would simply keep running.
+    for pid in pids {
+        crate::signal_process(pid, rustix::process::Signal::TERM);
+    }
 }
 
 #[cfg(not(feature = "gui"))]

@@ -185,6 +185,12 @@ serde_json = "1"
 x11rb = { version = "0.13", features = ["allow-unsafe-code"], optional = true }
 qrcode = { version = "0.14", default-features = false, optional = true }
 ureq = { version = "3", features = ["json"] }
+# killpg(2) for the tab teardown. It used to shell out to `kill(1)`, which
+# fails with ENOENT - silently, behind a `let _` - wherever that binary is
+# absent (a slim image has `kill` only as a shell builtin), leaving the tab's
+# process group running. Same fix as crates/catbus-agent/src/proc.rs, and
+# `process` is the only feature needed; rustix is already in the tree.
+rustix = { version = "1", features = ["process"] }
 # Every Anthropic endpoint, header and credential, shared with tab-atelier-proxy
 # and catbus-agent. Three copies of this had drifted apart before it existed.
 claude-api = { path = "crates/claude-api" }

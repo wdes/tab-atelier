@@ -991,20 +991,52 @@ pub fn clear_env_shell_path() -> String {
 /// survive and orphan. Used on the desktop, which has no cgroups — the headless
 /// daemon prefers [`crate::cgroup::kill_tab`] (kills the *whole* subtree).
 ///
-/// `unsafe`-free: shells to `kill(1)` with the `-s SIG -- -PGID` form
-/// (util-linux needs the `--` before the negative pgid).
+/// `unsafe`-free: `killpg(2)` through `rustix`, which wraps the syscall behind a
+/// safe API (this crate denies `unsafe_code`). It used to shell out to `kill(1)`
+/// with the `-s SIG -- -PGID` form, which works on a desktop and fails silently
+/// anywhere that binary is missing — `Command::new` returns `ENOENT`, the `let _`
+/// swallows it, and the group survives while the caller believes it is gone. A
+/// slim container has `kill` only as a shell builtin, which is how this was
+/// found: the CI image broke `catbus-agent`'s copy of the same code.
 #[cfg(unix)]
 pub fn kill_tab_pgroup(pid: u32) {
-    if pid <= 1 {
-        return; // never signal pid 0 (our group) or init
+    signal_group(pid, Signal::TERM);
+    signal_group(pid, Signal::KILL);
+}
+
+use rustix::process::Signal;
+
+/// Signal one process, best effort.
+///
+/// `pid <= 1` is refused: 0 means "this process's own group" in `kill(1)` and 1
+/// is init, so either would signal far more than the caller asked for.
+#[cfg(unix)]
+pub fn signal_process(pid: u32, signal: Signal) {
+    let Ok(raw) = i32::try_from(pid) else {
+        return;
+    };
+    if raw <= 1 {
+        return;
     }
-    let target = format!("-{pid}");
-    for sig in ["TERM", "KILL"] {
-        let _ = std::process::Command::new("kill")
-            .args(["-s", sig, "--", &target])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+    if let Some(pid) = rustix::process::Pid::from_raw(raw) {
+        let _ = rustix::process::kill_process(pid, signal);
+    }
+}
+
+/// Signal every process in group `pgid`, best effort.
+///
+/// Same refusal as [`signal_process`], and for the same reason: `killpg(0)` is
+/// "every process I may signal".
+#[cfg(unix)]
+pub fn signal_group(pgid: u32, signal: Signal) {
+    let Ok(raw) = i32::try_from(pgid) else {
+        return;
+    };
+    if raw <= 1 {
+        return;
+    }
+    if let Some(pgid) = rustix::process::Pid::from_raw(raw) {
+        let _ = rustix::process::kill_process_group(pgid, signal);
     }
 }
 

@@ -142,7 +142,11 @@ struct KillOnDrop(Child, #[allow(dead_code)] std::os::fd::OwnedFd);
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        let _ = Command::new("kill").args(["-TERM", &self.0.id().to_string()]).status();
+        // kill(2), not kill(1): a slim image has `kill` only as a shell builtin, so
+        // the external binary is missing and this would be a silent no-op.
+        if let Some(pid) = rustix::process::Pid::from_raw(i32::try_from(self.0.id()).unwrap_or(0)) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        }
         for _ in 0..100 {
             match self.0.try_wait() {
                 Ok(Some(_)) => return,

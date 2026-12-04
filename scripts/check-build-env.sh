@@ -23,10 +23,15 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 # glibc version, from the loader itself rather than from /etc/os-release: two
 # distributions can share a codename story, but only one libc does the linking.
-glibc="$(ldd --version 2>/dev/null | head -1 | awk '{print $NF}')"
+#
+# Deliberately not `ldd --version | head -1`. `ldd` writes two lines, `head`
+# exits after the first, and the writer's SIGPIPE becomes the pipeline's status
+# under `set -o pipefail` — a race that passed on a laptop and failed the build
+# with exit 141. `awk` reads to end of input, so there is no early close.
+glibc="$(ldd --version 2>/dev/null | awk 'NR == 1 { print $NF }')"
 if ! printf '%s' "$glibc" | grep -qE '^[0-9]+\.[0-9]+$'; then
     echo "check-build-env: cannot determine the glibc version from \`ldd --version\`" >&2
-    echo "  output was: $(ldd --version 2>&1 | head -1)" >&2
+    echo "  output was: $(ldd --version 2>&1 | awk 'NR == 1')" >&2
     exit 2
 fi
 

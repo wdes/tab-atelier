@@ -42,19 +42,26 @@ pub fn in_own_group(cmd: &mut tokio::process::Command) {
 /// `KILL` in the same breath, so this costs nothing when the first signal is enough.
 ///
 /// Refuses `pgid <= 1`, which would be this process's own group or init. The guard is the important
-/// line: `kill -- -0` signals every process the caller may signal, which is the whole session.
+/// line: signalling group 0 signals every process the caller may signal, which is the whole session.
+///
+/// `killpg(2)` through `rustix` rather than shelling out to `kill(1)`, which this used to do. The
+/// external form has one failure mode that is invisible until it matters: when `/usr/bin/kill` is
+/// not installed (a slim container, a minimal image), `Command::new("kill")` fails with `ENOENT`,
+/// the `let _` swallows it, and the group survives while every caller believes it is gone. That is
+/// exactly how a tab teardown leaks the agents it meant to stop. `rustix` is safe (this crate
+/// denies `unsafe_code`) and was already in the dependency tree.
 pub fn kill_group(pgid: u32) {
-    if pgid <= 1 {
+    let Ok(raw) = i32::try_from(pgid) else {
+        return;
+    };
+    if raw <= 1 {
         return;
     }
-    let target = format!("-{pgid}");
-    for signal in ["TERM", "KILL"] {
-        let _ = std::process::Command::new("kill")
-            .args(["-s", signal, "--", &target])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+    let Some(pgid) = rustix::process::Pid::from_raw(raw) else {
+        return;
+    };
+    for signal in [rustix::process::Signal::TERM, rustix::process::Signal::KILL] {
+        let _ = rustix::process::kill_process_group(pgid, signal);
     }
 }
 
@@ -255,8 +262,37 @@ mod tests {
         // this test with it, rather than leaving a refusal nobody checks.
         let source = include_str!("proc.rs");
         assert!(
-            source.contains("if pgid <= 1 {"),
-            "the guard on pgid <= 1 left proc.rs — that check is what keeps `kill -- -0` unreachable"
+            source.contains("if raw <= 1 {"),
+            "the guard on the group id left proc.rs — that check is what keeps signalling group 0 \
+             unreachable"
+        );
+    }
+
+    /// The teardown must not depend on a program being installed.
+    ///
+    /// This is the bug the containerised build found. `kill_group` used to run `Command::new("kill")`,
+    /// and a slim image has `kill` only as a shell builtin — no `/usr/bin/kill` — so the spawn failed
+    /// with ENOENT, the `let _` ate it, and every group it was asked to stop kept running. Nothing in
+    /// a normal dev box ever notices, because procps is installed there.
+    ///
+    /// Asserted on the source rather than by emptying `PATH` (which is process-global and would race
+    /// every other test in this binary): the property is "the signal is a syscall, not an exec".
+    #[test]
+    fn the_group_signal_does_not_shell_out() {
+        let source = include_str!("proc.rs");
+        let body = source
+            .split("pub fn kill_group")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("kill_group must still exist");
+        assert!(
+            !body.contains("Command::new"),
+            "kill_group spawns a program again: that fails silently wherever it is missing, and \
+             leaves the group running"
+        );
+        assert!(
+            body.contains("kill_process_group"),
+            "kill_group must signal through killpg(2)"
         );
     }
 }

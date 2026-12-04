@@ -89,6 +89,12 @@ roxmltree = "0.20"
 # build step, which is why it is acceptable here — a C library would not be, for
 # the same reason the TLS stack is rustls.
 sha2 = "0.10"
+# killpg(2) for the process-group teardown. Shelling out to `kill(1)` (what this
+# used to do) fails silently with ENOENT wherever that binary is absent - a slim
+# container has `kill` only as a shell builtin - so the group survived while the
+# caller believed it was gone. `process` is the module holding kill_process_group;
+# rustix is already in the tree via terminal_size, so this adds no new crate.
+rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
 # Isolated $HOME + cwd for the end-to-end mock-API tests.
