@@ -48,7 +48,25 @@ env:
 jobs:
     publish:
         name: Build .debs + publish to gh-pages
-        runs-on: ubuntu-latest
+        # The .debs users install are linked HERE, so this job is the one that
+        # must run inside the distribution they install on. cargo-deb derives
+        # `libc6 (>= X)` from the symbol versions the linker bound, i.e. from
+        # this image's glibc — a Rust upgrade does not move it. Built on
+        # `ubuntu-latest` (26.04, glibc 2.43) the published nightly demanded
+        # libc6 2.43, newer than any Debian release, and installed nowhere.
+        # Trixie's own 2.41 is exactly the ceiling scripts/check-deb-glibc.sh
+        # enforces, and tests/deb_glibc_floor.rs keeps this image pinned.
+        #
+        # `runs-on` only provides the host for the container; it no longer
+        # decides anything about the package.
+        runs-on: ubuntu-24.04
+        container:
+            image: rust:slim-trixie
+        # Container jobs default to `sh`, and the steps below use `[[ ]]` and
+        # bash arrays.
+        defaults:
+            run:
+                shell: bash
         # Skip if the commit is a `[skip apt]` chore (e.g. README-only
         # tweaks from the release workflow itself).
         if: ${{ !contains(github.event.head_commit.message, '[skip apt]') }}
@@ -99,10 +117,21 @@ jobs:
                   echo "→ publishing $VERSION to $CHANNEL (debug=$DEBUG_LEVEL)"
 
             - name: Install system dependencies
+              # Plain apt: root inside the trixie container, and `sudo` is not
+              # installed. These are trixie's dev headers, which is the point —
+              # the package links against the versions our users have.
+              #
+              # binutils: `--dbgsym` shells out to objcopy, and
+              # scripts/check-deb-glibc.sh reads symbol versions with objdump.
               run: |
-                  sudo apt-get update
-                  sudo apt-get install -y --no-install-recommends \
+                  apt-get update
+                  apt-get install -y --no-install-recommends \
                       build-essential \
+                      binutils \
+                      ca-certificates \
+                      curl \
+                      git \
+                      pkg-config \
                       libvulkan-dev libwayland-dev libxkbcommon-dev \
                       libxkbcommon-x11-dev libx11-dev libxcb1-dev \
                       libxcb-render0-dev libxcb-shm0-dev libxcb-xkb-dev \
@@ -158,6 +187,10 @@ jobs:
                   cargo deb -p tab-atelier-proxy --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier-kiosk --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   ls -la target/debian/
+                  # Refuse to publish a package that needs a glibc newer than
+                  # the Debian we ship to. This is the check that would have
+                  # caught the 2.43 nightly, and it costs a few milliseconds.
+                  scripts/check-deb-glibc.sh
 
             # Pull the existing gh-pages tree into site/ so the
             # next steps can prune + regenerate against it. First

@@ -23,29 +23,43 @@ env:
 jobs:
     build:
         name: Build & test & lint
-        # Pinned, not `ubuntu-latest`. cargo-deb derives `libc6 (>= X)` from the
-        # symbol versions the built binary actually needs, which is the glibc of
-        # the machine that linked it — not anything about the Rust version. When
-        # `ubuntu-latest` rolled forward, the .deb started requiring libc6 2.43
-        # and stopped installing on debian:trixie-slim (2.41). Pinning the image
-        # pins the floor; upgrading it is a deliberate act, not a side effect of
-        # a runner refresh. 24.04 links against glibc 2.39.
+        # PINNED, and built inside Debian trixie itself.
+        #
+        # cargo-deb derives `libc6 (>= X)` from the symbol versions the linked
+        # binary actually needs, and those are the glibc of the machine that
+        # did the linking — not anything about the Rust version. When
+        # `ubuntu-latest` rolled forward to 26.04, the published .deb began
+        # demanding libc6 2.43, which no Debian release ships, so it stopped
+        # installing anywhere. Pinning the runner fixed that by accident; the
+        # real fix is to link against the distribution we target, which is what
+        # the container below does. The floor is then trixie's own 2.41 no
+        # matter what the runner image becomes.
+        #
+        # `runs-on` still has to be set (the container needs a host) but no
+        # longer decides anything about the package; see the note on ubuntu-24.04
+        # below.
         runs-on: ubuntu-24.04
+        container:
+            image: rust:slim-trixie
+        # Container jobs default to `sh`; several steps below use bash arrays
+        # and `[[ ]]`, and so do apt-publish.yml / release.yml.
+        defaults:
+            run:
+                shell: bash
         outputs:
             deb-artifact-id: ${{ steps.upload-deb.outputs.artifact-id }}
         steps:
             - uses: actions/checkout@v7
-            # ubuntu-latest's ~14 GB free isn't enough for the coverage
-            # + headless + release targets (a prior run died with "No
-            # space left on device" mid-clippy). Backgrounded: the space
-            # isn't needed until the first cargo step, minutes away.
-            - name: Free disk space (background)
-              run: |
-                  sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
-                  echo "→ freeing ~30 GB in the background (pid $!)"
+            # The runner image's Android SDK / dotnet / ghc used to be deleted
+            # here to free ~30 GB, because `ubuntu-latest` only had ~14 GB. None
+            # of them are mounted into this container, and the slim trixie image
+            # is a few hundred MB, so there is nothing to reclaim.
             - name: Install system dependencies
+              # Plain apt: the container runs as root, and `sudo` is not
+              # installed. Packages are trixie's, which is the point — the GUI
+              # dev headers the build links against are the ones our users have.
               run: |
-                  sudo apt-get update
+                  apt-get update
                   # Bootstrap, for the proxy's dashboard. It is a runtime
                   # dependency of the .deb, and the proxy resolves it from
                   # /usr/share/javascript/bootstrap5 rather than vendoring a
@@ -54,8 +68,22 @@ jobs:
                   # That is not hypothetical: a missing source-map path did.
                   # The tests skip these assets when absent, so a contributor
                   # without the package is unaffected.
-                  sudo apt-get install -y --no-install-recommends \
+                  #
+                  # binutils: `cargo deb --dbgsym` shells out to objcopy, and
+                  # scripts/check-deb-glibc.sh reads symbol versions with
+                  # objdump. nodejs: the Kiosk asset tests have no toolchain of
+                  # their own and run under node. bzip2: the grcov tarball.
+                  # pkg-config probes wayland/x11/fontconfig at build time and
+                  # the slim image does not carry it.
+                  apt-get install -y --no-install-recommends \
                       build-essential \
+                      binutils \
+                      bzip2 \
+                      ca-certificates \
+                      curl \
+                      git \
+                      nodejs \
+                      pkg-config \
                       libvulkan-dev \
                       libwayland-dev \
                       libxkbcommon-dev \
@@ -192,6 +220,10 @@ jobs:
                   cargo deb -p tab-atelier-proxy --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
                   cargo deb -p tab-atelier-kiosk --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
                   ls -la target/debian/
+                  # The artifact this job uploads must be installable on every
+                  # Debian we support, not just on this runner. The runner is
+                  # pinned above for that reason; this is the proof.
+                  scripts/check-deb-glibc.sh
             - name: Upload .deb packages
               id: upload-deb
               uses: actions/upload-artifact@v7
@@ -209,7 +241,10 @@ jobs:
 
     integration:
         name: Integration test (debian:trixie-slim)
-        # Pinned for the same reason as `build`, so the two stay comparable.
+        # Deliberately NOT containerised: this job needs docker to install the
+        # .deb into a clean trixie, and docker is not available inside a
+        # container job. The runner image therefore has no say in what the
+        # package requires - it only runs the test.
         runs-on: ubuntu-24.04
         needs: build
         steps:

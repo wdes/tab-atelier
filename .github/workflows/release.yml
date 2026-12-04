@@ -12,10 +12,27 @@ on:
 # escalate beyond what it was asked to do.
 permissions: {}
 
+env:
+    # Same pinned compiler as build.yml and apt-publish.yml. Floating on
+    # `@stable` meant the release ship could be cut by a compiler neither of
+    # the other two workflows had ever built with - including one whose std
+    # references libc symbols this Debian floor cannot satisfy.
+    RUST_VERSION: "1.95.0"
+
 jobs:
     build:
         name: Build release artifacts
-        runs-on: ubuntu-latest
+        # A release is the worst place to discover a bad glibc floor, so this
+        # job links inside Debian trixie like the nightly does: the package's
+        # `libc6 (>= X)` comes from the linker's libc, i.e. from this image,
+        # not from the Rust version. `runs-on` only supplies the host.
+        runs-on: ubuntu-24.04
+        container:
+            image: rust:slim-trixie
+        # Container jobs default to `sh`; the deb steps use bash arrays.
+        defaults:
+            run:
+                shell: bash
         permissions:
             contents: read
             id-token: write       # sign attestations via Sigstore
@@ -23,10 +40,17 @@ jobs:
         steps:
             - uses: actions/checkout@v7
             - name: Install system dependencies
+              # Plain apt: root inside the container, no `sudo`. binutils is
+              # for objcopy (--dbgsym) and for scripts/check-deb-glibc.sh.
               run: |
-                  sudo apt-get update
-                  sudo apt-get install -y --no-install-recommends \
+                  apt-get update
+                  apt-get install -y --no-install-recommends \
                       build-essential \
+                      binutils \
+                      ca-certificates \
+                      curl \
+                      git \
+                      pkg-config \
                       libvulkan-dev \
                       libwayland-dev \
                       libxkbcommon-dev \
@@ -40,6 +64,8 @@ jobs:
                       libfreetype-dev
             - name: Install Rust toolchain
               uses: dtolnay/rust-toolchain@stable
+              with:
+                  toolchain: ${{ env.RUST_VERSION }}
             - name: Cache cargo artifacts
               uses: Swatinem/rust-cache@v2
               with:
@@ -94,6 +120,10 @@ jobs:
                   DBGSYM=(--dbgsym --compress-debug-symbols=zlib)
                   cargo deb -p tab-atelier --locked --deb-version "$DEB_VERSION" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier --variant headless --locked --deb-version "$DEB_VERSION" "${DBGSYM[@]}"
+                  # A release that only installs on the newest Debian is a
+                  # release that mostly does not install. Fail here rather than
+                  # ship it; see scripts/check-deb-glibc.sh.
+                  scripts/check-deb-glibc.sh
             - name: Attest .deb + .ddeb
               uses: actions/attest-build-provenance@v4
               with:
@@ -116,7 +146,11 @@ jobs:
 
     release:
         name: Create draft release
-        runs-on: ubuntu-latest
+        # Nothing is compiled here, so this host sets no glibc floor. It stays
+        # off `ubuntu-latest` only so that "no floating image in a workflow
+        # that ships packages" remains one rule; the job that decides the floor
+        # is `build`, which links inside rust:slim-trixie.
+        runs-on: ubuntu-24.04
         needs: build
         permissions:
             contents: write       # create the draft release
