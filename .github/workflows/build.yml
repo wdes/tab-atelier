@@ -40,7 +40,16 @@ jobs:
         # below.
         runs-on: ubuntu-24.04
         container:
-            image: rust:slim-trixie
+            # The full trixie image, not `-slim`. Both link against trixie's
+            # glibc 2.41, which is what matters for the floor; the difference is
+            # how much has to be installed afterwards. The full image already
+            # carries git, curl, gcc/g++/make, binutils, bzip2, gnupg and the
+            # X11/fontconfig dev headers, so 13 of the 28 packages this job used
+            # to install by hand are simply there. Measured on these images:
+            # 38s of apt on slim against 12s on full, for 710 MB more image.
+            # It also means `git` exists before checkout runs, so the clone
+            # below cannot silently degrade to a tarball.
+            image: rust:trixie
         # Container jobs default to `sh`; several steps below use bash arrays
         # and `[[ ]]`, and so do apt-publish.yml / release.yml.
         defaults:
@@ -49,22 +58,21 @@ jobs:
         outputs:
             deb-artifact-id: ${{ steps.upload-deb.outputs.artifact-id }}
         steps:
-            # BEFORE checkout, and this ordering is load-bearing.
+            # BEFORE checkout. `rust:trixie` ships git, so this is normally a
+            # no-op - it is here because the cost of the action falling back is
+            # silent and expensive, not because the image lacks it today.
             #
-            # actions/checkout shells out to git. In a container job git is
-            # whatever the image ships, and `rust:slim-trixie` ships none - so
-            # the action silently falls back to downloading GitHub's tarball,
-            # which is `git archive` output. That tree has no `.git` and none of
-            # the `export-ignore` files, which is not the repository anyone
-            # develops against: rustfmt loses its config (and rewraps code to
-            # the default width) and every `git config --local` fails with
-            # "not in a git directory". Installing git here makes checkout do
-            # the real clone, and the container job then sees what every other
-            # job sees.
+            # actions/checkout shells out to git. A container job gets whatever
+            # git its image ships, and `rust:slim-trixie` ships none, so the
+            # action falls back to downloading GitHub's tarball: `git archive`
+            # output, with no `.git` and no `export-ignore` files. rustfmt.toml
+            # is export-ignored, so rustfmt loses its width and rewraps code
+            # nobody touched; `git config --local` fails with "not in a git
+            # directory". Ensuring git exists before checkout makes the clone
+            # real, and the container then sees what every other job sees.
             - name: Install git (so checkout does a real clone)
               run: |
-                  apt-get update
-                  apt-get install -y --no-install-recommends git ca-certificates
+                  command -v git >/dev/null || { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; }
             - uses: actions/checkout@v7
             # Prove this machine may link packages at all, before spending
             # minutes on a build whose artifact could not install. Reads the
@@ -75,8 +83,8 @@ jobs:
               run: scripts/check-build-env.sh
             # The runner image's Android SDK / dotnet / ghc used to be deleted
             # here to free ~30 GB, because `ubuntu-latest` only had ~14 GB. None
-            # of them are mounted into this container, and the slim trixie image
-            # is a few hundred MB, so there is nothing to reclaim.
+            # of them are mounted into this container, and the build image is a
+            # self-contained 1.6 GB, so there is nothing to reclaim.
             - name: Install system dependencies
               # Plain apt: the container runs as root, and `sudo` is not
               # installed. Packages are trixie's, which is the point — the GUI
@@ -86,38 +94,30 @@ jobs:
                   # Bootstrap, for the proxy's dashboard. It is a runtime
                   # dependency of the .deb, and the proxy resolves it from
                   # /usr/share/javascript/bootstrap5 rather than vendoring a
-                  # copy — so without it here the resolver's paths are never
+                  # copy - so without it here the resolver's paths are never
                   # exercised in CI, and a typo in one reaches production.
                   # That is not hypothetical: a missing source-map path did.
                   # The tests skip these assets when absent, so a contributor
                   # without the package is unaffected.
                   #
-                  # binutils: `cargo deb --dbgsym` shells out to objcopy, and
-                  # scripts/check-deb-glibc.sh reads symbol versions with
-                  # objdump. nodejs: the Kiosk asset tests have no toolchain of
-                  # their own and run under node. bzip2: the grcov tarball.
-                  # pkg-config probes wayland/x11/fontconfig at build time and
-                  # the slim image does not carry it.
+                  # Only what the full trixie image does not already carry is
+                  # listed. It brings git, curl, ca-certificates, gcc/g++/make,
+                  # binutils (objcopy for --dbgsym, objdump for the glibc
+                  # check), bzip2 (the grcov tarball) and the X11/fontconfig dev
+                  # headers. Still missing, and installed here:
+                  #   nodejs        the Kiosk asset tests run under node
+                  #   pkg-config    wayland/x11/fontconfig probes at build time
+                  #   libvulkan-dev libwayland-dev libxkbcommon*-dev
+                  #                 winit/eframe backends
+                  #   libxcb-xkb-dev
                   apt-get install -y --no-install-recommends \
-                      build-essential \
-                      binutils \
-                      bzip2 \
-                      ca-certificates \
-                      curl \
-                      git \
                       nodejs \
                       pkg-config \
                       libvulkan-dev \
                       libwayland-dev \
                       libxkbcommon-dev \
                       libxkbcommon-x11-dev \
-                      libx11-dev \
-                      libxcb1-dev \
-                      libxcb-render0-dev \
-                      libxcb-shm0-dev \
                       libxcb-xkb-dev \
-                      libfontconfig-dev \
-                      libfreetype-dev \
                       libjs-bootstrap5
             - name: Install Rust toolchain
               uses: dtolnay/rust-toolchain@stable

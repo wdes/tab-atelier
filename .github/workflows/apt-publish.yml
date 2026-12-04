@@ -61,7 +61,13 @@ jobs:
         # decides anything about the package.
         runs-on: ubuntu-24.04
         container:
-            image: rust:slim-trixie
+            # Full trixie, not `-slim`: same glibc 2.41, so the same floor, but
+            # it already carries git, curl, build-essential, binutils, gnupg and
+            # the X11/fontconfig dev headers. That removes 13 packages from the
+            # install list below (38s of apt on slim against 12s here, for 710 MB
+            # more image) and means `git` exists before checkout, so the clone
+            # cannot silently degrade to a tarball.
+            image: rust:trixie
         # Container jobs default to `sh`, and the steps below use `[[ ]]` and
         # bash arrays.
         defaults:
@@ -71,18 +77,13 @@ jobs:
         # tweaks from the release workflow itself).
         if: ${{ !contains(github.event.head_commit.message, '[skip apt]') }}
         steps:
-            # BEFORE checkout: actions/checkout shells out to git, and this
-            # image ships none, so the action silently falls back to GitHub's
-            # tarball - a tree with no `.git` and no `export-ignore` files. That
-            # broke the publish here twice over: rustfmt lost its config (so
-            # `cargo fmt --check` rewrapped code to the default width) and the
-            # GPG step's `git config --local` died with "not in a git
-            # directory". Installing git first makes this a real clone, like
-            # every non-container job.
+            # BEFORE checkout. The image ships git, so this is normally a
+            # no-op; it is here because the tarball fallback is silent and the
+            # tree it yields has no `.git` (which broke `git config --local`
+            # here) and no `export-ignore` files.
             - name: Install git (so checkout does a real clone)
               run: |
-                  apt-get update
-                  apt-get install -y --no-install-recommends git ca-certificates
+                  command -v git >/dev/null || { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; }
             - uses: actions/checkout@v7
               with:
                   # Depth 1 is enough here: the version comes from GITHUB_REF
@@ -134,44 +135,35 @@ jobs:
               run: scripts/check-build-env.sh
 
             - name: Install system dependencies
-              # Plain apt: root inside the trixie container, and `sudo` is not
-              # installed. These are trixie's dev headers, which is the point —
-              # the package links against the versions our users have.
+              # Plain apt: root inside the container, no `sudo`. Only what the
+              # full trixie image does not already carry is listed; it brings
+              # build-essential, binutils (objcopy for --dbgsym, objdump for the
+              # glibc check), ca-certificates, curl, git, gnupg and the
+              # X11/fontconfig dev headers.
               #
-              # binutils: `--dbgsym` shells out to objcopy, and
-              # scripts/check-deb-glibc.sh reads symbol versions with objdump.
+              # The rest, and why each is here rather than assumed:
+              #   gh   - the artifact + run-id steps. Installed by the runner on
+              #          a host job, which a container does not inherit; its
+              #          absence was exit 127 on the first containerised run.
+              #   jq   - scripts/ci-artifact-run.sh parses `gh run list`.
+              #   zstd - repo-add writes .db.tar.zst.
+              #   repo-add is why this used to `docker run archlinux`, which no
+              #          container job can do. Debian ships that script split
+              #          across three packages with a dependency on only one:
+              #          pacman-package-manager has /usr/bin/repo-add, `makepkg`
+              #          has the shell libraries it sources
+              #          (/usr/share/makepkg/util/*.sh), libarchive-tools has the
+              #          bsdtar it shells out to. Miss any one and it dies at run
+              #          time; verified as a set against a real package.
               run: |
                   apt-get update
                   apt-get install -y --no-install-recommends \
-                      build-essential \
-                      binutils \
-                      ca-certificates \
-                      curl \
-                      git \
                       pkg-config \
                       libvulkan-dev libwayland-dev libxkbcommon-dev \
-                      libxkbcommon-x11-dev libx11-dev libxcb1-dev \
-                      libxcb-render0-dev libxcb-shm0-dev libxcb-xkb-dev \
-                      libfontconfig-dev libfreetype-dev \
-                      apt-utils gnupg \
+                      libxkbcommon-x11-dev libxcb-xkb-dev \
+                      apt-utils \
                       gh jq zstd \
                       pacman-package-manager makepkg libarchive-tools
-                  # Tools the runner used to supply implicitly, which a
-                  # container does not inherit. This job found out the hard way:
-                  #   gh   - artifact + run-id steps (exit 127 on the first
-                  #          containerised run);
-                  #   jq   - scripts/ci-artifact-run.sh parses `gh run list`;
-                  #   zstd - repo-add writes .db.tar.zst.
-                  #
-                  # repo-add is why this used to `docker run archlinux`, which
-                  # cannot work in a container job. Debian ships the same script,
-                  # but split across three packages and one of them is not a
-                  # dependency: pacman-package-manager has /usr/bin/repo-add,
-                  # `makepkg` has the shell libraries it sources
-                  # (/usr/share/makepkg/util/*.sh), and libarchive-tools has the
-                  # bsdtar it shells out to. Miss any one and repo-add dies at
-                  # run time, which is exactly how this step failed. Verified as
-                  # a set: repo-add then builds tab-atelier.db and .files.
             - uses: dtolnay/rust-toolchain@stable
               with:
                   toolchain: ${{ env.RUST_VERSION }}

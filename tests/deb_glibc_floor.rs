@@ -95,7 +95,7 @@ fn every_allowed_image_can_install_on_the_ceiling() {
     let ceiling = value(&conf, "DEB_GLIBC_CEILING");
     let images = build_images(&conf);
     assert!(
-        images.iter().any(|(image, _)| image == "rust:slim-trixie"),
+        images.iter().any(|(image, _)| image == "rust:trixie"),
         "the trixie container is the one that fixes the floor; it must stay allowed"
     );
     for (image, glibc) in images {

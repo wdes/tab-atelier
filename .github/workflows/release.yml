@@ -28,7 +28,11 @@ jobs:
         # not from the Rust version. `runs-on` only supplies the host.
         runs-on: ubuntu-24.04
         container:
-            image: rust:slim-trixie
+            # Full trixie, not `-slim`: same glibc 2.41, so the same floor, but
+            # it carries git, curl, build-essential, binutils and the
+            # X11/fontconfig dev headers, which removes most of the install step
+            # below and puts git there before checkout runs.
+            image: rust:trixie
         # Container jobs default to `sh`; the deb steps use bash arrays.
         defaults:
             run:
@@ -43,35 +47,25 @@ jobs:
             # files. See the same step in build.yml for the full account.
             - name: Install git (so checkout does a real clone)
               run: |
-                  apt-get update
-                  apt-get install -y --no-install-recommends git ca-certificates
+                  command -v git >/dev/null || { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; }
             - uses: actions/checkout@v7
             - name: Check the build environment's libc floor
               # A release is the worst place to discover the floor is wrong.
               run: scripts/check-build-env.sh
             - name: Install system dependencies
-              # Plain apt: root inside the container, no `sudo`. binutils is
-              # for objcopy (--dbgsym) and for scripts/check-deb-glibc.sh.
+              # Only what the full trixie image does not already carry. It
+              # brings build-essential, binutils (objcopy for --dbgsym, objdump
+              # for the glibc check), ca-certificates, curl, git and the
+              # X11/fontconfig dev headers.
               run: |
                   apt-get update
                   apt-get install -y --no-install-recommends \
-                      build-essential \
-                      binutils \
-                      ca-certificates \
-                      curl \
-                      git \
                       pkg-config \
                       libvulkan-dev \
                       libwayland-dev \
                       libxkbcommon-dev \
                       libxkbcommon-x11-dev \
-                      libx11-dev \
-                      libxcb1-dev \
-                      libxcb-render0-dev \
-                      libxcb-shm0-dev \
-                      libxcb-xkb-dev \
-                      libfontconfig-dev \
-                      libfreetype-dev
+                      libxcb-xkb-dev
             - name: Install Rust toolchain
               uses: dtolnay/rust-toolchain@stable
               with:
@@ -159,7 +153,7 @@ jobs:
         # Nothing is compiled here, so this host sets no glibc floor. It stays
         # off `ubuntu-latest` only so that "no floating image in a workflow
         # that ships packages" remains one rule; the job that decides the floor
-        # is `build`, which links inside rust:slim-trixie.
+        # is `build`, which links inside the trixie container.
         runs-on: ubuntu-24.04
         needs: build
         permissions:
