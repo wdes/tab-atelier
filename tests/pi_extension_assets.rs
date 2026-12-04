@@ -98,6 +98,22 @@ fn routes_the_anthropic_provider_at_the_gateway() {
 }
 
 #[test]
+fn deepseek_model_names_resolve_through_the_gateway() {
+    // pi's built-in `deepseek` provider has its own catalog and asks DeepSeek
+    // for a key, so `--model deepseek-flash` used to die with "No API key found
+    // for deepseek" even though the tab holds a gateway token. Pointing that
+    // provider at the same Anthropic-wire endpoint is what makes the native
+    // names usable. The model id is only a label: the gateway decides what it
+    // maps to, so no model is pinned here.
+    assert!(
+        EXTENSION.contains("registerProvider(\"deepseek\""),
+        "the built-in deepseek provider must be redirected at the gateway"
+    );
+    assert!(EXTENSION.contains("\"deepseek-flash\""));
+    assert!(EXTENSION.contains("api: \"anthropic-messages\""));
+}
+
+#[test]
 fn stays_inert_outside_a_tab() {
     // The gateway half is allowed to run anywhere (a user may export the
     // variable), but status reporting must not fire from a plain shell.

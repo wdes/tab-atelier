@@ -86,16 +86,58 @@ export default function tabAtelier(pi) {
   );
   if (baseUrl) {
     const apiKey = (process.env.ANTHROPIC_API_KEY ?? "").trim();
+    const credential = apiKey ? { apiKey: "$ANTHROPIC_API_KEY" } : {};
     try {
       // The built-in provider keeps its model catalog; only the endpoint (and,
       // when relay mode gave us one, the key) changes. Pinning the key also
       // stops a stored pi login from racing ahead of the relay token.
-      const config = apiKey ? { baseUrl, apiKey: "$ANTHROPIC_API_KEY" } : { baseUrl };
-      pi.registerProvider("anthropic", config);
+      pi.registerProvider("anthropic", { baseUrl, ...credential });
       debugLog(`provider anthropic -> ${baseUrl} (key ${apiKey ? "pinned" : "left to pi"})`);
     } catch (err) {
       // An older pi without registerProvider still gets the status hooks.
-      debugLog(`registerProvider failed: ${err}`);
+      debugLog(`registerProvider(anthropic) failed: ${err}`);
+    }
+
+    try {
+      // pi's built-in `deepseek` provider is a separate catalog: asking for
+      // `--model deepseek-flash` selects it and then fails with "No API key
+      // found for deepseek", because the key in this tab belongs to the
+      // gateway, not to DeepSeek. Overriding that provider onto the same
+      // Anthropic-wire endpoint makes DeepSeek's own model names resolve
+      // through the gateway instead.
+      //
+      // The model id is the only thing that crosses: no model is chosen here,
+      // and none is chosen by the caller. Whatever id arrives, the gateway maps
+      // it to whatever the operator configured, so this stays provider-agnostic
+      // - swap the relay for a different backend and these names still work.
+      pi.registerProvider("deepseek", {
+        baseUrl,
+        ...credential,
+        api: "anthropic-messages",
+        models: [
+          {
+            id: "deepseek-flash",
+            name: "deepseek-flash (via gateway)",
+            reasoning: true,
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 128_000,
+            maxTokens: 8_192,
+          },
+          {
+            id: "deepseek-v4-pro",
+            name: "deepseek-v4-pro (via gateway)",
+            reasoning: true,
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 128_000,
+            maxTokens: 8_192,
+          },
+        ],
+      });
+      debugLog(`provider deepseek -> ${baseUrl} (anthropic wire, gateway decides)`);
+    } catch (err) {
+      debugLog(`registerProvider(deepseek) failed: ${err}`);
     }
   } else if (IN_TAB) {
     // The usual cause of "cannot auth" inside a tab: no gateway configured, so
