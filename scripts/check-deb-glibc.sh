@@ -20,14 +20,18 @@
 #   2. what the shipped binaries actually NEED (max `GLIBC_X.Y` symbol version),
 #      which is what breaks if the declared floor is ever loosened by hand.
 #
-# The ceiling defaults to the glibc in Debian trixie. This script guards the
-# packages CI actually built; tests/deb_glibc_floor.rs guards the policy that
-# produced them (runner image, compiler pin, call sites), offline and cheaply.
+# The ceiling comes from scripts/libc-floor.conf, the same file the build-env
+# check and tests/deb_glibc_floor.rs read. This script guards the packages CI
+# actually built; tests/deb_glibc_floor.rs guards the policy that produced them,
+# offline and cheaply.
 
 set -euo pipefail
 
-CEILING="${DEB_GLIBC_CEILING:-2.41}"
-cd "$(dirname "$0")/.."
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/libc-floor.conf
+. "$here/libc-floor.conf"
+CEILING="${DEB_GLIBC_CEILING:?libc-floor.conf must define DEB_GLIBC_CEILING}"
+cd "$here/.."
 
 debs=("$@")
 if [ ${#debs[@]} -eq 0 ]; then
@@ -109,8 +113,9 @@ for deb in "${debs[@]}"; do
             | sort -u \
             | head -10 \
             | sed 's/^/    /' >&2
-        echo "  the linker's glibc set that floor: build on ubuntu-24.04" >&2 \
-             "(glibc 2.39), not ubuntu-latest (2.43+)" >&2
+        echo "  the linker's glibc set that floor, so the package was linked" >&2
+        echo "  outside the target distribution. Allowed build images:" >&2
+        printf '%s\n' $DEB_BUILD_IMAGES | cut -d= -f1 | sed 's/^/    /' >&2
         fail=1
     elif [ -n "$declared" ] && over_ceiling "$declared"; then
         printf ' FAIL\n'

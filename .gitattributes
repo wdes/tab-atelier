@@ -3,6 +3,11 @@
 
 .gitignore export-ignore
 .gitattributes export-ignore
+# Archives deliberately carry no CI or agent config. The packaging policy these
+# workflows implement lives in scripts/libc-floor.conf, and CI verifies it by
+# running scripts/check-build-env.sh inside the build container and
+# scripts/check-deb-glibc.sh on the packages it produced, so nothing here needs
+# the workflow files at build time.
 .github/ export-ignore
 .claude/ export-ignore
 AGENTS.md export-ignore

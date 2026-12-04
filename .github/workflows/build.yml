@@ -50,6 +50,13 @@ jobs:
             deb-artifact-id: ${{ steps.upload-deb.outputs.artifact-id }}
         steps:
             - uses: actions/checkout@v7
+            # Prove this machine may link packages at all, before spending
+            # minutes on a build whose artifact could not install. Reads the
+            # glibc of the environment it is standing in, so a runner or image
+            # that silently moved on cannot slip past a workflow file that still
+            # names the right thing.
+            - name: Check the build environment's libc floor
+              run: scripts/check-build-env.sh
             # The runner image's Android SDK / dotnet / ghc used to be deleted
             # here to free ~30 GB, because `ubuntu-latest` only had ~14 GB. None
             # of them are mounted into this container, and the slim trixie image

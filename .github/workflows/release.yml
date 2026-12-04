@@ -39,6 +39,9 @@ jobs:
             attestations: write   # store the resulting provenance
         steps:
             - uses: actions/checkout@v7
+            - name: Check the build environment's libc floor
+              # A release is the worst place to discover the floor is wrong.
+              run: scripts/check-build-env.sh
             - name: Install system dependencies
               # Plain apt: root inside the container, no `sudo`. binutils is
               # for objcopy (--dbgsym) and for scripts/check-deb-glibc.sh.

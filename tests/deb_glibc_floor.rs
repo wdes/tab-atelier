@@ -4,234 +4,173 @@
 // in Cargo.toml also covers `tests/`, which never sets `cfg(test)`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! The .deb we publish must install on every Debian we support, and the one
-//! published nightly did not: it declared `libc6 (>= 2.43)` because it was
-//! linked on `ubuntu-latest`, which had moved to a glibc newer than anything
-//! Debian ships. The floor is a property of the *build machine*, not of the
-//! Rust version: `cargo deb` derives `libc6 (>= X)` from the symbol versions
-//! the binary needs, and the linker binds e.g. `sinf` to the version of the
-//! libc it linked against. Downgrading the compiler does not move it.
+//! The .deb we publish must install on every Debian we support, and one
+//! nightly did not: it declared `libc6 (>= 2.43)` because it was linked on
+//! `ubuntu-latest`, which had moved to a glibc newer than anything Debian
+//! ships. The floor is a property of the *build machine*, not of the Rust
+//! version — `cargo deb` derives `libc6 (>= X)` from the symbol versions the
+//! binary needs, and the linker binds libm float functions to the version of
+//! the libc it linked against. Downgrading the compiler does not move it.
 //!
-//! The fix is to link inside the distribution we ship to, so the workflows
-//! build in a `rust:slim-trixie` container. A container job still declares
-//! `runs-on`, but that host is only where the container runs: once a job has a
-//! `container:`, the package's floor comes from the image, and the runner
-//! image stops mattering.
+//! So the policy is data, not prose in a workflow: `scripts/libc-floor.conf`
+//! states the ceiling and the images allowed to link packages. This test holds
+//! that data to what we ship (trixie's glibc) and holds the scripts that
+//! consume it to that same file.
 //!
-//! These tests are the cheap, offline half of the guard. They fail on the
-//! template mistake that caused it (no container, so a floating runner image
-//! decides the floor, or a floating compiler), which a workflow edit can
-//! otherwise reintroduce with nothing in `cargo test` noticing.
-//!
-//! The expensive half is `scripts/check-deb-glibc.sh`, which reads the actual
-//! built packages in CI; these tests keep its ceiling and its call sites
-//! honest.
+//! Deliberately reads nothing under `.github/`. That directory is
+//! `export-ignore`d, and for good reason: `actions/checkout` falls back to
+//! GitHub's REST tarball when the job container has no git, and that tarball is
+//! `git archive` output. A test that read the workflow files compiled fine in
+//! every clone and broke the moment it ran in the containerised build. What CI
+//! actually needs to verify is the environment it is standing in, which
+//! `scripts/check-build-env.sh` does at run time, and the artifact it produced,
+//! which `scripts/check-deb-glibc.sh` does.
 
-/// glibc in Debian trixie, the distribution the packages target. A package
-/// that needs more than this installs nowhere.
-const TRIXIE_GLIBC: &str = "2.41";
+/// The floor file, and the two scripts that must agree with it.
+const FLOOR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/libc-floor.conf");
+const ARTIFACT_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/check-deb-glibc.sh");
+const ENV_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/check-build-env.sh");
 
-/// The build image, and the glibc it links against. Building here makes the
-/// floor trixie's own: `libc6 (>= 2.41)`, which is exactly [`TRIXIE_GLIBC`].
-const BUILD_IMAGE: &str = "rust:slim-trixie";
+fn read(path: &str) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"))
+}
 
-/// Images a .deb may be built in or on, and the glibc each provides.
-///
-/// `ubuntu-latest` is deliberately absent: GitHub moved it to 26.04 (glibc
-/// 2.43) with no change on our side, which is the failure this list prevents.
-/// The ubuntu entries remain legal only as `runs-on` hosts for jobs that have
-/// no container; a job that has one is judged on the container alone.
-const ALLOWED_IMAGES: &[(&str, &str)] = &[
-    (BUILD_IMAGE, TRIXIE_GLIBC),
-    ("debian:trixie-slim", TRIXIE_GLIBC),
-    ("ubuntu-22.04", "2.35"),
-    ("ubuntu-24.04", "2.39"),
-];
+/// `KEY="value"` out of the shell-style floor file.
+fn value(conf: &str, key: &str) -> String {
+    conf.lines()
+        .find_map(|line| {
+            let line = line.trim();
+            if line.starts_with('#') {
+                return None;
+            }
+            let rest = line.strip_prefix(key)?.strip_prefix('=')?;
+            Some(rest.trim().trim_matches('"').to_string())
+        })
+        .unwrap_or_else(|| panic!("scripts/libc-floor.conf does not define {key}"))
+}
 
-/// Workflows that produce or ship .deb packages.
-const DEB_WORKFLOWS: &[(&str, &str)] = &[
-    ("build.yml", include_str!("../.github/workflows/build.yml")),
-    ("release.yml", include_str!("../.github/workflows/release.yml")),
-    ("apt-publish.yml", include_str!("../.github/workflows/apt-publish.yml")),
-];
-
-/// Naive numeric version compare, enough for `X.Y` glibc versions.
-fn version_le(a: &str, b: &str) -> bool {
+/// Naive numeric compare, enough for `X.Y` glibc versions.
+fn version_gt(a: &str, b: &str) -> bool {
     let parse = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
     let (a, b) = (parse(a), parse(b));
     for i in 0..a.len().max(b.len()) {
         let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
         if x != y {
-            return x < y;
+            return x > y;
         }
     }
-    true
+    false
 }
 
-/// `runs-on:` values in a workflow, trimmed.
-fn runners(workflow: &str) -> Vec<&str> {
-    workflow
-        .lines()
-        .filter_map(|line| {
-            let rest = line.trim().strip_prefix("runs-on:")?;
-            Some(rest.trim())
+/// `image=glibc` entries from the floor file.
+fn build_images(conf: &str) -> Vec<(String, String)> {
+    let raw = value(conf, "DEB_BUILD_IMAGES");
+    raw.split_whitespace()
+        .map(|entry| {
+            let (image, glibc) = entry
+                .split_once('=')
+                .unwrap_or_else(|| panic!("DEB_BUILD_IMAGES entry `{entry}` is not image=glibc"));
+            (image.to_string(), glibc.to_string())
         })
         .collect()
 }
 
-/// `image:` values of `container:` blocks, trimmed. In these workflows the only
-/// `image:` key is a job container's (checked by `only_containers_use_image`),
-/// so a plain scan is enough and stays readable.
-fn containers(workflow: &str) -> Vec<&str> {
-    workflow
-        .lines()
-        .filter_map(|line| {
-            let rest = line.trim().strip_prefix("image:")?;
-            Some(rest.trim())
-        })
-        .collect()
-}
-
-fn glibc_of(name: &str) -> &'static str {
-    let Some(&(_, glibc)) = ALLOWED_IMAGES.iter().find(|(allowed, _)| *allowed == name) else {
-        panic!(
-            "`{name}` is not a known build image. A package built there \
-             demands that image's glibc at install time; if it is <= \
-             trixie's {TRIXIE_GLIBC}, add it to ALLOWED_IMAGES with its \
-             glibc version, otherwise do not build .debs there."
-        )
-    };
-    glibc
-}
-
 #[test]
-fn every_deb_is_linked_inside_the_distribution_we_ship_to() {
-    // A container decides the floor; without one the runner does, and runner
-    // images float. So: build in the container, and keep every image (of
-    // either kind) at or below trixie's glibc.
-    for (name, workflow) in DEB_WORKFLOWS {
-        let containers = containers(workflow);
-        assert!(
-            !containers.is_empty(),
-            "{name} builds .debs on a runner image, so the package's glibc \
-             floor follows whatever `runs-on` resolves to. Build it in \
-             `{BUILD_IMAGE}` instead."
-        );
-        for image in containers {
-            let glibc = glibc_of(image);
-            assert!(
-                version_le(glibc, TRIXIE_GLIBC),
-                "{name} builds in `{image}` (glibc {glibc}), newer than trixie's \
-                 {TRIXIE_GLIBC}: the .deb would not install there"
-            );
-        }
-
-        let runners = runners(workflow);
-        assert!(!runners.is_empty(), "{name} has a job with no runner");
-        for image in runners {
-            // Hosts still have to be sane (a container job is launched by a
-            // runner), but they no longer set the floor when a container is
-            // present, which the assertion above guarantees.
-            let glibc = glibc_of(image);
-            assert!(
-                version_le(glibc, TRIXIE_GLIBC),
-                "{name} runs on `{image}` (glibc {glibc}), newer than trixie's \
-                 {TRIXIE_GLIBC}"
-            );
-        }
-    }
-}
-
-#[test]
-fn only_containers_use_the_image_key() {
-    // `containers()` scans for `image:`; that is only sound while no other
-    // step or service uses the key. This keeps the parser honest.
-    for (name, workflow) in DEB_WORKFLOWS {
-        let image_lines = workflow.lines().filter(|l| l.trim().starts_with("image:")).count();
-        assert_eq!(
-            image_lines,
-            containers(workflow).len(),
-            "{name}: the `image:` scan missed a line"
-        );
-    }
-}
-
-#[test]
-fn the_guard_ceiling_matches_the_debian_we_ship_to() {
-    // The script's default is what CI enforces; if the two drift, either CI
-    // lets a too-new package through or rejects a fine one.
-    let script = include_str!("../scripts/check-deb-glibc.sh");
-    let ceiling = script
-        .split("DEB_GLIBC_CEILING:-")
-        .nth(1)
-        .and_then(|rest| rest.split('}').next())
-        .expect("scripts/check-deb-glibc.sh must default DEB_GLIBC_CEILING");
+fn the_ceiling_is_the_debian_we_actually_ship_to() {
+    let conf = read(FLOOR);
+    let ceiling = value(&conf, "DEB_GLIBC_CEILING");
+    // Bump this when we move to a newer Debian, in the same commit as the conf:
+    // two sources that must agree, because a silently stale one either lets a
+    // too-new package through or rejects a fine one.
     assert_eq!(
-        ceiling, TRIXIE_GLIBC,
-        "the guard's ceiling and the test's trixie version disagree"
+        ceiling, "2.41",
+        "the ceiling moved; update this test to the new Debian's glibc so the \
+         number is a deliberate decision rather than an edit"
     );
 }
 
 #[test]
-fn every_deb_workflow_runs_the_guard() {
-    // The container makes the floor predictable; running the script catches
-    // the case the container cannot (a dependency that links a newer symbol
-    // set on its own).
-    for (name, workflow) in DEB_WORKFLOWS {
+fn every_allowed_image_can_install_on_the_ceiling() {
+    let conf = read(FLOOR);
+    let ceiling = value(&conf, "DEB_GLIBC_CEILING");
+    let images = build_images(&conf);
+    assert!(
+        images.iter().any(|(image, _)| image == "rust:slim-trixie"),
+        "the trixie container is the one that fixes the floor; it must stay allowed"
+    );
+    for (image, glibc) in images {
         assert!(
-            workflow.contains("scripts/check-deb-glibc.sh"),
-            "{name} builds .debs without running scripts/check-deb-glibc.sh"
+            !version_gt(&glibc, &ceiling),
+            "`{image}` provides glibc {glibc}, above the ceiling {ceiling} \
+             (Debian trixie): packages linked there would not install"
         );
     }
 }
 
 #[test]
-fn the_compiler_is_pinned_in_every_deb_workflow() {
-    // A floating `@stable` is the second way to raise the floor without a diff
-    // that looks like it: a new rustc can reference libc symbols that did not
-    // exist when the floor was chosen.
-    let mut versions = Vec::new();
-    for &(name, workflow) in DEB_WORKFLOWS {
-        let lines: Vec<&str> = workflow.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            let is_action = line.trim_start().starts_with("uses: dtolnay/rust-toolchain");
-            if !is_action {
-                continue;
-            }
-            let pinned = lines[i + 1..lines.len().min(i + 5)]
-                .iter()
-                .any(|l| l.trim_start().starts_with("toolchain:"));
-            assert!(
-                pinned,
-                "{name}:{}: rust-toolchain is used without an explicit \
-                 `toolchain:` pin",
-                i + 1
-            );
-        }
-        if let Some(v) = workflow.lines().find_map(|l| l.trim().strip_prefix("RUST_VERSION:")) {
-            versions.push((name, v.trim().trim_matches('"')));
-        }
-    }
-    // Missing pins must not read as "nothing to disagree with": every workflow
-    // that builds a package declares the compiler it used.
-    for (name, version) in &versions {
-        assert!(!version.is_empty(), "{name} declares an empty RUST_VERSION");
-    }
-    let pinned_in: Vec<&str> = versions.iter().map(|(name, _)| *name).collect();
-    for &(name, _) in DEB_WORKFLOWS {
+fn the_artifact_check_consumes_the_floor_file() {
+    // A hardcoded ceiling in the script would drift from the conf the moment
+    // one is edited, and the script is the thing CI actually enforces.
+    let script = read(ARTIFACT_CHECK);
+    assert!(
+        script.contains("libc-floor.conf"),
+        "scripts/check-deb-glibc.sh must source scripts/libc-floor.conf"
+    );
+    assert!(
+        script.contains("DEB_GLIBC_CEILING:?"),
+        "scripts/check-deb-glibc.sh must refuse to run without a ceiling"
+    );
+    // It must also read both halves: what apt enforces, and what the binary
+    // really needs. Checking only the control file would verify cargo-deb's
+    // arithmetic rather than the linkage.
+    assert!(script.contains("Depends:"), "the declared floor is not checked");
+    assert!(script.contains("GLIBC_"), "the symbols actually needed are not checked");
+}
+
+#[test]
+fn the_env_check_measures_this_machine() {
+    // The regression was a runner silently moving to a newer glibc. A check
+    // that reads /etc/os-release alone would believe a codename over the libc
+    // that does the linking, so the loader is what must be consulted.
+    let script = read(ENV_CHECK);
+    assert!(
+        script.contains("ldd --version"),
+        "scripts/check-build-env.sh must read the glibc version from the loader"
+    );
+    assert!(
+        script.contains("libc-floor.conf"),
+        "scripts/check-build-env.sh must source scripts/libc-floor.conf"
+    );
+}
+
+#[test]
+fn the_archived_tree_carries_what_ci_needs() {
+    // Belt and braces for the trap that broke the build: nothing this policy
+    // depends on may live under an export-ignored path. The check is textual
+    // (no git in the build container), so it asserts on `.gitattributes`
+    // rather than on an archive.
+    let attrs = read(concat!(env!("CARGO_MANIFEST_DIR"), "/.gitattributes"));
+    let ignored: Vec<&str> = attrs
+        .lines()
+        .filter(|line| line.trim_end().ends_with("export-ignore"))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    for dir in [".claude/", ".github/"] {
         assert!(
-            pinned_in.contains(&name),
-            "{name} builds .debs but never declares RUST_VERSION"
+            ignored.contains(&dir),
+            "{dir} should stay export-ignored: a GitHub tarball checkout drops \
+             it, so anything under it must not be a build input"
         );
     }
-    let first = versions.first().map(|(_, version)| *version);
-    for (name, version) in &versions {
-        assert_eq!(
-            Some(*version),
-            first,
-            "{name} pins a different compiler than {}; the package CI tests is \
-             then not the package CI ships",
-            versions.first().map_or(*name, |(n, _)| n)
+    for path in [
+        "scripts/libc-floor.conf",
+        "scripts/check-deb-glibc.sh",
+        "scripts/check-build-env.sh",
+    ] {
+        assert!(
+            !ignored.iter().any(|dir| path.starts_with(dir)),
+            "{path} is an input of the packaging guard but sits under an \
+             export-ignored path"
         );
     }
 }
