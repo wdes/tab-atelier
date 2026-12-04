@@ -71,6 +71,18 @@ jobs:
         # tweaks from the release workflow itself).
         if: ${{ !contains(github.event.head_commit.message, '[skip apt]') }}
         steps:
+            # BEFORE checkout: actions/checkout shells out to git, and this
+            # image ships none, so the action silently falls back to GitHub's
+            # tarball - a tree with no `.git` and no `export-ignore` files. That
+            # broke the publish here twice over: rustfmt lost its config (so
+            # `cargo fmt --check` rewrapped code to the default width) and the
+            # GPG step's `git config --local` died with "not in a git
+            # directory". Installing git first makes this a real clone, like
+            # every non-container job.
+            - name: Install git (so checkout does a real clone)
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends git ca-certificates
             - uses: actions/checkout@v7
               with:
                   # Depth 1 is enough here: the version comes from GITHUB_REF

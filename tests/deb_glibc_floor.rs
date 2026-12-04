@@ -154,7 +154,17 @@ fn the_archived_tree_carries_what_ci_needs() {
     // alike, and it is the property we actually care about - if any input were
     // export-ignored, this read would fail rather than a policy file reporting
     // on itself.
-    for path in [FLOOR, ARTIFACT_CHECK, ENV_CHECK] {
+    for path in [
+        FLOOR,
+        ARTIFACT_CHECK,
+        ENV_CHECK,
+        // Not part of the packaging guard, but the same class of input: a file
+        // the build reads. Rustfmt's width lives here, so a checkout without it
+        // reformats the tree to the default 100 columns and `cargo fmt --check`
+        // fails on code nobody touched. That is exactly what happened when CI
+        // fell back to a tarball.
+        concat!(env!("CARGO_MANIFEST_DIR"), "/rustfmt.toml"),
+    ] {
         let _ = read(path);
     }
 

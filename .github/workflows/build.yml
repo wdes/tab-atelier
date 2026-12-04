@@ -49,6 +49,22 @@ jobs:
         outputs:
             deb-artifact-id: ${{ steps.upload-deb.outputs.artifact-id }}
         steps:
+            # BEFORE checkout, and this ordering is load-bearing.
+            #
+            # actions/checkout shells out to git. In a container job git is
+            # whatever the image ships, and `rust:slim-trixie` ships none - so
+            # the action silently falls back to downloading GitHub's tarball,
+            # which is `git archive` output. That tree has no `.git` and none of
+            # the `export-ignore` files, which is not the repository anyone
+            # develops against: rustfmt loses its config (and rewraps code to
+            # the default width) and every `git config --local` fails with
+            # "not in a git directory". Installing git here makes checkout do
+            # the real clone, and the container job then sees what every other
+            # job sees.
+            - name: Install git (so checkout does a real clone)
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends git ca-certificates
             - uses: actions/checkout@v7
             # Prove this machine may link packages at all, before spending
             # minutes on a build whose artifact could not install. Reads the

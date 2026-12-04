@@ -38,6 +38,13 @@ jobs:
             id-token: write       # sign attestations via Sigstore
             attestations: write   # store the resulting provenance
         steps:
+            # BEFORE checkout: actions/checkout needs git, the image has none,
+            # and the tarball fallback has no `.git` and no `export-ignore`
+            # files. See the same step in build.yml for the full account.
+            - name: Install git (so checkout does a real clone)
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends git ca-certificates
             - uses: actions/checkout@v7
             - name: Check the build environment's libc floor
               # A release is the worst place to discover the floor is wrong.
