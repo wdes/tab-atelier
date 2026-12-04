@@ -54,12 +54,67 @@ impl Drop for Scratch {
 }
 
 /// A child killed when the test ends, however it ends.
-struct Serving(Child);
+///
+/// `stderr` stays here rather than on the [`Child`] so that the drain thread
+/// outlives `wait_until_listening` and keeps the buffer available for a
+/// failure message later in the test.
+struct Serving {
+    child: Child,
+    stderr: Option<Stderr>,
+}
 
 impl Drop for Serving {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A child's stderr, drained continuously on a thread.
+///
+/// Reading it only when the child has already died (the previous shape) looks
+/// harmless and is not: the proxy logs about a kilobyte per refused request at
+/// `RUST_LOG=warn`, the pipe buffer holds 64 KiB, and nothing empties it while
+/// the test runs. Past that the child blocks in `write` and stops answering.
+/// [`a_malformed_authorization_header_is_refused_rather_than_fatal`] sends 33
+/// bad headers, so it was the first to stall: the connection was accepted and
+/// then went silent, the 10s read timeout expired, and the test failed on an
+/// empty response — intermittently, because whether the ceiling is reached
+/// depends on how much else the binary is doing.
+///
+/// The thread reads to end of output, so the buffer also still holds whatever
+/// the child said before it died, which is what the failure messages want.
+struct Stderr(std::sync::Arc<std::sync::Mutex<String>>);
+
+impl Stderr {
+    fn drain(mut pipe: std::process::ChildStderr) -> Self {
+        let buffer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = std::sync::Arc::clone(&buffer);
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        // Lock poisoning would mean a previous panic while
+                        // formatting; the text is diagnostic only, so recover.
+                        let mut sink = match sink.lock() {
+                            Ok(guard) => guard,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                        sink.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                    }
+                }
+            }
+        });
+        Self(buffer)
+    }
+
+    fn text(&self) -> String {
+        match self.0.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
     }
 }
 
@@ -137,7 +192,7 @@ impl Proxy {
         let (port, child) = loop {
             attempt += 1;
             let port = free_port();
-            let child = Command::new(BIN)
+            let mut child = Command::new(BIN)
                 .args(["serve", "--listen", &format!("127.0.0.1:{port}")])
                 .env("TAB_ATELIER_PROXY_CONFIG", scratch.path().join("config"))
                 .env("TAB_ATELIER_PROXY_STATE", scratch.path().join("state"))
@@ -154,8 +209,13 @@ impl Proxy {
                 .spawn()
                 .expect("spawn the proxy");
 
-            let mut child = Serving(child);
-            match wait_until_listening(port, &mut child.0) {
+            let mut child = Serving {
+                // Drained from the moment it starts; see [`Stderr`] for why
+                // reading it only after death is not enough.
+                stderr: child.stderr.take().map(Stderr::drain),
+                child,
+            };
+            match wait_until_listening(port, &mut child.child, child.stderr.as_ref()) {
                 Ok(()) if answers_with(port, &token) => break (port, child),
                 Ok(()) if attempt < 3 => {
                     eprintln!("attempt {attempt} on port {port} lost: it answers, but not with our token");
@@ -184,17 +244,14 @@ impl Proxy {
 ///
 /// Returns the reason it did not, rather than panicking, so a caller can pick
 /// another port and try again — see [`Proxy::start_with`] for why it must.
-fn wait_until_listening(port: u16, child: &mut Child) -> Result<(), String> {
+fn wait_until_listening(port: u16, child: &mut Child, stderr: Option<&Stderr>) -> Result<(), String> {
     for _ in 0..200 {
         // The child's death is checked first, and the order matters: `connect`
         // succeeds against any socket bound to the port, including one belonging
         // to another test. Asking whether our child is alive is the only question
         // whose answer is unambiguous.
         if let Ok(Some(status)) = child.try_wait() {
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                let _ = e.read_to_string(&mut err);
-            }
+            let err = stderr.map(Stderr::text).unwrap_or_default();
             return Err(format!("exited ({status}) before listening: {err}"));
         }
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {

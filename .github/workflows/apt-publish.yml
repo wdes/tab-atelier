@@ -406,6 +406,21 @@ jobs:
                   git_commit_gpgsign: true
                   git_committer_name: 'Wdes Bot'
                   git_committer_email: 'williamdes+wdes-bot@wdes.fr'
+                  # GLOBAL, not the default `--local`. Two reasons, and the
+                  # first one decided it: `--local` writes into the checkout's
+                  # .git/config, and in this container job that write fails with
+                  # "fatal: not in a git directory" even though the clone is
+                  # ordinary - the same command run by hand in the same image
+                  # works, so the action is not standing where it expects. A
+                  # global write has no such dependency.
+                  #
+                  # The second is that local config was in the wrong scope for
+                  # what this job actually commits: the gh-pages publish below
+                  # creates its own orphan repository under ./site, which never
+                  # sees the checkout's local config. The signing that the
+                  # publish step relies on only ever applied if it was global,
+                  # so this also makes that comment true.
+                  git_config_global: true
 
             - name: Sign Release
               env:
