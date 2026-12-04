@@ -15,10 +15,15 @@ use serde_json::Value;
 
 /// The session kinds that are an **external agent CLI** rather than a shell.
 ///
-/// Mirrors the daemon's `catbus | claude | codex` set (`src/lib.rs`). `bash` and
-/// the daemon's other own kinds are deliberately absent — they are terminals,
-/// not agents.
-pub const AGENT_KINDS: [&str; 3] = ["claude", "catbus", "codex"];
+/// Mirrors the daemon's non-shell agent kinds (`is_daemon_kind` in
+/// `src/lib.rs`). `bash` and the daemon's other own kinds are deliberately
+/// absent — they are terminals, not agents.
+///
+/// Keep in step with `src/lib.rs`: a kind missing here is a tab the kiosk will
+/// not treat as an agent at all (`agent_of` returns `None`), so it is dropped
+/// from the agent list and from broadcast targets while looking perfectly
+/// healthy in the GUI.
+pub const AGENT_KINDS: [&str; 4] = ["claude", "catbus", "codex", "pi"];
 
 /// The agent kind of a tab, if it is one.
 ///
@@ -64,6 +69,11 @@ mod tests {
         assert_eq!(agent_of(&json!({ "agent_kind": "claude" })), Some("claude"));
         assert_eq!(agent_of(&json!({ "agent_kind": "catbus" })), Some("catbus"));
         assert_eq!(agent_of(&json!({ "agent_kind": "codex" })), Some("codex"));
+        assert_eq!(
+            agent_of(&json!({ "agent_kind": "pi" })),
+            Some("pi"),
+            "pi reports over the same status channel as the others"
+        );
         assert_eq!(
             agent_of(&json!({ "agent_kind": "bash" })),
             None,

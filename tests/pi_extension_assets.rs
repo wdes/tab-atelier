@@ -46,6 +46,22 @@ fn every_hooked_event_is_subscribed() {
 }
 
 #[test]
+fn uses_esm_imports_not_require() {
+    // pi loads the file as an ES module, where `require` is undefined. The
+    // trace is written inside a `try`, so a `require` here would be swallowed
+    // and the log would silently never appear - the exact failure mode the
+    // trace exists to diagnose.
+    assert!(
+        EXTENSION.contains("from \"node:fs\""),
+        "the debug trace needs static node: imports"
+    );
+    assert!(
+        !EXTENSION.contains("require("),
+        "`require` is not defined in an ES module; use a static import"
+    );
+}
+
+#[test]
 fn reports_over_the_cli_channel() {
     // Same channel Claude's hooks use, so the server side needs no new verb.
     for arg in [
@@ -85,8 +101,14 @@ fn routes_the_anthropic_provider_at_the_gateway() {
 fn stays_inert_outside_a_tab() {
     // The gateway half is allowed to run anywhere (a user may export the
     // variable), but status reporting must not fire from a plain shell.
+    // Whatever the block looks like, the gate must exist and must come before
+    // any pi.on("...") status subscription.
+    let gate = EXTENSION
+        .find("if (!IN_TAB)")
+        .expect("status hooks must be gated on being inside a tab");
+    let first_hook = EXTENSION.find("pi.on(").expect("the extension subscribes to events");
     assert!(
-        EXTENSION.contains("if (!IN_TAB) return;"),
-        "status hooks must be gated on being inside a tab"
+        gate < first_hook,
+        "the IN_TAB gate must run before any hook is subscribed"
     );
 }

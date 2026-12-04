@@ -86,9 +86,36 @@ session in a custom `--session-dir` is not covered: only the id is reported.
 
 ## Debugging
 
+The extension swallows every failure so a broken hook can never disturb the
+agent, which also means it cannot tell you why it did nothing. Turn on the trace
+first when a pi tab misbehaves:
+
+```sh
+tab-atelier env set TAB_ATELIER_PI_DEBUG 1   # then open a new pi tab
+```
+
+It appends what it saw to `~/.local/state/tab-atelier/pi-extension.log`
+(`TAB_ATELIER_PI_DEBUG_FILE` overrides the path): the tab id, whether
+`ANTHROPIC_BASE_URL` and its key were present, which provider was registered,
+the resolved CLI, and every `set-status`/`set-context` call with its exit code
+and stderr. Reading the first few lines usually answers both questions this
+integration raises:
+
+- **the tab is not shown as an agent** — no `set-status` lines, or non-zero
+  exits, mean the hooks are not reaching the daemon. Bare `pi` (started without
+  `tab-atelier pi`) loads no extension at all, so it reports nothing.
+- **pi cannot authenticate** — `base_url=(unset)` means the tab has no gateway,
+  and pi falls back to its own stored login. With a gateway set, the line shows
+  which provider and key were pinned.
+
+Other handles:
+
 - `tab-atelier pi` warns on stderr and still starts pi if the asset is missing.
 - `TAB_ATELIER_PI_EXTENSION=/path/to/pi-extension.js tab-atelier pi` overrides
   the asset (handy when editing it).
 - The model catalog is untouched: only the endpoint changes. To see which
   endpoint pi actually calls, point `ANTHROPIC_BASE_URL` at a local listener
   and watch it get hit.
+- `TAB_ATELIER_NO_BRIEF=1` keeps the agent brief out of the system prompt,
+  exactly as it does for Claude.
+

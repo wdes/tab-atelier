@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
+
+// Static imports, not `require`: pi loads this file as an ES module, where
+// `require` is not defined (the call would throw inside debugLog's try and the
+// trace would silently never be written).
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
+
 /**
  * tab-atelier bridge for the pi coding agent.
  *
@@ -48,8 +56,34 @@ function contextLabel(text) {
   return trimmed.slice(0, 200);
 }
 
+/**
+ * Optional trace, for when a tab "does not detect pi" or "cannot auth".
+ *
+ * Everything here is best effort and every failure is swallowed, which is right
+ * for a live agent but means the integration cannot say why it did nothing.
+ * `TAB_ATELIER_PI_DEBUG=1` appends what it saw (environment, resolution, every
+ * CLI call and its exit code) to `$TAB_ATELIER_PI_DEBUG_FILE`, or to
+ * `${XDG_STATE_HOME:-~/.local/state}/tab-atelier/pi-extension.log`.
+ */
+function debugLog(message) {
+  if (!(process.env.TAB_ATELIER_PI_DEBUG ?? "").trim()) return;
+  try {
+    const stateHome = process.env.XDG_STATE_HOME || `${homedir()}/.local/state`;
+    const path =
+      process.env.TAB_ATELIER_PI_DEBUG_FILE || `${stateHome}/tab-atelier/pi-extension.log`;
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${new Date().toISOString()} ${message}\n`);
+  } catch {
+    // A logger that breaks the agent is worse than no logger.
+  }
+}
+
 export default function tabAtelier(pi) {
   const baseUrl = (process.env.ANTHROPIC_BASE_URL ?? "").trim();
+  debugLog(
+    `start in_tab=${IN_TAB} tab=${process.env._TAB_ID ?? "-"} ` +
+      `base_url=${baseUrl || "(unset)"} key=${process.env.ANTHROPIC_API_KEY ? "set" : "(unset)"}`,
+  );
   if (baseUrl) {
     const apiKey = (process.env.ANTHROPIC_API_KEY ?? "").trim();
     try {
@@ -58,12 +92,21 @@ export default function tabAtelier(pi) {
       // stops a stored pi login from racing ahead of the relay token.
       const config = apiKey ? { baseUrl, apiKey: "$ANTHROPIC_API_KEY" } : { baseUrl };
       pi.registerProvider("anthropic", config);
-    } catch {
+      debugLog(`provider anthropic -> ${baseUrl} (key ${apiKey ? "pinned" : "left to pi"})`);
+    } catch (err) {
       // An older pi without registerProvider still gets the status hooks.
+      debugLog(`registerProvider failed: ${err}`);
     }
+  } else if (IN_TAB) {
+    // The usual cause of "cannot auth" inside a tab: no gateway configured, so
+    // pi falls back to its own login while the tab holds a relay token.
+    debugLog("no ANTHROPIC_BASE_URL: pi will use its own stored credentials");
   }
 
-  if (!IN_TAB) return;
+  if (!IN_TAB) {
+    debugLog("not inside a tab: status reporting disabled");
+    return;
+  }
 
   // Resolved lazily: the first name that actually spawns wins and is reused, so
   // a stale TAB_ATELIER_BIN falls back instead of silently losing the hooks.
@@ -98,8 +141,15 @@ export default function tabAtelier(pi) {
 
   async function run(args) {
     bin ??= await resolveBin();
-    if (!bin) return null;
-    return pi.exec(bin, args, { timeout: 10_000 });
+    if (!bin) {
+      debugLog(`no tab-atelier binary found (tried ${BIN_CANDIDATES.join(", ")}): ${args.join(" ")}`);
+      return null;
+    }
+    const result = await pi.exec(bin, args, { timeout: 10_000 });
+    // Traced, not thrown: a non-zero exit here is the usual reason a tab shows
+    // no state, and without this line the failure is invisible.
+    debugLog(`${bin} ${args.join(" ")} -> ${result?.code} ${(result?.stderr ?? "").trim().slice(0, 200)}`);
+    return result;
   }
 
   /** Fire and forget: status reporting must never delay the agent loop. */
