@@ -142,16 +142,24 @@ jobs:
                       libxcb-render0-dev libxcb-shm0-dev libxcb-xkb-dev \
                       libfontconfig-dev libfreetype-dev \
                       apt-utils gnupg \
-                      gh jq zstd pacman-package-manager
+                      gh jq zstd \
+                      pacman-package-manager makepkg libarchive-tools
                   # Tools the runner used to supply implicitly, which a
                   # container does not inherit. This job found out the hard way:
                   #   gh   - artifact + run-id steps (exit 127 on the first
                   #          containerised run);
                   #   jq   - scripts/ci-artifact-run.sh parses `gh run list`;
-                  #   zstd - repo-add writes .db.tar.zst;
-                  # pacman-package-manager provides repo-add, replacing the
-                  # throwaway `docker run archlinux` this job used to use and
-                  # which cannot work inside a container at all.
+                  #   zstd - repo-add writes .db.tar.zst.
+                  #
+                  # repo-add is why this used to `docker run archlinux`, which
+                  # cannot work in a container job. Debian ships the same script,
+                  # but split across three packages and one of them is not a
+                  # dependency: pacman-package-manager has /usr/bin/repo-add,
+                  # `makepkg` has the shell libraries it sources
+                  # (/usr/share/makepkg/util/*.sh), and libarchive-tools has the
+                  # bsdtar it shells out to. Miss any one and repo-add dies at
+                  # run time, which is exactly how this step failed. Verified as
+                  # a set: repo-add then builds tab-atelier.db and .files.
             - uses: dtolnay/rust-toolchain@stable
               with:
                   toolchain: ${{ env.RUST_VERSION }}
@@ -304,12 +312,15 @@ jobs:
                   ls -1t arch/tab-atelier-headless-*.pkg.tar.zst 2>/dev/null | tail -n +11 | xargs -r rm -f
 
                   if ls arch/*.pkg.tar.zst >/dev/null 2>&1; then
-                      # repo-add comes from Debian's pacman-package-manager
-                      # (installed above). It used to run inside a throwaway
-                      # archlinux container because the runner was Ubuntu and
-                      # had no pacman; the job now runs in trixie, which
-                      # packages the same tool — and docker is not available
-                      # inside a container job anyway, so the old form could
+                      # repo-add comes from Debian's pacman-package-manager, with
+                      # its shell libs from `makepkg` and bsdtar from
+                      # libarchive-tools (all three installed above; leaving any
+                      # out breaks this at run time). It used to run inside a
+                      # throwaway archlinux container because the runner was
+                      # Ubuntu and had no pacman; the job now runs in trixie,
+                      # which packages the same tool — and docker is not
+                      # available inside a container job anyway, so the old form
+                      # could
                       # not work here. Rebuilding fresh drops entries for any
                       # package we just pruned.
                       (

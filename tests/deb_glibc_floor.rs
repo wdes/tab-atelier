@@ -145,11 +145,26 @@ fn the_env_check_measures_this_machine() {
 
 #[test]
 fn the_archived_tree_carries_what_ci_needs() {
-    // Belt and braces for the trap that broke the build: nothing this policy
-    // depends on may live under an export-ignored path. The check is textual
-    // (no git in the build container), so it asserts on `.gitattributes`
-    // rather than on an archive.
-    let attrs = read(concat!(env!("CARGO_MANIFEST_DIR"), "/.gitattributes"));
+    // The trap that broke the build: `actions/checkout` falls back to GitHub's
+    // REST tarball when the job container has no git, and that tarball is
+    // `git archive` output, so every `export-ignore` path is simply absent.
+    //
+    // The primary assertion is therefore the direct one: the guard's inputs are
+    // readable from THIS checkout. That holds in a clone and in a tarball
+    // alike, and it is the property we actually care about - if any input were
+    // export-ignored, this read would fail rather than a policy file reporting
+    // on itself.
+    for path in [FLOOR, ARTIFACT_CHECK, ENV_CHECK] {
+        let _ = read(path);
+    }
+
+    // `.gitattributes` is itself `export-ignore`, so it is legitimately missing
+    // in the tarball checkout. Inspect the exclusions only where the file
+    // exists, instead of making the test depend on the thing it polices.
+    let attrs_path = concat!(env!("CARGO_MANIFEST_DIR"), "/.gitattributes");
+    let Ok(attrs) = std::fs::read_to_string(attrs_path) else {
+        return; // tarball checkout: the readable-inputs check above is the proof
+    };
     let ignored: Vec<&str> = attrs
         .lines()
         .filter(|line| line.trim_end().ends_with("export-ignore"))
