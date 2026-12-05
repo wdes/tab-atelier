@@ -262,14 +262,36 @@ export default function tabAtelier(pi) {
     return out;
   }
 
-  /** What one response cost, per currency. Empty when the rates are unknown. */
-  function responseCost(usage) {
+  /** The entry for `model`, or undefined when the list does not price it. */
+  function entryFor(model) {
+    const entries = rates?.data ?? (Array.isArray(rates) ? rates : []);
+    const byId = (id) =>
+      entries.find((e) => e && (e.id === id || e.name === id || e.display_name === id));
+    if (model) {
+      const hit = byId(model);
+      if (hit) return hit;
+      // A provider may report a dated or suffixed id; accept the longest
+      // published id it starts with, which is still one model, not a blend.
+      const near = entries
+        .filter((e) => e && typeof e.id === "string" && model.startsWith(e.id))
+        .sort((a, b) => b.id.length - a.id.length)[0];
+      if (near) return near;
+    }
+    // Never fall back to pricing every model at once: that was the bug, and it
+    // quoted the sum of the whole catalogue for a single request.
+    return entries.length === 1 ? entries[0] : undefined;
+  }
+
+  /** What one response cost, per currency. Empty when the rate is unknown. */
+  function responseCost(usage, model) {
     if (!rates || !usage) return {};
-    const lines = priceLines(rates);
+    const entry = entryFor(model);
+    if (!entry) return {};
+    const lines = priceLines(entry);
     if (lines.length === 0) return {};
-    // pi's own usage keys, which are camelCase here rather than the wire's
-    // snake_case (`input`, `cacheRead`, ...). Mapping them to the price list's
-    // kinds is the whole of this function's job.
+    // pi keeps these apart - `input` excludes the cached counts, as the
+    // 1035/1536/2573 split on a real response shows - so each is charged at
+    // its own rate rather than the whole prompt at the input rate.
     const tokens = {
       input: usage.input ?? 0,
       output: usage.output ?? 0,
@@ -373,7 +395,9 @@ export default function tabAtelier(pi) {
     const usage = event.message.usage;
     debugLog(`assistant message_end usage=${JSON.stringify(usage)}`);
     if (!usage) return;
-    const spent = responseCost(usage);
+    // The message carries the model the provider actually served, which is
+    // what the gateway priced.
+    const spent = responseCost(usage, event.message.model);
     if (Object.keys(spent).length === 0) return;
     addSpend(spent);
     debugLog(`spend ${JSON.stringify(spent)}`);

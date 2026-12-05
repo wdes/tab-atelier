@@ -87,6 +87,25 @@ fn the_window_is_sized_for_the_gateway_not_for_128k() {
 }
 
 #[test]
+fn a_response_is_priced_at_its_own_model_rate() {
+    // The gateway publishes one entry per model, each already resolved to the
+    // rate in force now. Summing every entry quoted the whole catalogue for a
+    // single request: 1035 input tokens billed at 0.0233 USD when the model's
+    // own rate made it 0.00004. Cached tokens were never the problem - pi keeps
+    // `input` and `cacheRead` apart - the rate lookup was.
+    assert!(EXTENSION.contains("function entryFor"));
+    assert!(EXTENSION.contains("responseCost(usage, event.message.model)"));
+    assert!(
+        EXTENSION.contains("entryFor(model)"),
+        "the rate must be looked up for the served model"
+    );
+    assert!(
+        EXTENSION.contains("entries.length === 1 ? entries[0] : undefined"),
+        "never price against the whole list"
+    );
+}
+
+#[test]
 fn money_is_formatted_per_currency() {
     // A symbol only where it is unambiguous; anything else shows its code, so a
     // sterling figure reads "0.0035 GBP" rather than borrowing a glyph.

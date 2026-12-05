@@ -96,6 +96,11 @@ session total sit in pi's footer:
 €0.0041 · session €0.0312
 ```
 
+Each response is priced at **its own model's** rate: the gateway publishes one
+entry per model, already resolved to the rate in force. Cached tokens are priced
+at the cache rate, which pi reports separately from `input` (a real response
+reads `input: 139, cacheRead: 2432`).
+
 Rates can be quoted in more than one currency, so totals are kept **per
 currency** rather than summed into one number. `$` and `€` render as symbols;
 anything else shows its code (`0.0035 GBP`), because a wrong glyph on a money
