@@ -93,7 +93,7 @@ multiplies them out per response. The last response's cost and the running
 session total sit in pi's footer:
 
 ```
-€0.0041 · session €0.0312
+&euro;0.0041 &middot; session &euro;0.0312
 ```
 
 Each response is priced at **its own model's** rate: the gateway publishes one
@@ -102,7 +102,7 @@ at the cache rate, which pi reports separately from `input` (a real response
 reads `input: 139, cacheRead: 2432`).
 
 Rates can be quoted in more than one currency, so totals are kept **per
-currency** rather than summed into one number. `$` and `€` render as symbols;
+currency** rather than summed into one number. `$` and `&euro;` render as symbols;
 anything else shows its code (`0.0035 GBP`), because a wrong glyph on a money
 figure is worse than four extra characters. `TAB_ATELIER_PRICE_DISPLAY` is not
 needed - the currency comes from the price line itself.

@@ -195,9 +195,12 @@ export default function tabAtelier(pi) {
 
   function currencyText(amount, currency) {
     // A symbol only where it is unambiguous. GBP is deliberately shown as a
-    // code: "£" reads as a pound but the rate may be any sterling quote, and a
-    // wrong glyph on a money figure is worse than four extra characters.
-    const symbol = { USD: "$", EUR: "€" }[currency];
+    // code: a pound sign reads as a pound but the rate may be any sterling
+    // quote, and a wrong glyph on a money figure is worse than four extra
+    // characters. Written as escapes so the source stays ASCII: the non-ASCII
+    // push check would otherwise reject the file, and a symbol is not worth
+    // that. USD and EUR are the only ones with an unambiguous glyph.
+    const symbol = { USD: "$", EUR: "\u20ac" }[currency];
     const digits = Math.abs(amount) < 1 ? 4 : 2;
     const value = amount.toFixed(digits);
     return symbol ? `${symbol}${value}` : `${value} ${currency}`;
@@ -222,7 +225,7 @@ export default function tabAtelier(pi) {
     // Footer status: visible without stealing a transcript line, and it stays
     // until the next response replaces it.
     try {
-      ctx.ui.setStatus("tab-atelier-cost", `${parts.join(" + ")} · session ${totals.join(" + ")}`);
+      ctx.ui.setStatus("tab-atelier-cost", `${parts.join(" + ")} \u00b7 session ${totals.join(" + ")}`);
     } catch {
       // no footer in this mode
     }
