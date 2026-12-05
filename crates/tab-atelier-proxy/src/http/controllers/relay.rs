@@ -556,7 +556,7 @@ pub(crate) async fn shape_and_admit(
             |p| (p.uses_the_subscription(), crate::identity::Vendor::of(p)),
         )
     };
-    let (body, compaction, local) = shape_body(
+    let (body, compaction, local) = match shape_body(
         &body,
         &route,
         &requested,
@@ -572,7 +572,24 @@ pub(crate) async fn shape_and_admit(
         // turns out to need it.
         true,
         vendor,
-    );
+    ) {
+        Ok(shaped) => shaped,
+        // Refused BEFORE the provider is contacted, and reported to the caller
+        // with the cause. Forwarding a tool-less request is not a safe
+        // fallback: the model then answers in its own tool markup as text,
+        // which reads as a broken model and costs a turn to diagnose.
+        Err(refusal) => {
+            log::warn!("proxy: refusing to forward: {}", refusal.describe());
+            return Err(text(
+                400,
+                &format!(
+                    "the tool policy removed every tool this client sent, so the model would \
+                     have none. {}",
+                    refusal.describe()
+                ),
+            ));
+        }
+    };
 
     // Admission gates on the SUBSCRIPTION's budget, so it applies only to a
     // destination that spends it.
@@ -605,6 +622,26 @@ pub(crate) async fn shape_and_admit(
     Ok((body, route, compaction, local))
 }
 
+/// Stop a request the tool policy left with no tools at all.
+///
+/// Forwarding it is not neutral: a model offered no tools answers in its
+/// provider's native tool markup as text, which the caller cannot tell from a
+/// broken model, and the turn is spent diagnosing that. Every other refusal is
+/// logged and the request proceeds — the policy is the operator's to loosen —
+/// so this helper exists to make the one mandatory case explicit at the call
+/// site rather than buried in a six-line `if let`.
+///
+/// # Errors
+///
+/// Returns the [`crate::tools::Refusal::NothingToOffer`] found in the report.
+fn nothing_to_offer(governed: &crate::tools::Report) -> Result<(), crate::tools::Refusal> {
+    governed
+        .refused
+        .iter()
+        .find(|r| matches!(r, crate::tools::Refusal::NothingToOffer { .. }))
+        .map_or(Ok(()), |refusal| Err(refusal.clone()))
+}
+
 /// Shape a request body for the far end: rename the model, compact, govern the
 /// tools, rewrite the Claude Code identity. Returns the body, what compaction
 /// removed, and any local tools injected.
@@ -613,6 +650,15 @@ pub(crate) async fn shape_and_admit(
 /// the real pipeline rather than a copy of it. The order of these passes is
 /// load-bearing — each one's comment says what breaks if it moves — and a copy
 /// in a test would keep passing after the original was reordered.
+///
+/// # Errors
+///
+/// Fails with [`crate::tools::Refusal::NothingToOffer`] when the tool policy
+/// removed every tool the client declared while naming tools of its own. The
+/// caller must not forward that: a model offered no tools answers in its
+/// provider's own markup as text, which is indistinguishable from a broken
+/// model. Any other policy refusal is reported in the log and the request
+/// proceeds, so this is the one refusal that has to reach the caller.
 pub fn shape_body(
     body: &Bytes,
     route: &routing::Route,
@@ -621,7 +667,7 @@ pub fn shape_body(
     policy: &crate::tools::Policy,
     takes_cache: bool,
     vendor: crate::identity::Vendor,
-) -> (Bytes, Option<inspect::Compaction>, Vec<String>) {
+) -> Result<(Bytes, Option<inspect::Compaction>, Vec<String>), crate::tools::Refusal> {
     let rename = (route.model_id != requested).then_some(route.model_id.as_str());
     // The level is the account's, resolved by the caller from wherever the
     // store lives — not the provider's. It reads like a property of the hop,
@@ -653,14 +699,14 @@ pub fn shape_body(
     // it. An account with no policy must not pay for the parse and the
     // re-encode, and that is most accounts on most requests.
     if rename.is_none() && level.is_none() && policy.is_none_or(crate::tools::is_noop) && !rewrites_identity {
-        return (body.clone(), None, Vec::new());
+        return Ok((body.clone(), None, Vec::new()));
     }
 
     let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(body) else {
         // Not JSON. The old `rewrite_model` swallowed this and forwarded the
         // original, which is right — the far end gives a better error than we
         // could — and compaction has nothing to act on either way.
-        return (body.clone(), None, Vec::new());
+        return Ok((body.clone(), None, Vec::new()));
     };
     if let Some(model) = rename {
         v["model"] = serde_json::Value::String(model.to_owned());
@@ -677,6 +723,8 @@ pub fn shape_body(
     let governed = policy.map_or_else(crate::tools::Report::default, |policy| {
         crate::tools::apply(&mut v, policy, takes_cache)
     });
+    // Stop here rather than encode and forward. See `Refusal::NothingToOffer`.
+    nothing_to_offer(&governed)?;
     // After the tool policy, deliberately too: the identity rewrite drops the
     // sentence forbidding the Agent tool once no such tool is left, and "left"
     // means what the policy sent rather than what the client offered. It also
@@ -686,7 +734,7 @@ pub fn shape_body(
         crate::identity::apply(&mut v, vendor, &route.model_id);
     }
     let Ok(encoded) = serde_json::to_vec(&v) else {
-        return (body.clone(), None, Vec::new());
+        return Ok((body.clone(), None, Vec::new()));
     };
     if governed.changed() {
         log::info!(
@@ -766,7 +814,7 @@ pub fn shape_body(
             notices_dropped: elided.notices_dropped,
         })
     };
-    (Bytes::from(encoded), record, governed.local)
+    Ok((Bytes::from(encoded), record, governed.local))
 }
 
 pub(crate) fn provider_health(state: &Arc<State>) -> impl Fn(&str) -> routing::Health + '_ {
@@ -1753,7 +1801,8 @@ mod tests {
             &crate::tools::Policy::default(),
             true,
             crate::identity::Vendor::Anthropic,
-        );
+        )
+        .expect("shaping succeeds");
         let record = record.expect("a level was in force, so a record comes back");
         assert_eq!(record.level, "tools");
         assert_eq!(record.tool_results_elided, 4, "six of ten are inside the keep window");
@@ -1784,7 +1833,8 @@ mod tests {
             &crate::tools::Policy::default(),
             true,
             crate::identity::Vendor::Anthropic,
-        );
+        )
+        .expect("shaping succeeds");
         let declined = declined.expect("still a record");
         assert_eq!(declined.tool_results_elided, 0);
         assert_eq!(
@@ -1822,7 +1872,8 @@ mod tests {
             &crate::tools::Policy::default(),
             true,
             crate::identity::Vendor::Anthropic,
-        );
+        )
+        .expect("shaping succeeds");
         let quiet = quiet.expect("still a record");
         assert_eq!(quiet.tool_results_elided, 0);
         assert_eq!(quiet.level, "all");
@@ -1862,7 +1913,8 @@ mod tests {
             &crate::tools::Policy::default(),
             true,
             crate::identity::Vendor::Anthropic,
-        );
+        )
+        .expect("shaping succeeds");
         assert!(record.is_none(), "the classifier is exempt, so nothing is reported");
         assert_eq!(after, body, "and the body is untouched");
     }
@@ -1892,7 +1944,8 @@ mod tests {
             &crate::tools::Policy::default(),
             true,
             crate::identity::Vendor::Anthropic,
-        );
+        )
+        .expect("shaping succeeds");
         let text = String::from_utf8_lossy(&after);
         assert!(text.contains("chosen-by-router"), "{text}");
         assert!(
@@ -1931,7 +1984,8 @@ mod tests {
             &crate::tools::Policy::default(),
             true,
             crate::identity::Vendor::Anthropic,
-        );
+        )
+        .expect("shaping succeeds");
         assert_eq!(after, body, "nothing to change, so nothing is rebuilt");
         assert!(local.is_empty());
     }
@@ -2035,7 +2089,8 @@ mod tests {
             &crate::tools::Policy::default(),
             true,
             crate::identity::Vendor::Anthropic,
-        );
+        )
+        .expect("shaping succeeds");
         let text = String::from_utf8_lossy(&after);
         assert!(
             text.contains(r#""safeguards":{"mode":"auto"}"#),

@@ -190,6 +190,25 @@ pub enum Refusal {
     /// An `add` entry has no `name`, so it can never be called and would
     /// only be rejected upstream.
     Nameless,
+    /// The client declared tools and the policy left none of them, while
+    /// naming some of its own — i.e. the allow list is written in a spelling
+    /// the client does not use.
+    ///
+    /// This is a refusal rather than a forward, because forwarding is not
+    /// neutral here. A model offered no tools cannot call one, so it answers
+    /// in its provider's native markup as text (`<||DSML||>` for `DeepSeek`),
+    /// which reads as a broken model and burns the turn. The client cannot
+    /// see the cause: nothing in the response says the tools were removed.
+    ///
+    /// Deliberately NOT raised when the allow list is empty. `mode: none`
+    /// with nothing allowed is an operator asking for a text-only hop, and
+    /// that has to keep working.
+    NothingToOffer {
+        /// How many definitions the client sent.
+        offered: usize,
+        /// The allow list, so the message can show what was expected.
+        allow: Vec<String>,
+    },
 }
 
 impl Refusal {
@@ -198,6 +217,11 @@ impl Refusal {
         match self {
             Self::Shadow(name) => format!("`{name}` already exists; add cannot redefine it"),
             Self::Nameless => "an added tool has no `name`".to_owned(),
+            Self::NothingToOffer { offered, allow } => format!(
+                "the client offered {offered} tool(s) and the allow list kept none; \
+                 expected one of [{}]",
+                allow.join(", ")
+            ),
         }
     }
 }
@@ -628,6 +652,20 @@ pub fn apply(body: &mut Value, policy: &Policy, takes_cache: bool) -> Report {
     // whatever `add` contributed, not just the client's survivors.
     report.sent = sent.len();
 
+    // The client asked for tools and the policy left it none, although it
+    // names some of its own: the allow list is written for a different client
+    // (its capitalisation, or another product entirely). Forwarding this is
+    // not neutral - a model with no tools answers in its provider's native
+    // markup as text, which looks like a broken model - so it is refused here,
+    // where the cause can still be named. Empty `allow` is excluded: that is
+    // an operator asking for a text-only hop.
+    if report.offered > 0 && sent.is_empty() && !policy.allow.is_empty() {
+        report.refused.push(Refusal::NothingToOffer {
+            offered: report.offered,
+            allow: policy.allow.clone(),
+        });
+    }
+
     body["tools"] = Value::Array(sent);
     report
 }
@@ -967,6 +1005,55 @@ mod tests {
     /// tool, and the model — offered nothing — answered with its provider's
     /// native tool markup as plain text instead of calling anything. Nothing
     /// in the proxy's own report pointed at the casing.
+    /// A request the policy would strip of every tool is refused, not
+    /// forwarded.
+    ///
+    /// This is the one that matters for anyone hitting the bug above: without
+    /// it the proxy sends a tool-less request, the model answers in its
+    /// provider's own markup as text, and the turn is spent diagnosing a
+    /// "broken model" that is working exactly as instructed.
+    #[test]
+    fn a_request_left_without_tools_is_refused() {
+        // A policy whose names are absent from what the client sent - which is
+        // what another product's toolset looks like. Capitalisation alone no
+        // longer empties the list, so the names are genuinely different here.
+        let policy = Policy {
+            mode: Mode::Allow,
+            allow: vec!["Glob".into(), "Grep".into()],
+            ..Policy::default()
+        };
+        let mut body = request(&["bash", "read"]);
+        let report = apply(&mut body, &policy, true);
+        assert_eq!(report.sent, 0);
+        assert!(
+            matches!(report.refused.as_slice(), [Refusal::NothingToOffer { offered: 2, .. }]),
+            "expected NothingToOffer(2), got {:?}",
+            report.refused
+        );
+    }
+
+    /// ...but an operator asking for a text-only hop still gets one.
+    ///
+    /// `mode: none` with nothing allowed prunes everything by design. Refusing
+    /// it would break a legitimate configuration, and the difference is only
+    /// whether the allow list names anything.
+    #[test]
+    fn an_empty_allow_list_is_not_a_refusal() {
+        let policy = Policy {
+            mode: Mode::None,
+            allow: Vec::new(),
+            ..Policy::default()
+        };
+        let mut body = request(&["bash", "read"]);
+        let report = apply(&mut body, &policy, true);
+        assert_eq!(report.sent, 0);
+        assert!(
+            report.refused.is_empty(),
+            "an empty allow list is a text-only hop, not a mistake: {:?}",
+            report.refused
+        );
+    }
+
     #[test]
     fn the_allow_list_matches_regardless_of_case() {
         let policy = Policy {

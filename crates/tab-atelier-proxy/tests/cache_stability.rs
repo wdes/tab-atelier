@@ -68,7 +68,8 @@ fn shape(body: &Value, vendor: Vendor, level: Compact, policy: &tools::Policy) -
         policy,
         true,
         vendor,
-    );
+    )
+    .expect("shaping succeeds");
     serde_json::from_slice(&out).expect("shaped body is JSON")
 }
 
