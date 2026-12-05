@@ -1,0 +1,34 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: nightly
+Components: main
+Date: Sat, 05 Dec 2026 13:51:08 +0000
+Description: tab-atelier nightly channel
+Label: tab-atelier
+Origin: tab-atelier
+Suite: nightly
+MD5Sum:
+ 5ab29bf36502b6824766912f93c36234              189 Release
+ fa11a3731b25abe2ad01a21f38919c67            53768 main/binary-amd64/Packages
+ de513cadf78082f7eacd1b233b646bd3            11481 main/binary-amd64/Packages.gz
+SHA1:
+ d5678f1b03de893bb130e51a258f76f7d25007ac              189 Release
+ 9752dfe02e2f986f5bfaea03ca2945ab5af41cfd            53768 main/binary-amd64/Packages
+ 62e12435cf1cdcc7c145cdc2e6ee381d941fb2f8            11481 main/binary-amd64/Packages.gz
+SHA256:
+ 4897fe1dcea9be41fb1a96267f04b2da9d75d8d2b8c8901aed55a3017a7104a5              189 Release
+ 664ee2e891394695da63fc6f8a723777351a61520805428dd6f6c3205c4f06ca            53768 main/binary-amd64/Packages
+ d9a91ed40a84c5a2d83815d7e5b0ec60ea371b432885f4a858cbf3ba6e95aea6            11481 main/binary-amd64/Packages.gz
+SHA512:
+ a033c5fe25798cc8354200eb49edc78c0ac536f5f83f2989d03d643bff7c014115a0cef19bb99f8875ec04ebb12ba3a28d696f0e4db83b278b76cea3c36c5218              189 Release
+ 717813d59f3ed58f7092f560d1e65a8f75799654a7fa1d5b20e780d462c13782a21f74d1d834c80d6d8ff3239edc75c16fef229847f7cc6b75d69894415c85a4            53768 main/binary-amd64/Packages
+ 056551367f75c1beb723546f7c48232449c0cb28961ebab7d75dfd420228ef5efbfee3a9bf2a6a34b5c8a995d0b6941f80586c4d8af63eee5630b4fbacf736ec            11481 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQSPsuszZUSCzHA3AUn+9Q7Wwd5HEQUCaxQWzAAKCRD+9Q7Wwd5H
+EfpxAQDfOelnpPLdROCqjKnqDsWrkniPgx3wXiACLV4o0QCY3AEA8cGOmfcKuKTR
+7HEshPAKMQWdcVSRgaz9u1xWJN111wA=
+=Es1R
+-----END PGP SIGNATURE-----

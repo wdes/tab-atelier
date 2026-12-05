@@ -1,0 +1,1085 @@
+Package: tab-atelier-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 35813
+Recommends: tab-atelier (= 0.6.0~nightly20261203235929.e12736b-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-dbgsym_0.6.0~nightly20261203235929.e12736b-1_amd64.ddeb
+Size: 31840952
+MD5sum: fc22e9e06d8a0a66a9242837d6c20731
+SHA1: 262ff21d7e8376f7538980e9d68e3cbf25de1faf
+SHA256: cbebfb7bee2a6041c750c4a406f92dd0ae15f4202195b39aa29351a59c782150
+SHA512: 02f919a0567435071ab1e2bcb2845ec5372127cfa58cae8ab2ede1a72a191ae3d25e7fdbf30aef69ed111d403f9982de3b785be4fb9f17761ccaae6dc03e16ee
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Debug symbols for tab-atelier v0.6.0~nightly20261203235929.e12736b-1 (amd64)
+
+Package: tab-atelier-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 35844
+Recommends: tab-atelier (= 0.6.0~nightly20261204154556.d366e4c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-dbgsym_0.6.0~nightly20261204154556.d366e4c-1_amd64.ddeb
+Size: 31872796
+MD5sum: 83901feb749255f778e05046b3e3ed9a
+SHA1: 6fa129b2fc61570b67f2f5d2dd94d3b3cab23e53
+SHA256: e162e329d6740fbe503e51ff9c7a91d6928278ea6288bef262c836753d41d8ff
+SHA512: c5571af736e5f3099cf6488cc46be47e0c3dd8c40a99fbc7a21da094f9ffe00473196c72855910449c2cc591aa91f93cd70c5d377bf585d6c83adf5f831df1a7
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Debug symbols for tab-atelier v0.6.0~nightly20261204154556.d366e4c-1 (amd64)
+
+Package: tab-atelier-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 35844
+Recommends: tab-atelier (= 0.6.0~nightly20261205133957.7930b2c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-dbgsym_0.6.0~nightly20261205133957.7930b2c-1_amd64.ddeb
+Size: 31872380
+MD5sum: 93eb5940850905e43582ee08c32d85ab
+SHA1: 0d621d8b58edb7a86442e864bfdc28148a203f7b
+SHA256: 3de232d2bf5a131e91c62e84b895a94435196e0105463685a510102422209637
+SHA512: 79d4e9e64a7e1bb20387b89f3a9d5899e902b4a486e654eaad8e068c6da3714b3533fec43d518b507e9e04aae64ee67afd179de820ff941a3ef8283b6a022aef
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Debug symbols for tab-atelier v0.6.0~nightly20261205133957.7930b2c-1 (amd64)
+
+Package: tab-atelier-headless-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 20626
+Recommends: tab-atelier-headless (= 0.6.0~nightly20261203235929.e12736b-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless-dbgsym_0.6.0~nightly20261203235929.e12736b-1_amd64.ddeb
+Size: 18403012
+MD5sum: 59bab00553af859f5e0ce69360c85f2f
+SHA1: da8cc912de41b6289ac163013cdbed110c1c9b5f
+SHA256: 929096ffefa4c3101ac6d9c023209e088b5413f74df3e0c84d0926fa8a21fe18
+SHA512: abf4f601ab48aded075161440c6db9f6fac2390d923225a3f2a5ba8c7880a8be40821cd34afba1bac75c8ada6f51359e061e8d5fbfeed7ec42b14000e8348424
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Debug symbols for tab-atelier-headless v0.6.0~nightly20261203235929.e12736b-1
+ (amd64)
+
+Package: tab-atelier-headless-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 20649
+Recommends: tab-atelier-headless (= 0.6.0~nightly20261204154556.d366e4c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless-dbgsym_0.6.0~nightly20261204154556.d366e4c-1_amd64.ddeb
+Size: 18421756
+MD5sum: fa9ee3009868c6cb519d6ec100e8b391
+SHA1: e0b085b83e86c301b05139b9615cb928f18188ee
+SHA256: f2ad956f0ec88900cf7cbbd0d750ff02af60f17238d2b42b6fa517619b540d21
+SHA512: 31e6196710a9113ef403c0c0db4c2af7b315f8d664f7149dca9393c05fa85bc11ef93a8e42a1ed73c8f75259053676a0f282bfa92da4043e80a130a0454278e5
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Debug symbols for tab-atelier-headless v0.6.0~nightly20261204154556.d366e4c-1
+ (amd64)
+
+Package: tab-atelier-headless-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 20649
+Recommends: tab-atelier-headless (= 0.6.0~nightly20261205133957.7930b2c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless-dbgsym_0.6.0~nightly20261205133957.7930b2c-1_amd64.ddeb
+Size: 18422112
+MD5sum: cbc3cf98f92a5c32ee6ec37f2d01754f
+SHA1: 5a5b18e8eaf21696333c06d6f514c5ac683b1c78
+SHA256: 9359e0f4d852305064bf55251f503b3901495a1b9178a2518c2ad5a28d0a01e9
+SHA512: e9a42641c58992f91f0daa2212848c2e04e669af53681346f5de69f6229f7f5dd2d70523bf50565ea803ed5e27ba62053106c8a4514f8007a849faf33207a9f9
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Debug symbols for tab-atelier-headless v0.6.0~nightly20261205133957.7930b2c-1
+ (amd64)
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261105205347.1c957b9-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22148
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261105205347.1c957b9-1_amd64.deb
+Size: 6618452
+MD5sum: d4839522801154a31b7852903f6b4f3f
+SHA1: b75511e27a0e097d96620752738af1a47a02e69f
+SHA256: a73842c211e921d2e15a4b59974c2ca6b1078cb2aafc6696b18796ceba998d33
+SHA512: c0e87e982702f6b04fc1ca0cf1d0b545725d54fcdbd29a76068726fa3e5e33c9dc6eb578f41631991ade408b24b34b01caf4a2085111c14dd7c1de4df5e6cbe3
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261105211429.7ddce40-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22148
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261105211429.7ddce40-1_amd64.deb
+Size: 6618360
+MD5sum: 7e8c539dea4b2d66efb1551406ed1313
+SHA1: 29339c2fe83cbe2230b9b66a827d4d6323e17f0f
+SHA256: 5385ee320fa4b4c1e1b8ca8976c2d1a80fdd942c8eeb54f486d0cc1a4ce2787c
+SHA512: 01c21073331d2d58d3049487277756619866285c232d720c305b5b024d512ba5e303236fefda3e528ad9f679c4f447383906fae66da3876967811a6273f34d45
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261106072753.5eedc25-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22148
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261106072753.5eedc25-1_amd64.deb
+Size: 6618636
+MD5sum: e592085a27317d862efcd51a59d95fc9
+SHA1: ae5ea0969a7506308b03483d452e093c1de9c433
+SHA256: 5cd1f2d1c0ad3992c2686cf014e3bfb8067430eb60b6511e8d67e8411fdae53b
+SHA512: 10c04e15a27f6f814d2f82b4a37b29307fbb5b1d30c15406f8abed46f82a13206ac0f60ae112f71cf25851ef4e794b5627e7cc5bf85a4dcfa882a564f926b19b
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261106090651.d18b0c7-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22148
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261106090651.d18b0c7-1_amd64.deb
+Size: 6619424
+MD5sum: 46f08db8ce5c3d8de14bb774e1a22276
+SHA1: a52b737fd2d4307d52cefb2d28f1b45969ace3fa
+SHA256: 3e99bdd0065750b0eeed60d49f10bff120cc4f0df880207296b94e05eab21d4f
+SHA512: 660bd9238794f1d97936ce33dc7e662c6729ca1f62db4bbbd5235b69ab2d0816babbe77a2f6bcf8957c71ae449630c8ec23f07c3b3813be3648b020f39950caf
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261116084452.6a62b16-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22177
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261116084452.6a62b16-1_amd64.deb
+Size: 6629760
+MD5sum: 4ab70c333757e4a396a274a69cd9a7d9
+SHA1: 75ed3d2b628f0b60bc2263eac4ebd77b2019555b
+SHA256: c19816773b5508d20ed71fe4c883c76bfeb89b44f7ad561b73292aabf7cf5bb1
+SHA512: b718d6a2f80ed5e82e0b521e2cd139fd2313fa073e6cc85a59a05fd419a1af4471a25c9f2bb111207fe5336889e695931f25fc577313693a560b094a862bf280
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261116141804.d2d9a63-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22177
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261116141804.d2d9a63-1_amd64.deb
+Size: 6629972
+MD5sum: b9bc51d51a5cb701d4415a7140a226d1
+SHA1: f3ef256e2b06ad6675f79846c3ecbcf5f9759113
+SHA256: 7a72689adebbe4897e817e3db753b8a1f03f9ee3cad8b2a88943949ce60637f6
+SHA512: e81d6313695179d6a677bdbcc0f45d756648d9fcc1a1f27c357ca250618154f6c9cb7fc9f3684815ee63b14e01c1abc600d29ec596ab9f572c0809c98018efcc
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261117172114.9c1eff8-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22177
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261117172114.9c1eff8-1_amd64.deb
+Size: 6630004
+MD5sum: f462c93f5d6d9445aa5057f405ec60a8
+SHA1: c066ed80acd3b4950f60c76c0d5315833a57d638
+SHA256: 88059b3b3ddaee0b55c02a05e5819b835aabf91e5dee3d7f2fe53732487dddac
+SHA512: f20661ed066683527adc97bade67adc2ab3c491a4a72b659ad6e178499ad14edc59f56b5902afd2af4bc62ad73298537fe3e380c070371a39e641a547bf5fdb2
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22193
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261203235929.e12736b-1_amd64.deb
+Size: 6634704
+MD5sum: a51653f17434205ee7a91b03d2c5062e
+SHA1: 54fab20719676a76fee873710c17f74528438a06
+SHA256: 0a7778f4f86cad87b43f98dc0d9536a8d063b3df90b9e31a20c65dd2256ea8e8
+SHA512: 77f3576056c72b4a071f4d3d9548ef941eff316eace63244194cd51bd9f5cb9bdc2371061519f19410d4708cd59038ba2f81075b785d80c696ec6fefad7c7bbb
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22173
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261204154556.d366e4c-1_amd64.deb
+Size: 6621716
+MD5sum: 7749832c64a7c54ccbb2c9d77f128a0a
+SHA1: 822319264a19078c40d6562c89a055fa4abdbd3a
+SHA256: 7b1e88391c14572ba8b0b7c96f2fee4eaff65a2a71f8d04cfd76e10cd6ee00a7
+SHA512: 176389c7463b29c6f179fb0128bfa9d4a48ca5a04dba168aace0037313afd58f65d78f33bf1f37858f8aa25271341accf950c1afacc2fdb53c091bb9e03af862
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-headless
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 22185
+Depends: adduser, bubblewrap, init-system-helpers, libc6 (>= 2.39), libgcc-s1, nftables
+Recommends: openssh-client
+Conflicts: tab-atelier
+Replaces: tab-atelier
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-headless_0.6.0~nightly20261205133957.7930b2c-1_amd64.deb
+Size: 6624292
+MD5sum: 6e66e1a103a3221814319f8b622ee244
+SHA1: cbc5f6988d385f9beb76c0621eaabc94b799633e
+SHA256: 411e644235eae6e6a8e0ed83137a49ae5aa844198d416570a1f968d960db46c9
+SHA512: adc7451b09b277bb7e5f29e30eadcb51c2249d251e076072fba421e13d410c0817a8b0c77708f06703ce5a87ee416ed45ed859820471dc486841ac85fc719c54
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns
+ their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without
+ any X11 / gpui dependency. Designed for servers, CI runners, and remote shells
+ where the web viewer should still see the same set of named tabs.
+
+Package: tab-atelier-kiosk-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 8204
+Recommends: tab-atelier-kiosk (= 0.6.0~nightly20261203235929.e12736b-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk-dbgsym_0.6.0~nightly20261203235929.e12736b-1_amd64.ddeb
+Size: 7181228
+MD5sum: 5431fa650942e18a3c4342d6d2d11cc6
+SHA1: a99e8333d754764ccbcf30dc4a2eae2a2d3a0902
+SHA256: f80aca5962c3be5016335f6a82e5cb92b47eb10a281e0623ec1cfd4129df2783
+SHA512: b790983f723163670c607ef674da71d961a0b262154e4f172229dfb01485d5b86aa35de98d60fa00668ab4641bb5013bde2fd0f5988d44fa68bc9add87bee882
+Homepage: https://github.com/wdes/tab-atelier
+Description: Debug symbols for tab-atelier-kiosk v0.6.0~nightly20261203235929.e12736b-1
+ (amd64)
+
+Package: tab-atelier-kiosk-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 8224
+Recommends: tab-atelier-kiosk (= 0.6.0~nightly20261204154556.d366e4c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk-dbgsym_0.6.0~nightly20261204154556.d366e4c-1_amd64.ddeb
+Size: 7201180
+MD5sum: 4e6a228d1545e7334f40269d7a27f3e1
+SHA1: d9bb751d864b0f0273fe0fd266691ad3391bc67e
+SHA256: d2d86089708ff346a0b552f8d0c4c0e91b8de3ed936aeeb9abf57726d90420d2
+SHA512: 01016426769005125bdf1a04fafda3c8f34c832c2444f96df968a41c978ba43e53e3c71fd437f61d240044fef322f65cbd09d9086fe45a263c36a71bbee307e1
+Homepage: https://github.com/wdes/tab-atelier
+Description: Debug symbols for tab-atelier-kiosk v0.6.0~nightly20261204154556.d366e4c-1
+ (amd64)
+
+Package: tab-atelier-kiosk-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 8224
+Recommends: tab-atelier-kiosk (= 0.6.0~nightly20261205133957.7930b2c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk-dbgsym_0.6.0~nightly20261205133957.7930b2c-1_amd64.ddeb
+Size: 7200684
+MD5sum: 0974c19a13aa3099b4e011ab92f50cf4
+SHA1: fc9e38164545e246522ba10655724c1677ec987a
+SHA256: 36e49ee02458e24d37586bc7964a241ce06636c2a37b34ff9b127767294243c5
+SHA512: 24e30e48bd95425138edee93274e613f4a53ff0cecb9bbe4b3d9be57aea88faae2e148e4204e30888e103d45408f45824b9403d1ed625ad4955e763a19c853ba
+Homepage: https://github.com/wdes/tab-atelier
+Description: Debug symbols for tab-atelier-kiosk v0.6.0~nightly20261205133957.7930b2c-1
+ (amd64)
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261105205347.1c957b9-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261105205347.1c957b9-1_amd64.deb
+Size: 2418732
+MD5sum: a5ee239db308eb6a8da157ec1e6522aa
+SHA1: 119c43b56fda8b6e70fedf4d2ce7fccb5b3b0095
+SHA256: ff02abf720c56726613bdd192d31aed51749332f062b3cec6723f417fadc559f
+SHA512: a8b0daf17431a05d502b5a30fa8d5e38b194d52b649cadc2b381ec1f04881274e288bb9fd9adb8cdf0a0a6ecec6efc08ab8a0ce99c51d181778b304ec164cd8f
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261105211429.7ddce40-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261105211429.7ddce40-1_amd64.deb
+Size: 2418728
+MD5sum: 9e3f0de8b26de2916c8dd0f3d4d808a7
+SHA1: 07f8a3384b2f4bd45e108c0e1f6fbe92fa6bd60d
+SHA256: ef063a16c0ea9c8c26bb6e6dc1bb7af198cbc8344cffe01189037c9dd692d6f9
+SHA512: 813508e1bd3a17601382e6d3bfee1501f538f751940ab359797f9479176915d4ba5c17c2d8003871eb0e7a0cf33f9a2e906ec03254378f9a6760950c1398198b
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261106072753.5eedc25-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261106072753.5eedc25-1_amd64.deb
+Size: 2418404
+MD5sum: bb3ab2dfa35c2b7666819aeab578ff54
+SHA1: cbace5eece4d01f34c0cfdc0dcd03ae2aefe95b2
+SHA256: b47bac1a2206a76d5f79cf365686c7e5c4e493d9d2955c4726513369f8b90a26
+SHA512: 29d7eaeff07f1a1e1c77ba45d7eae34e4b6e94958c5bd2eaa66469966cf46fac34b7a07a8c9769714ac637be141422b665903e560b97ec05b7dd4826121810a0
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261106090651.d18b0c7-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261106090651.d18b0c7-1_amd64.deb
+Size: 2418408
+MD5sum: f2a2ab87289c2f12b05ba716af0792c7
+SHA1: 9b7d14912122d72a97be335bde17355548e199c2
+SHA256: b662781a8eef1b4e14ebcae4710bae56c8944ff740620470dbda8d3f85a3f14d
+SHA512: c4b14fe480930e615ef60d990e39771afbd0d5eed0496f7bd6d4b253aa24ee4e9ef92287f90ace9aab0fc109e696431fd06ed6c8a81e9ee58ea454183b4effac
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261116084452.6a62b16-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261116084452.6a62b16-1_amd64.deb
+Size: 2418476
+MD5sum: 9e54204b9748613a8c14d55fdcb3e666
+SHA1: 1731ff8dd8b48215c05e6cf8c10dc0e31b04cf6a
+SHA256: 7aac5390a2b1168e81e9573df2733e3ec4bee45ed7cab65e1e6fc5668ff56c9e
+SHA512: 99ae9cfc4793aeba98eb0f43d2d62bacdceec12681832a53128cb80e9210c04196f2b1f109ceda5924a32d2157a70c93186e547cdf44121a0d0804021dda0205
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261116141804.d2d9a63-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261116141804.d2d9a63-1_amd64.deb
+Size: 2418476
+MD5sum: 519c2bb361a3edc207639f497658579d
+SHA1: 804f4dcffbd0f0e09eb504ecc77e5676eabf3bb0
+SHA256: 5c2816c6104fd14d749f321476826807b9e1c302bdfc0a71f571efbbba630dab
+SHA512: 0f8b242df5d3a7b31884b11af8a59e281c8731b58301e91a9a29ded206cdd2e347cb038e1f737b23e8c1fc90d20f8e621b69e3e2849b7dfbb983073b25f7e5a2
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261117172114.9c1eff8-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261117172114.9c1eff8-1_amd64.deb
+Size: 2418424
+MD5sum: 98e6f1c830122243b68ea92d6205b26d
+SHA1: 0e000a1bf341995be14e8430e6f2d8ecccac645e
+SHA256: b7c0913339378b2fa0ff1706fe1b8b66be106b208f97cd50353c3a0155d8fef1
+SHA512: f28d197a97471bd8325049074a29f26b3be13a5c20b837647a56500da87d70b091d33ee7cafe89fd2d6a0ae5d0dea4f10eee5203b8bac4277efcb12568a06744
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7797
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261203235929.e12736b-1_amd64.deb
+Size: 2418140
+MD5sum: e99831d0fe546cd2c008d10a2b550270
+SHA1: 62a47c15825b0d375c9199523351e056b8a7437f
+SHA256: 79a3f50311c6d30fe7c5f12f1d60a679e1d6135ec118873cbb6303c0fa49e6ad
+SHA512: f78c0295d556ffeb2bfc2ac877552ae2b261ff4b85e04dc51f52457b258adf62f67f5a38541e3d2afab0d319c10ab72ebcfb313492c2dd7ef2beb83f03808051
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7792
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261204154556.d366e4c-1_amd64.deb
+Size: 2415088
+MD5sum: 046833a25ec51a900fe55fdbfbb533b8
+SHA1: def4c4be68904cda1ada93466068307c134bbe3a
+SHA256: 1423ef2cdc950f9af7ea5df877c5a48c1d3d18d3fd45ea63890832887635be70
+SHA512: 3c11d57c1e86afa816eb7c70a72ab2d2e33e239667adf296efc8ec8cd9986581e6fb09ce741790eece2e6e4323efdd775cfab1e90138833e1ed00aa5631e0336
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-kiosk
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 7791
+Depends: adduser, init-system-helpers, libc6 (>= 2.34)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-kiosk_0.6.0~nightly20261205133957.7930b2c-1_amd64.deb
+Size: 2415000
+MD5sum: 0e530ff60e4abca35448d31ae0d675b9
+SHA1: 7ecfa5c8507f204423a50edb2df8fc56a4675f3f
+SHA256: 5ac4bdf27aa8faa822a4bc0f712fb26e31e70c535a322f43857851c7c5da4836
+SHA512: 2f2756ccf17e8183ef801001513a2f00e20db1e2403babd2a667c6dec842ecbb65e908130dccb73b7b82ed659e2b68ffb5acfd1a2f238c2bf90772d85eb56581
+Homepage: https://github.com/wdes/tab-atelier
+Description: Web kiosk for tab-atelier
+ The tab-atelier web Kiosk: decision, report and intent panes, over HTTP.
+
+Package: tab-atelier-proxy-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10672
+Recommends: tab-atelier-proxy (= 0.6.0~nightly20261203235929.e12736b-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy-dbgsym_0.6.0~nightly20261203235929.e12736b-1_amd64.ddeb
+Size: 9378652
+MD5sum: 227c887fc20bc4d67afb593aa606af80
+SHA1: e0d4033395a5d987734cf20caeb5cd3df9add586
+SHA256: 0176f0ee32d88b759161ae84ef24d33f6d412a7873e9d6ad05c1f8a2153889fc
+SHA512: d668013d78cddba22595717c064761f7fb3d7d2e416e51c79de7e3e5761c46c623f7040ad60dca9a8bd40d6502c2cb843b3284aa87f4a5d1b3a2bcd42d6d00ef
+Homepage: https://github.com/wdes/tab-atelier
+Description: Debug symbols for tab-atelier-proxy v0.6.0~nightly20261203235929.e12736b-1
+ (amd64)
+
+Package: tab-atelier-proxy-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10693
+Recommends: tab-atelier-proxy (= 0.6.0~nightly20261204154556.d366e4c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy-dbgsym_0.6.0~nightly20261204154556.d366e4c-1_amd64.ddeb
+Size: 9398552
+MD5sum: e941233e9606cac3a5e324c35691f4eb
+SHA1: 111179fcb31618139cee470a63c238dd4c1ad2a5
+SHA256: 542ae46cef3d0d425d671aa268abdf63ffa2abee1f9aa27ffc0db1cc7fb41bd7
+SHA512: 8145cf67039531cab4df17085d44cd1296d93bb7e1af69ccbd9f443d700829c2ed4ed907da23ee2e581795559e3dbf86b2617e86249707221974438fbf867a60
+Homepage: https://github.com/wdes/tab-atelier
+Description: Debug symbols for tab-atelier-proxy v0.6.0~nightly20261204154556.d366e4c-1
+ (amd64)
+
+Package: tab-atelier-proxy-dbgsym
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Auto-Built-Package: debug-symbols
+Priority: extra
+Section: debug
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10691
+Recommends: tab-atelier-proxy (= 0.6.0~nightly20261205133957.7930b2c-1)
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy-dbgsym_0.6.0~nightly20261205133957.7930b2c-1_amd64.ddeb
+Size: 9397276
+MD5sum: 40588e1ae74e29cdf0b64a0283630843
+SHA1: 2b522b6a4168eaf4891294fe6d8189c661c29726
+SHA256: 1f7448d760768c9ddce59bbbaa5287d3b9bcdc784091d143dbcc052fb7c029a8
+SHA512: ae783c74ec57752cf6ad378ad0b197ff7cca3f9b2a40a5bbb5714a7ebdacdad8f02be71bcf742a614b7dae0d262b2aa6fd49f47177261177f25fddc683a22663
+Homepage: https://github.com/wdes/tab-atelier
+Description: Debug symbols for tab-atelier-proxy v0.6.0~nightly20261205133957.7930b2c-1
+ (amd64)
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261105205347.1c957b9-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10675
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261105205347.1c957b9-1_amd64.deb
+Size: 3287996
+MD5sum: 31f79bce43d7dd24eab2c19866ca06af
+SHA1: 10e65365b275e7d847f71417f7d83b494cbeaec2
+SHA256: 8ed8ba556f168b92b3868ea0c2439880994d8ddd5aa6db8b210ece2829723c56
+SHA512: 9d0e789d031bff60804238e900a7a968fb7b2b2af60c3583104a252dc9eed4f870c2a287a15978dd5b1339e6cf094eacf4fc0931551947ac7ea1494cfa23da21
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261105211429.7ddce40-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10675
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261105211429.7ddce40-1_amd64.deb
+Size: 3287404
+MD5sum: 9b66335e4407632055704e8b4efcfcf8
+SHA1: 0c59499b301b75c9313696f72619edbbdddbe6ea
+SHA256: 623f955a65241a640d2140494427d4ea19c612ae606b11a20b261977f115c569
+SHA512: 8f9318217c4d3a424ff2de69d68accbf43055be7bc4a8c7a2350918d57521da2757efcfbcb40d9cb28668e7c6fb945e3f31a8a55ff931c94d49e51a4fdfd1d49
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261106072753.5eedc25-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10703
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261106072753.5eedc25-1_amd64.deb
+Size: 3297156
+MD5sum: 95ccc635637ac79ff0c703d534756589
+SHA1: 8a299d6a35d0d029a44993fd8f66c15d96df85bb
+SHA256: f7b2e18e6e45c733187a6bb5825a7d86f55a389ce9476f4f4c425d848e8009a2
+SHA512: 8c9165b81cb48cc6e8c859a59e61bef45fd21ce6b8df9186a3824b359240690e049e0f342cb64f867333ebf024c70f450dc71b595ff879b5b59d0210d4c307a4
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261106090651.d18b0c7-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10705
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261106090651.d18b0c7-1_amd64.deb
+Size: 3297888
+MD5sum: 8ec8553c6e34d47c765e554fb75ff835
+SHA1: 301c9029326156b4b3c83a5b3e7a1596f1749db4
+SHA256: 7e74b57d2f765b568e455bbb6b48d91223b779ecdc747857a7161ac96881d3a6
+SHA512: e34ba917c7e7c5cebbd81dd067ff866a7968f20461174de4947032fb3ca153c2a8e1d7881a58a9bbc6ac72741e3e0aacde969d698e6b6a77aa4bef48332f68ad
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261116084452.6a62b16-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10705
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261116084452.6a62b16-1_amd64.deb
+Size: 3298596
+MD5sum: 53b0ddc8f4338bbf847a3c1e619d5d0d
+SHA1: 62d56aa2e77a05defe2b69117909a6913b58e21d
+SHA256: 6169760670750bd5a803b9f9cf2f5640a7cc295221a284433284aaa109300f42
+SHA512: 53930679c55f1ea2aeb2dc5503bb662fe99f52301a289d431eb1857b177628172febcbfb2269dbba44974eced3e396b0faa42c7f7562383021f3f8e563de1325
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261116141804.d2d9a63-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10711
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261116141804.d2d9a63-1_amd64.deb
+Size: 3299536
+MD5sum: 98f3756fc1224bb2111a8c9bdc1e15cd
+SHA1: 4f93646547dc4ab7ef7ba46c27584b6e6e91947e
+SHA256: 55962dc4377efbb65be54b818768dd0b17081d405269d5499b58c659fb760af3
+SHA512: 036cc1a1b139c2168f5b4eb56205e011c7c992bf6d2a5e200474454309b53b2165d8777aad365738cd4dd2c94f6f8dc5c499ac0630bd49a25e07226040535353
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261117172114.9c1eff8-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10711
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261117172114.9c1eff8-1_amd64.deb
+Size: 3299948
+MD5sum: 19ecd819373652bb60f61e9bdd5493ab
+SHA1: 1f1f44f027ff494226b2ea67cf99cd9587b23be5
+SHA256: 7f17542b7c475e69bc0b04f0ba0a6e052f9b878f381a4b68528d1c1df57da3ea
+SHA512: 899ff763668bf8f58ca7ab5e278fd7b898c9c58aec47dc4cafc74e37e8bdfa99da87236d9ae828b87ffc8b596f494a0e303b6732e58997b47211794b7e3ceae7
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10711
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261203235929.e12736b-1_amd64.deb
+Size: 3300292
+MD5sum: 68e1b14a3a05972b6dfa142001357bd1
+SHA1: 815d9963701f444ea416c4cfa0e83ead146a8b88
+SHA256: f46f69393bd6243300f028740be5bce457a331b191bac43dfbd2f6c1e1dfdc68
+SHA512: 3190f09fa72f750f5f096a8658cc393316f10fa34f1a5f465ce071305847d8d9240bd5997526e346b866c71606d35dfbc697051a5d60f5d01ea305ac92ef9fc5
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10706
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261204154556.d366e4c-1_amd64.deb
+Size: 3295448
+MD5sum: 542e69ba59a32a94ff38e6278bbd0eb1
+SHA1: d900f748224558055173191eed646cdcbe344705
+SHA256: d325eff2dfebdb7393cf4841d277a5fe8cbcfe59bd095d074f7091c08335ec46
+SHA512: 3b6f7db7879a26ab8517f00345e62a48eab1bb9cf59d28ecb1d8e0dcb7a121af45a679b3f23c4fedd4577752831282aba49c976796bc8a884a6d8f582ae0b0e2
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier-proxy
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Priority: optional
+Section: utils
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 10703
+Depends: adduser, init-system-helpers, libc6 (>= 2.34), libjs-bootstrap5
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier-proxy_0.6.0~nightly20261205133957.7930b2c-1_amd64.deb
+Size: 3295524
+MD5sum: 23e95c358402e87b3b9e56669599b9a7
+SHA1: ba412bb5a8e8cdf81bce899eec89d891dbbc878f
+SHA256: e39ae8a3f993d358eca7830e1692180ddccd6d953e14503f54ecb4cb5c3c4fe9
+SHA512: e6bf052e6792e8bd9c944964901908375330751b32a07d49e2bafaef3e4c2f6e8ac7bec7864e7349489ccdc736112776c3fcbb0fd3f71d686478dea1b18e63d0
+Homepage: https://github.com/wdes/tab-atelier
+Description: Multi-user Anthropic API proxy for tab-atelier fleets
+ A multi-user Anthropic API proxy for tab-atelier. Each account has its own key,
+ so a fleet's machines authenticate as people rather than sharing one secret,
+ and revoking one does not disturb the others. Serves a small web UI for account
+ management.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261105205347.1c957b9-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39501
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261105205347.1c957b9-1_amd64.deb
+Size: 11949728
+MD5sum: 73c4c647f7520ae62631ad15256ef25a
+SHA1: f9094fa38276dccf172dac28a918c717d7fff6e5
+SHA256: aca9be23eb26170013845168ccddf1000ea9d429614a39894bea65aaa2aa5787
+SHA512: 106554d743d168b08ffbd6cb75f3143bc49e665b5a09fe660bbaa2118ef670adcaae076222206a94d926d678e25c6d48e132fa8e91b7bc1cd394c859db029ea1
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261105211429.7ddce40-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39501
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261105211429.7ddce40-1_amd64.deb
+Size: 11949692
+MD5sum: 2319086bdaae09579573b4ead050ba87
+SHA1: 71acb0129eccc9f173ca4788a1e6f5eb8f3d976d
+SHA256: 4da5b1c5aac6682f551a85e63cfb1e740c15c0b962dba3b53349a3130f844881
+SHA512: 5860c460f050ac76256647f47c38b50e52f846a4d693970c100455aa3fdd5dd85f0472698757e0b159b7f7e8d536769732bbc4fe46a55ae201d71b085b09c97d
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261106072753.5eedc25-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39501
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261106072753.5eedc25-1_amd64.deb
+Size: 11948316
+MD5sum: fbb47afa7497a7269bca93174b7ac9e9
+SHA1: a463f95fe1ea87f466c48320d18b94c5adb47041
+SHA256: 84e5d01265dcfd33f8d6672380993c7832b0347659c09e79f0f60dfab9939340
+SHA512: fd1750eaedd52e42807dfdb9d4be20c9cd1eeca1e27928d5b5fe64923d13158dbd691bc6faf8e9958d3a43176a32f67c007a49c1a4fafa16ae245dbe2eee9fca
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261106090651.d18b0c7-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39501
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261106090651.d18b0c7-1_amd64.deb
+Size: 11948992
+MD5sum: 503a364b1f205958af159cac0d4469a5
+SHA1: 8f3097cbc90924e4fd7b66aee9f4e6ab3b29a60c
+SHA256: c7ed13303d90261780f11a5e4440ce69aa4dc131eef37e79648556d4568991e6
+SHA512: c142c22dc78857b3e369d9165fb44079b047bd8f4f83438b67cc5c766104b0f6a5326ec489cfbff8bebabc782e484633e9ae0827d1b8b3733c8f124e1edd0de2
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261116084452.6a62b16-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39526
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261116084452.6a62b16-1_amd64.deb
+Size: 11963728
+MD5sum: 8acde686ddf3e782a8bd4c2c544a3527
+SHA1: aee74f39e43229863d37025ebd4c1f8aab8fc269
+SHA256: 56291f6450e9540c74ba64da652cdd5b25b08e99a95dc825ff3c00871dd64e0b
+SHA512: 6990337ed2d9dae3b5eafdfbc0e107646c6af9beaa96b07b8a2fdc8d463408b4d148c34a8a8a2cd32f067de9c10f7b88843a835d232719d6a060a281b4a1c839
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261116141804.d2d9a63-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39526
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261116141804.d2d9a63-1_amd64.deb
+Size: 11963852
+MD5sum: f82e34a6b39f290307b44912a7914b15
+SHA1: fcaacd7d2552fc11374dc2f3f0b70c541b24f14e
+SHA256: bf72b4265ece739919b156b4923f9d104a2470ea84cfc20e186c01689faff0dc
+SHA512: 1d11322c3d8c1779a128f887ec456982e98ee9552f74b5f5227ff412de2328112cbe282444912075c2cc8581de42a1f2662f2f13ea95dac8453b494899d28c9b
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261117172114.9c1eff8-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39526
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261117172114.9c1eff8-1_amd64.deb
+Size: 11961180
+MD5sum: 5ebcbad36049cebc652011c268866744
+SHA1: ecceb00f751d4ea60770a4fedc4bca9ec6e81cc4
+SHA256: d0dd65b670a7a42686c8929cf83a5e0af2eeac7f55393bed7cea65a9c4cae1f2
+SHA512: 118dc7298e41d26f701311eb096612fdcd10d69e60452e39088c8d6cff80229605bfd25e12b286a941208ce38ab7e9e674538c043d3e95de03aa4c4d3766ab9f
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261203235929.e12736b-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39545
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libc6 (>= 2.43), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261203235929.e12736b-1_amd64.deb
+Size: 11967128
+MD5sum: f7c794e8c28dc99346fd42c76ed2ba2a
+SHA1: ae61b6a3c20f4a13e0e09c00fb9ac704cbdeaec7
+SHA256: 65a0a98dd220022a88d4df3a4013c7fb1104c065935d80b5244531d83a4f05b5
+SHA512: e5c2646709f96f8aff2c1da60371888b73a82294f814032e5ff1ee498b8d6874e2f8844d473cd119f3f0357181d8bf7f9151dc964c17961d930abbc438014117
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261204154556.d366e4c-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39524
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261204154556.d366e4c-1_amd64.deb
+Size: 11953484
+MD5sum: 3d6f93329eab25fc03e993385a7de3a0
+SHA1: ecf56eef496e20f5033ae3d2588d2035f5a88319
+SHA256: 0454db28037502aca626bfa5d63ad0612bc9e724d70775d2413809c589850f73
+SHA512: 53cd10825e513e516ab7787dc3eb7c8e410ad97886608e63bb668ca6549c43d3867e8580bdedc6da3b1b3f6a8a69f3b27f50ff53df437a2aa07001963e093a23
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
+Package: tab-atelier
+Architecture: amd64
+Version: 0.6.0~nightly20261205133957.7930b2c-1
+Priority: optional
+Section: x11
+Maintainer: William Desportes <williamdes@wdes.fr>
+Installed-Size: 39536
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libfreetype6, libgcc-s1, libxcb1 (>= 1.12), libxkbcommon-x11-0 (>= 0.5.0), libxkbcommon0 (>= 0.5.0)
+Recommends: fonts-noto-color-emoji
+Conflicts: tab-atelier-headless
+Replaces: tab-atelier-headless
+Filename: pool/nightly/main/t/tab-atelier/tab-atelier_0.6.0~nightly20261205133957.7930b2c-1_amd64.deb
+Size: 11967468
+MD5sum: 9d74d764928c7bbaedbb49cce7d275b2
+SHA1: 19f41d0f0e3eaa80f4504271a9bcdb57cf093f41
+SHA256: 8ae65b9675481a1d5fd4f1a34e355904253d56f12642906b741e80b1796045c1
+SHA512: fdc22d16d2f35c5ab029af6f4587c2d5203840344992d1b89cd25995859b9a6c59e720a8f5ab12ed5b124861382b56f4d6657754b95ddfaa26ca797fcec1d7ab
+Homepage: https://github.com/wdes/tab-atelier#readme
+Description: Guake-style drop-down terminal emulator for Linux (X11)
+ A Guake-style drop-down terminal emulator built with alacritty_terminal and
+ gpui. Features tabbed terminals, i18n (English/French), power monitoring,
+ screenshots, remote control via QR code, and Wakatime integration.
+
