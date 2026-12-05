@@ -571,7 +571,7 @@ pub fn apply(body: &mut Value, policy: &Policy, takes_cache: bool) -> Report {
     if let Some(forced) = forced_name(body) {
         keep.insert(forced.to_owned());
     }
-    let disabled: std::collections::HashSet<&str> = policy.disable.iter().map(String::as_str).collect();
+    let disabled: std::collections::HashSet<String> = policy.disable.iter().map(|d| d.to_ascii_lowercase()).collect();
 
     let mut sent: Vec<Value> = Vec::with_capacity(tools.len());
     for tool in tools {
@@ -582,7 +582,7 @@ pub fn apply(body: &mut Value, policy: &Policy, takes_cache: bool) -> Report {
             continue;
         };
         let protected = ALWAYS_KEPT.contains(&name) || keep.contains(name);
-        let wanted = keep_by_mode(policy, name) && !disabled.contains(name);
+        let wanted = keep_by_mode(policy, name) && !disabled.contains(&name.to_ascii_lowercase());
         if wanted || protected {
             if !wanted {
                 // Kept against the mode, or against `disable`. This is the
@@ -597,11 +597,14 @@ pub fn apply(body: &mut Value, policy: &Policy, takes_cache: bool) -> Report {
         }
     }
 
-    // `allow` is an ordering instruction as well as a filter.
+    // `allow` is an ordering instruction as well as a filter. Matched
+    // case-insensitively for the same reason as the filter: an operator list
+    // written for one client must order another client's tools, not leave them
+    // at `usize::MAX`.
     if policy.mode == Mode::Allow {
         sent.sort_by_key(|tool| {
             tool_name(tool)
-                .and_then(|name| policy.allow.iter().position(|a| a == name))
+                .and_then(|name| policy.allow.iter().position(|a| a.eq_ignore_ascii_case(name)))
                 .unwrap_or(usize::MAX)
         });
     }
@@ -796,7 +799,15 @@ fn keep_by_mode(policy: &Policy, name: &str) -> bool {
         // had written down was silently replaced by whatever the tail window
         // happened to have seen. An explicit list is a static statement, and
         // it is taken as one.
-        Mode::Allow | Mode::None => policy.allow.iter().any(|a| a == name),
+        //
+        // Case-insensitively, because tool names are not a case-sensitive
+        // namespace across clients and the failure is silent: an allowlist
+        // written for Claude (`Bash`, `Read`) dropped every tool pi sent
+        // (`bash`, `read`), so the model was offered nothing, and instead of
+        // calling a tool it emitted its provider's native markup as text. The
+        // tab looked like a model refusing to work, with nothing in the logs
+        // tying it back to this comparison.
+        Mode::Allow | Mode::None => policy.allow.iter().any(|a| a.eq_ignore_ascii_case(name)),
     }
 }
 
@@ -946,6 +957,49 @@ mod tests {
         let report = apply(&mut body, &policy, true);
         assert_eq!(report.removed, vec!["WebFetch".to_owned()]);
         assert_eq!(report.sent, 2);
+    }
+
+    /// An allowlist written for one client must not silently strip another's
+    /// tools.
+    ///
+    /// This is the live failure that made a `pi` tab look broken: the account's
+    /// list said `Bash`, pi sent `bash`, the exact comparison dropped every
+    /// tool, and the model — offered nothing — answered with its provider's
+    /// native tool markup as plain text instead of calling anything. Nothing
+    /// in the proxy's own report pointed at the casing.
+    #[test]
+    fn the_allow_list_matches_regardless_of_case() {
+        let policy = Policy {
+            mode: Mode::Allow,
+            allow: vec!["Read".into(), "Bash".into(), "Edit".into(), "Write".into()],
+            ..Policy::default()
+        };
+        let mut body = request(&["read", "bash", "edit", "write", "grep"]);
+        let report = apply(&mut body, &policy, true);
+        assert_eq!(
+            report.removed,
+            vec!["grep".to_owned()],
+            "only the genuinely unlisted tool is dropped"
+        );
+        assert_eq!(report.sent, 4);
+        // The client's own spelling survives: the wire names are what the model
+        // will echo back in `tool_use`, so rewriting them here would break the
+        // round trip.
+        assert!(names(&body).contains(&"bash".to_string()));
+    }
+
+    /// `disable` is the same namespace and the same trap, in reverse: listing
+    /// `Bash` has to stop `bash` too, or the exclusion is cosmetic.
+    #[test]
+    fn disable_matches_regardless_of_case() {
+        let policy = Policy {
+            disable: vec!["Bash".into()],
+            ..Policy::default()
+        };
+        let mut body = request(&["Read", "bash", "Edit"]);
+        let report = apply(&mut body, &policy, true);
+        assert_eq!(names(&body), ["Read", "Edit"]);
+        assert_eq!(report.removed, ["bash"]);
     }
 
     #[test]
