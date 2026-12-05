@@ -62,6 +62,41 @@ fn uses_esm_imports_not_require() {
 }
 
 #[test]
+fn reports_what_each_response_cost() {
+    // pi knows the tokens, not the price: what a response costs depends on the
+    // backend the gateway routed to. The rates therefore come from the price
+    // list the gateway publishes, not from pi's own table.
+    assert!(EXTENSION.contains("\"/v1/models\"") || EXTENSION.contains("/v1/models"));
+    assert!(EXTENSION.contains("message_end"));
+    // Every message fires message_end (user, tool-result, custom), so the role
+    // guard is what keeps the figure per-response.
+    assert!(EXTENSION.contains("role !== \"assistant\""));
+    // Currencies differ per price line and must not be summed together.
+    assert!(EXTENSION.contains("sessionCost"));
+}
+
+#[test]
+fn money_is_formatted_per_currency() {
+    // A symbol only where it is unambiguous; anything else shows its code, so a
+    // sterling figure reads "0.0035 GBP" rather than borrowing a glyph.
+    assert!(EXTENSION.contains("USD: \"$\""));
+    assert!(EXTENSION.contains("EUR: \"\u{20ac}\""));
+    assert!(
+        EXTENSION.contains("${value} ${currency}"),
+        "a currency without a symbol must fall back to its code"
+    );
+}
+
+#[test]
+fn the_prompt_line_carries_a_marker() {
+    // pi renders user messages through its markdown pipeline and exposes that
+    // as a hook; there is no setting for the composer's glyph.
+    assert!(EXTENSION.contains("registerMarkdownTransformer"));
+    assert!(EXTENSION.contains("PROMPT_PREFIX"));
+    assert!(EXTENSION.contains("\"> \""));
+}
+
+#[test]
 fn reports_over_the_cli_channel() {
     // Same channel Claude's hooks use, so the server side needs no new verb.
     for arg in [

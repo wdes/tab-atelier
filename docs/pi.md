@@ -84,6 +84,36 @@ back as `tab-atelier pi --session <uuid>`. It goes through the launcher, not
 bare `pi`, so the restored tab keeps its hooks and can be resumed again. A
 session in a custom `--session-dir` is not covered: only the id is reported.
 
+## What a response cost
+
+pi knows the tokens of a response but not its price: that depends on the backend
+the gateway routed to. So the extension reads the rates from the price list the
+gateway publishes (`GET /v1/models`, the same feed the dashboard prices with) and
+multiplies them out per response. The last response's cost and the running
+session total sit in pi's footer:
+
+```
+€0.0041 · session €0.0312
+```
+
+Rates can be quoted in more than one currency, so totals are kept **per
+currency** rather than summed into one number. `$` and `€` render as symbols;
+anything else shows its code (`0.0035 GBP`), because a wrong glyph on a money
+figure is worse than four extra characters. `TAB_ATELIER_PRICE_DISPLAY` is not
+needed - the currency comes from the price line itself.
+
+With no price list reachable (no gateway, or an older proxy), the footer stays
+silent rather than showing a made-up figure.
+
+## The prompt line
+
+The echoed prompt is prefixed with `> `, the same marker as a quoted line.
+`TAB_ATELIER_PROMPT_PREFIX` overrides it (an empty value turns it off).
+
+This is a transcript transform, not a change to the input widget: pi offers
+`registerMarkdownTransformer` for user messages and no setting for the
+composer's own glyph.
+
 ## Debugging
 
 The extension swallows every failure so a broken hook can never disturb the

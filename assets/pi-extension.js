@@ -31,6 +31,9 @@ import { dirname } from "node:path";
 
 const IN_TAB = Boolean(process.env._TAB_ID);
 
+/** Prefix for the echoed prompt. `TAB_ATELIER_PROMPT_PREFIX` overrides it. */
+const PROMPT_PREFIX = process.env.TAB_ATELIER_PROMPT_PREFIX ?? "> ";
+
 /** Same opt-out `claude-hook` honours: unset/empty/`0` means "do brief". */
 function briefAllowed() {
   const optOut = (process.env.TAB_ATELIER_NO_BRIEF ?? "").trim();
@@ -159,6 +162,112 @@ export default function tabAtelier(pi) {
   let session = "";
   let brief = null;
 
+  // ---- spend reporting -------------------------------------------------
+  //
+  // pi knows the tokens of every response but not what they cost here: the
+  // price depends on the backend the gateway routed to, and that is the
+  // gateway's business, not pi's. So the rates are read from the price list the
+  // gateway publishes (`GET /v1/models`) and multiplied out per response, which
+  // keeps the number currency-correct instead of assuming dollars.
+  //
+  // Rates arrive as `{currency, unit_tokens, kind, price}`. Several currencies
+  // can appear at once, so totals are kept per currency rather than summed into
+  // one meaningless number.
+  let rates = null;
+
+  function currencyText(amount, currency) {
+    // A symbol only where it is unambiguous. GBP is deliberately shown as a
+    // code: "£" reads as a pound but the rate may be any sterling quote, and a
+    // wrong glyph on a money figure is worse than four extra characters.
+    const symbol = { USD: "$", EUR: "€" }[currency];
+    const digits = Math.abs(amount) < 1 ? 4 : 2;
+    const value = amount.toFixed(digits);
+    return symbol ? `${symbol}${value}` : `${value} ${currency}`;
+  }
+
+  /** Running totals, per currency: several can be in play at once. */
+  const sessionCost = {};
+
+  function addSpend(perCurrency) {
+    for (const [currency, amount] of Object.entries(perCurrency)) {
+      sessionCost[currency] = (sessionCost[currency] ?? 0) + amount;
+    }
+  }
+
+  function showSpend(ctx, perCurrency) {
+    const entries = Object.entries(perCurrency);
+    if (entries.length === 0) return;
+    const parts = entries.map(([currency, amount]) => currencyText(amount, currency));
+    const totals = Object.entries(sessionCost).map(([currency, amount]) =>
+      currencyText(amount, currency),
+    );
+    // Footer status: visible without stealing a transcript line, and it stays
+    // until the next response replaces it.
+    try {
+      ctx.ui.setStatus("tab-atelier-cost", `${parts.join(" + ")} · session ${totals.join(" + ")}`);
+    } catch {
+      // no footer in this mode
+    }
+  }
+
+  /** Rates from the gateway, best effort: no list means no cost figure. */
+  async function loadRates() {
+    if (!baseUrl) return;
+    try {
+      const response = await fetch(`${baseUrl.replace(/\/$/, "")}/v1/models`, {
+        headers: process.env.ANTHROPIC_API_KEY
+          ? { "x-api-key": process.env.ANTHROPIC_API_KEY }
+          : {},
+      });
+      if (!response.ok) return;
+      rates = await response.json();
+      debugLog(`price list loaded (${response.status})`);
+    } catch (err) {
+      debugLog(`price list unavailable: ${err}`);
+    }
+  }
+
+  /** Every `{currency, kind, price, unit_tokens}` object anywhere in the list. */
+  function priceLines(node, out = []) {
+    if (!node || typeof node !== "object") return out;
+    if (
+      typeof node.currency === "string" &&
+      typeof node.price === "number" &&
+      typeof node.kind === "string"
+    ) {
+      out.push(node);
+      return out;
+    }
+    for (const value of Array.isArray(node) ? node : Object.values(node)) {
+      priceLines(value, out);
+    }
+    return out;
+  }
+
+  /** What one response cost, per currency. Empty when the rates are unknown. */
+  function responseCost(usage) {
+    if (!rates || !usage) return {};
+    const lines = priceLines(rates);
+    if (lines.length === 0) return {};
+    // pi's own usage keys, which are camelCase here rather than the wire's
+    // snake_case (`input`, `cacheRead`, ...). Mapping them to the price list's
+    // kinds is the whole of this function's job.
+    const tokens = {
+      input: usage.input ?? 0,
+      output: usage.output ?? 0,
+      cache_read: usage.cacheRead ?? 0,
+      cache_write: usage.cacheWrite ?? 0,
+    };
+    const out = {};
+    for (const line of lines) {
+      const count = tokens[line.kind];
+      if (!count) continue;
+      const unit = line.unit_tokens || 1_000_000;
+      out[line.currency] = (out[line.currency] ?? 0) + (count * line.price) / unit;
+    }
+    return out;
+  }
+
   function spawnFailed(result) {
     return result?.code !== 0 && /ENOENT/.test(result?.stderr ?? "");
   }
@@ -226,6 +335,10 @@ export default function tabAtelier(pi) {
     refreshSession(ctx);
     brief = null;
     status("thinking");
+    // Rates are needed by the first response, so fetch them alongside the brief
+    // rather than on demand: a per-response fetch would put a network round trip
+    // between the answer and its cost.
+    loadRates().catch(() => {});
     if (!briefAllowed()) return;
     try {
       const result = await run(["brief"]);
@@ -235,9 +348,22 @@ export default function tabAtelier(pi) {
     }
   });
 
+  pi.on("message_end", async (event, ctx) => {
+    // Fired for every message - user, tool-result, custom - so the role check
+    // is what makes this a per-response figure rather than a per-event one.
+    if (event?.message?.role !== "assistant") return;
+    const usage = event.message.usage;
+    debugLog(`assistant message_end usage=${JSON.stringify(usage)}`);
+    if (!usage) return;
+    const spent = responseCost(usage);
+    if (Object.keys(spent).length === 0) return;
+    addSpend(spent);
+    debugLog(`spend ${JSON.stringify(spent)}`);
+    showSpend(ctx, spent);
+  });
+
   pi.on("before_agent_start", async (event, ctx) => {
-    if (!brief) return;
-    refreshSession(ctx);
+    if (!brief) return;    refreshSession(ctx);
     try {
       // A named, stable section: pi patches the system prompt once and keeps
       // the cache prefix intact across turns.
@@ -249,6 +375,25 @@ export default function tabAtelier(pi) {
       // no system prompt to shape in this mode
     }
   });
+
+  // The prompt line, as it is echoed back into the transcript. pi renders user
+  // messages through its markdown pipeline and gives extensions a hook for it
+  // (`registerMarkdownTransformer`), which is the only supported way in: there
+  // is no setting for the composer's own glyph. Prefixing here is therefore a
+  // transcript change, not a change to the input widget - blank lines stay
+  // blank so a multi-line prompt keeps its shape.
+  try {
+    pi.registerMarkdownTransformer(
+      (markdown) =>
+        markdown
+          .split("\n")
+          .map((line) => (line.trim() === "" ? line : `${PROMPT_PREFIX}${line}`))
+          .join("\n"),
+      { messageTypes: ["user"] },
+    );
+  } catch (err) {
+    debugLog(`registerMarkdownTransformer failed: ${err}`);
+  }
 
   pi.on("input", async (event, ctx) => {
     if (event.source !== "interactive") return;
