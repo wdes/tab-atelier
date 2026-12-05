@@ -20,8 +20,8 @@ import { dirname } from "node:path";
  *    `--session` auto-resume exactly like a claude tab. The agent brief is
  *    added as a stable system-prompt section, the pi-shaped equivalent of the
  *    `additionalContext` a Claude SessionStart hook returns.
- *  - gateway. When `ANTHROPIC_BASE_URL` is set — relay mode exports it in
- *    every tab, and a per-tab env can point it at tab-atelier-proxy — pi's
+ *  - gateway. When `ANTHROPIC_BASE_URL` is set - relay mode exports it in
+ *    every tab, and a per-tab env can point it at tab-atelier-proxy - pi's
  *    built-in `anthropic` provider is redirected there with the key that
  *    gateway expects. Claude honours that variable natively; pi does not.
  *
@@ -173,8 +173,8 @@ export default function tabAtelier(pi) {
 
   // Resolved lazily: the first name that actually spawns wins and is reused, so
   // a stale TAB_ATELIER_BIN falls back instead of silently losing the hooks.
-  // (`pi.exec` does not reject on a missing binary — it resolves code 1 with an
-  // ENOENT on stderr — so that is what a spawn failure looks like here.)
+  // (`pi.exec` does not reject on a missing binary - it resolves code 1 with an
+  // ENOENT on stderr - so that is what a spawn failure looks like here.)
   let bin = null;
   let binProbe = null;
   let session = "";
@@ -461,7 +461,7 @@ export default function tabAtelier(pi) {
     status("waiting");
   });
 
-  // A dialog/confirm is blocking on the user — that is "waiting", not work.
+  // A dialog/confirm is blocking on the user - that is "waiting", not work.
   pi.on("ui_prompt_start", async () => {
     status("waiting");
   });

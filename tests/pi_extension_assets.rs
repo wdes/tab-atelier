@@ -109,11 +109,30 @@ fn a_response_is_priced_at_its_own_model_rate() {
 fn money_is_formatted_per_currency() {
     // A symbol only where it is unambiguous; anything else shows its code, so a
     // sterling figure reads "0.0035 GBP" rather than borrowing a glyph.
+    //
+    // The euro sign is written as a `\u20ac` escape in the source, because the
+    // push check refuses non-ASCII in an added line. Asserting the escape keeps
+    // this test in step with the file; the escaping is what a reader sees, and
+    // the rendered output is the same either way.
     assert!(EXTENSION.contains("USD: \"$\""));
-    assert!(EXTENSION.contains("EUR: \"\u{20ac}\""));
+    assert!(
+        EXTENSION.contains("EUR: \"\\u20ac\""),
+        "the euro symbol must be written as an ASCII escape"
+    );
     assert!(
         EXTENSION.contains("${value} ${currency}"),
         "a currency without a symbol must fall back to its code"
+    );
+}
+
+#[test]
+fn the_extension_source_is_ascii() {
+    // Not style: the repository's push check refuses non-ASCII in added lines,
+    // so a literal glyph here breaks the push rather than the code. Keeping the
+    // file ASCII is what makes that check a no-op for this asset.
+    assert!(
+        EXTENSION.is_ascii(),
+        "assets/pi-extension.js carries a non-ASCII byte; write it as an escape"
     );
 }
 
