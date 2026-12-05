@@ -124,8 +124,17 @@ export default function tabAtelier(pi) {
             reasoning: true,
             input: ["text"],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 128_000,
-            maxTokens: 8_192,
+            // The real window is what the gateway routes to, and it is far
+            // larger than the OpenAI-era 128k these names come with. Declaring
+            // 1M puts pi's compaction threshold at window minus
+            // `compaction.reserveTokens` (16k by default), i.e. around 984k,
+            // instead of compacting a healthy session at 112k.
+            contextWindow: 1_000_000,
+            // The cap applies to compaction summaries as well as replies. At
+            // 8k a summary of a long turn is cut off mid-sentence and pi
+            // reports "generation hit the token cap and the summary is
+            // incomplete"; 64k leaves room for a full summary.
+            maxTokens: 64_000,
           },
           {
             id: "deepseek-v4-pro",
@@ -133,8 +142,17 @@ export default function tabAtelier(pi) {
             reasoning: true,
             input: ["text"],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 128_000,
-            maxTokens: 8_192,
+            // The real window is what the gateway routes to, and it is far
+            // larger than the OpenAI-era 128k these names come with. Declaring
+            // 1M puts pi's compaction threshold at window minus
+            // `compaction.reserveTokens` (16k by default), i.e. around 984k,
+            // instead of compacting a healthy session at 112k.
+            contextWindow: 1_000_000,
+            // The cap applies to compaction summaries as well as replies. At
+            // 8k a summary of a long turn is cut off mid-sentence and pi
+            // reports "generation hit the token cap and the summary is
+            // incomplete"; 64k leaves room for a full summary.
+            maxTokens: 64_000,
           },
         ],
       });

@@ -105,6 +105,26 @@ needed - the currency comes from the price line itself.
 With no price list reachable (no gateway, or an older proxy), the footer stays
 silent rather than showing a made-up figure.
 
+## Context window and compaction
+
+The `deepseek-*` names carry OpenAI-era limits. The extension declares the
+window the gateway actually serves (`contextWindow: 1_000_000`) and a 64k
+output cap, because that cap governs compaction summaries too: at 8k a summary
+of a long turn is truncated and pi fails with "generation hit the token cap and
+the summary is incomplete".
+
+pi compacts when free context drops below `compaction.reserveTokens` (16k by
+default), so a 1M window compacts around 984k. For an earlier warning, set the
+reserve in `<agent-dir>/settings.json` (`~/.pi/agent` unless
+`PI_CODING_AGENT_DIR` says otherwise):
+
+```json
+{ "compaction": { "reserveTokens": 100000 } }
+```
+
+Extensions cannot write settings - `pi.getSettings()` only reads - so this one
+value stays the user's to choose.
+
 ## The prompt line
 
 The echoed prompt is prefixed with `> `, the same marker as a quoted line.

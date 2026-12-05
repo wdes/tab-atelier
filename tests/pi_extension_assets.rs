@@ -76,6 +76,17 @@ fn reports_what_each_response_cost() {
 }
 
 #[test]
+fn the_window_is_sized_for_the_gateway_not_for_128k() {
+    // The deepseek names carry OpenAI-era limits. Declaring 128k made pi
+    // compact a healthy session at ~112k and then cut the summary short at an
+    // 8k output cap ("generation hit the token cap and the summary is
+    // incomplete"). The window and the cap are both the gateway's to fill.
+    assert!(EXTENSION.contains("contextWindow: 1_000_000"));
+    assert!(EXTENSION.contains("maxTokens: 64_000"));
+    assert!(!EXTENSION.contains("contextWindow: 128_000"));
+}
+
+#[test]
 fn money_is_formatted_per_currency() {
     // A symbol only where it is unambiguous; anything else shows its code, so a
     // sterling figure reads "0.0035 GBP" rather than borrowing a glyph.
