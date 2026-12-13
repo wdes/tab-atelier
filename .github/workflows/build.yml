@@ -238,6 +238,7 @@ jobs:
                   # --dbgsym so this smoke build exercises the same cargo-deb
                   # invocation the release uses: a flag that only ever runs
                   # at tag time is a flag that breaks at tag time.
+                  cargo deb -p catbus-agent --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
                   cargo deb -p tab-atelier --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
                   cargo deb -p tab-atelier --variant headless --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
                   cargo deb -p tab-atelier-proxy --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
@@ -247,6 +248,8 @@ jobs:
                   # Debian we support, not just on this runner. The runner is
                   # pinned above for that reason; this is the proof.
                   scripts/check-deb-glibc.sh
+                  # The app debs depend on catbus-agent and must not bundle it.
+                  scripts/check-deb-split.sh
             - name: Upload .deb packages
               id: upload-deb
               uses: actions/upload-artifact@v7
@@ -287,8 +290,10 @@ jobs:
                       -v "$PWD:/debs:ro" \
                       debian:trixie-slim \
                       sh -c "apt-get update \
-                          && apt-get install -y --no-install-recommends /debs/tab-atelier-headless_*.deb \
+                          && apt-get install -y --no-install-recommends /debs/catbus-agent_*.deb /debs/tab-atelier-headless_*.deb \
                           && tab-atelier-headless --check-crypto \
+                          && dpkg -S /usr/bin/catbus-agent | grep -q '^catbus-agent:' \
                           && apt-get remove -y --purge tab-atelier-headless \
                           && apt-get install -y --no-install-recommends /debs/tab-atelier_*.deb \
-                          && tab-atelier --check-crypto"
+                          && tab-atelier --check-crypto \
+                          && dpkg -S /usr/bin/catbus-agent | grep -q '^catbus-agent:'"

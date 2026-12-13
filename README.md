@@ -23,6 +23,8 @@ sudo apt update
 sudo apt install tab-atelier            # desktop / GUI
 # or:
 sudo apt install tab-atelier-headless   # display-less server variant
+# either app package pulls catbus-agent, which is its own package:
+sudo apt install catbus-agent           # just the agent runner, no GUI, no X11
 ```
 
 Replace `stable` with `nightly` to track `main`. Snapshot versions look like `0.6.0~nightly20260715082716.9f3ab21-1`, following [Debian Versioning](https://wiki.debian.org/Versioning): `0.6.0` is the release being headed towards, `~` sorts it strictly **before** that release (so apt steps up onto stable when it lands), the timestamp orders one snapshot against the next, and the short sha tells you which commit a `.deb` on your disk came from.
@@ -57,10 +59,10 @@ Requires Rust 2024 edition (rustc 1.92+).
 ```sh
 cargo deb -p tab-atelier                          # → tab-atelier_*.deb
 cargo deb -p tab-atelier --variant headless       # → tab-atelier-headless_*.deb
-sudo apt install ./target/debian/tab-atelier_*.deb
+sudo apt install ./target/debian/catbus-agent_*.deb ./target/debian/tab-atelier_*.deb
 ```
 
-Always pass `-p tab-atelier` — a bare `cargo deb` in this workspace can package the wrong crate. The `.deb` lays out the following under FHS-standard paths:
+Always pass `-p` — a bare `cargo deb` in this workspace can package the wrong crate. The `.deb` lays out the following under FHS-standard paths:
 
 | Path | Permission | Contents |
 |---|---|---|
@@ -75,6 +77,15 @@ Always pass `-p tab-atelier` — a bare `cargo deb` in this workspace can packag
 | `/usr/share/tab-atelier/pets/` | `0644` | Screen-mate pet sprite sheets (`*.png`) + animations (`*.xml`) |
 | `/usr/share/tab-atelier/pi-extension.js` | `0644` | The pi bridge the `tab-atelier pi` launcher passes with `--extension` (status hooks + gateway routing; see [docs/pi.md](docs/pi.md)) |
 | `/usr/share/doc/tab-atelier/` | `0644` | `README.md`, `LICENSE`, `copyright`, `openapi.yaml` |
+
+### `catbus-agent` package
+
+| Path | Permission | Contents |
+|---|---|---|
+| `/usr/bin/catbus-agent` | `0755` | The agent runner (what the "Switch to catbus" tab menu resolves on `PATH`) |
+| `/usr/share/doc/catbus-agent/` | `0644` | `README.md`, `config-guide.md`, `catbus-headless.md`, `tools.json` (example `--tools-config`), `copyright` |
+
+Both app packages depend on it and neither ships the binary. It declares `Replaces` and `Breaks` on the app versions that used to own `/usr/bin/catbus-agent`, so an in-place upgrade is one `apt` transaction. No service unit: the agent is a per-tab foreground process, spawned by a tab or by the headless daemon.
 
 **`conffiles` (per [debian-policy §10.7.2](https://www.debian.org/doc/debian-policy/ch-files.html#behavior)):** two — `/etc/tab-atelier/preferences.json` and `/etc/claude-code/managed-settings.json` (declared in `Cargo.toml`'s `conf-files`). dpkg tracks these across upgrades and prompts before clobbering local edits, the policy-correct way. All **per-user** state — tab list, scrollback, uptime, energy, preferences, single-instance lock — still lives under the user's `$XDG_CONFIG_HOME` / `$XDG_STATE_HOME` (see [State](#state) below), untouched by dpkg.
 

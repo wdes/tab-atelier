@@ -1,16 +1,19 @@
 # Maintainer: William Desportes <williamdes@wdes.fr>
 #
-# Split package: builds the desktop GUI (`tab-atelier`) and the display-less
-# daemon (`tab-atelier-headless`) from one source tree, mirroring the two
-# cargo-deb variants in Cargo.toml's [package.metadata.deb]. The two packages
-# both ship /usr/bin/catbus-agent, so they conflict — install one or the other,
-# exactly like the .deb pair.
+# Split package: builds the desktop GUI (`tab-atelier`), the display-less
+# daemon (`tab-atelier-headless`) and the bundled agent runner
+# (`catbus-agent`) from one source tree, mirroring the .deb layout.
+#
+# The agent is its own package, as it is on Debian: both app packages depend on
+# it and neither ships /usr/bin/catbus-agent. The two app packages still
+# conflict with each other - they share /usr/share/tab-atelier/pi-extension.js,
+# the /etc config files and the single-instance lock.
 #
 # To test-build locally against a working tree instead of a release tarball,
 # see PKGBUILD.git next to this file.
 
 pkgbase=tab-atelier
-pkgname=('tab-atelier' 'tab-atelier-headless')
+pkgname=('catbus-agent' 'tab-atelier' 'tab-atelier-headless')
 pkgver=0.5.0
 pkgrel=1
 pkgdesc='Guake-style drop-down terminal emulator (alacritty_terminal + gpui)'
@@ -64,9 +67,34 @@ build() {
 }
 
 # --- Desktop GUI -----------------------------------------------------------
+package_catbus-agent() {
+  pkgdesc='Model-agnostic agent runner for tab-atelier'
+  url='https://github.com/wdes/tab-atelier'
+  license=('MPL-2.0')
+  depends=('gcc-libs')
+  # No conflicts, no backup files, no service: one foreground binary plus its
+  # docs. The app packages depend on this one.
+  options=('!strip')
+
+  local src="$srcdir/$pkgbase-$pkgver"
+  cd "$src"
+  local out="${CARGO_TARGET_DIR:-target}"
+
+  install -Dm755 "$out/release/catbus-agent" "$pkgdir/usr/bin/catbus-agent"
+  install -Dm644 crates/catbus-agent/README.md \
+    "$pkgdir/usr/share/doc/catbus-agent/README.md"
+  install -Dm644 docs/config-guide.md \
+    "$pkgdir/usr/share/doc/catbus-agent/config-guide.md"
+  install -Dm644 docs/catbus-headless.md \
+    "$pkgdir/usr/share/doc/catbus-agent/catbus-headless.md"
+  install -Dm644 crates/catbus-agent/examples/tools.json \
+    "$pkgdir/usr/share/doc/catbus-agent/tools.json"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/catbus-agent/LICENSE"
+}
+
 package_tab-atelier() {
   pkgdesc='Guake-style drop-down terminal emulator for Linux/X11 (desktop GUI)'
-  depends=('gcc-libs' 'freetype2' 'fontconfig' 'libxcb' 'libxkbcommon'
+  depends=('gcc-libs' 'catbus-agent' 'freetype2' 'fontconfig' 'libxcb' 'libxkbcommon'
            'libxkbcommon-x11' 'ttf-dejavu')
   # Emoji in a few UI spots (🐾 pet menu, 🔒 lock marker, ⛑/✅ status). DejaVu
   # carries none; without it they render as tofu. Cosmetic → optional.
@@ -83,8 +111,8 @@ package_tab-atelier() {
   local out="${CARGO_TARGET_DIR:-target}"
 
   install -Dm755 "$out/release/tab-atelier"    "$pkgdir/usr/bin/tab-atelier"
-  # Bundled so the "Switch to catbus" tab menu resolves the binary on PATH.
-  install -Dm755 "$out/release/catbus-agent"   "$pkgdir/usr/bin/catbus-agent"
+  # /usr/bin/catbus-agent belongs to the catbus-agent package (a dependency), so
+  # the "Switch to catbus" tab menu resolves it from there.
 
   install -Dm644 assets/tab-atelier.desktop \
     "$pkgdir/usr/share/applications/tab-atelier.desktop"
@@ -124,7 +152,7 @@ package_tab-atelier-headless() {
   pkgdesc='Display-less tab-atelier daemon: same HTTP/TLS API, no X11/gpui'
   # nftables = per-tab egress allowlist; bubblewrap = net-off namespace.
   # systemd provides the unit + the sysusers/tmpfiles pacman hooks.
-  depends=('gcc-libs' 'nftables' 'bubblewrap' 'systemd')
+  depends=('gcc-libs' 'catbus-agent' 'nftables' 'bubblewrap' 'systemd')
   conflicts=('tab-atelier')
   backup=('etc/tab-atelier/preferences.json'
           'etc/claude-code/managed-settings.json')
@@ -136,8 +164,6 @@ package_tab-atelier-headless() {
 
   install -Dm755 "$out/release/tab-atelier-headless" \
     "$pkgdir/usr/bin/tab-atelier-headless"
-  install -Dm755 "$out/release/catbus-agent" \
-    "$pkgdir/usr/bin/catbus-agent"
 
   install -Dm644 assets/tab-atelier-headless.service \
     "$pkgdir/usr/lib/systemd/system/tab-atelier-headless.service"

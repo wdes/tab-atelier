@@ -283,7 +283,7 @@ refusal. The built-ins are `Read`, `Write`, `Edit`, `FileTree`, `Bash`, `ListAge
 `Delegate`, `Spawn`, `Tasks`, `AskUserQuestion`, `PHPUnit`, `Composer`, `Bun`, `SSH`
 and `Git` — hence the name above, which cannot be `Git`.
 
-A working example is in the package at `/usr/share/doc/tab-atelier/tools.json`.
+A working example is in the agent package at `/usr/share/doc/catbus-agent/tools.json`.
 
 ## Choosing the model
 

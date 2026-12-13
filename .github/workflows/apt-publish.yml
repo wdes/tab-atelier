@@ -206,6 +206,7 @@ jobs:
                   # *.deb and that a .ddeb would be silently ignored; that was
                   # wrong.
                   DBGSYM=(--dbgsym --compress-debug-symbols=zlib)
+                  cargo deb -p catbus-agent --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier --variant headless --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   # Third package: the server half of the relay. Its own .deb
@@ -218,6 +219,8 @@ jobs:
                   # the Debian we ship to. This is the check that would have
                   # caught the 2.43 nightly, and it costs a few milliseconds.
                   scripts/check-deb-glibc.sh
+                  # The app debs depend on catbus-agent and must not bundle it.
+                  scripts/check-deb-split.sh
 
             # Pull the existing gh-pages tree into site/ so the
             # next steps can prune + regenerate against it. First
@@ -263,7 +266,7 @@ jobs:
                   # Three symbol versions is a few days of nightlies, which
                   # covers the case this exists for — "the nightly I am
                   # running crashed"; older versions keep their binaries.
-                  for pkg in tab-atelier tab-atelier-headless tab-atelier-proxy tab-atelier-kiosk; do
+                  for pkg in catbus-agent tab-atelier tab-atelier-headless tab-atelier-proxy tab-atelier-kiosk; do
                       ls -1t pool/$CHANNEL/main/t/tab-atelier/${pkg}_*.deb 2>/dev/null \
                           | tail -n +11 | xargs -r rm -f
                       ls -1t pool/$CHANNEL/main/t/tab-atelier/${pkg}-dbgsym_*.ddeb 2>/dev/null \

@@ -69,7 +69,7 @@ codegen-units = 1
 
 [package]
 name = "tab-atelier"
-version = "0.6.0-dev"
+version = "0.7.0-dev"
 edition = "2024"
 rust-version = "1.92"
 authors = ["William Desportes <williamdes@wdes.fr>"]
@@ -342,7 +342,7 @@ priority = "optional"
 #     omits it; keep it explicit so the dep is correct per Debian policy.
 #   * libfreetype6 — loaded for glyph rasterisation; not a direct
 #     DT_NEEDED link, so $auto can't see it.
-depends = "$auto, libgcc-s1, libfreetype6, fonts-dejavu-core"
+depends = "$auto, libgcc-s1, libfreetype6, fonts-dejavu-core, catbus-agent (>= 0.7.0~)"
 # Emoji font — Recommends, not Depends: the UI decorates a handful of
 # spots with emoji (🐾 "Summon/Dismiss a pet" in the background menu, 🔒
 # lock marker, ⛑/✅ status) and DejaVu carries none of them, so on a box
@@ -353,13 +353,17 @@ depends = "$auto, libgcc-s1, libfreetype6, fonts-dejavu-core"
 # minimal setup can skip the 10 MB. gpui/cosmic-text rasterises Noto's
 # COLR/CBDT colour glyphs, so this is the font that makes them appear.
 recommends = "fonts-noto-color-emoji"
-# Desktop and headless ship the same `catbus-agent` helper binary in
-# `/usr/bin/`, so they can't both be installed at once.
+# Desktop and headless are two builds of the same daemon: they share
+# `pi-extension.js`, `preferences.json`, the managed Claude settings and
+# the single-instance lock, so they can't be installed at once.
 # `Conflicts:` makes apt refuse the second install with a clean
 # message instead of letting dpkg unpack-then-crash on a colliding
 # path. `Replaces:` is the matching half so a user who installed
 # one and wants to switch can `apt install tab-atelier-headless`
 # and apt does the swap.
+#
+# (The shared /usr/bin/catbus-agent that used to justify this line is
+# its own package now, and both debs depend on it instead.)
 conflicts = "tab-atelier-headless"
 replaces = "tab-atelier-headless"
 maintainer = "William Desportes <williamdes@wdes.fr>"
@@ -368,7 +372,6 @@ assets = [
     ["target/release/tab-atelier", "/usr/bin/", "755"],
     # Bundled so the "Switch to catbus" tab menu entry resolves the
     # binary against the user's PATH without extra config.
-    ["target/release/catbus-agent", "/usr/bin/", "755"],
     ["assets/tab-atelier.desktop", "/usr/share/applications/", "644"],
     # Drops a system-wide autostart entry so the app appears in
     # session-manager autostart lists (XFCE: Session and Startup →
@@ -413,7 +416,6 @@ assets = [
     ["docs/agent-guide.md", "/usr/share/doc/tab-atelier/", "644"],
     ["docs/config-guide.md", "/usr/share/doc/tab-atelier/", "644"],
     ["docs/catbus-headless.md", "/usr/share/doc/tab-atelier/", "644"],
-    ["crates/catbus-agent/examples/tools.json", "/usr/share/doc/tab-atelier/", "644"],
     # eSheep pets (the `pets` feature): a baked sprite sheet (<id>.png, alpha-keyed
     # + palette-quantized) beside its animation XML (<id>.xml), loaded at runtime
     # from here (dev falls back to ./assets/pets/).
@@ -452,7 +454,6 @@ replaces = "tab-atelier"
 extended-description = "Display-less companion to tab-atelier. Restores tabs from tabs.json, spawns their PTYs, and runs the same local HTTP/TLS API as the desktop GUI — without any X11 / gpui dependency. Designed for servers, CI runners, and remote shells where the web viewer should still see the same set of named tabs."
 assets = [
     ["target/release/tab-atelier-headless", "/usr/bin/", "755"],
-    ["target/release/catbus-agent", "/usr/bin/", "755"],
     # Systemd *system* unit — runs as the unprivileged `tab-atelier`
     # service account (created by the postinst). State lives under
     # /var/lib/tab-atelier via the unit's StateDirectory=. Designed for
@@ -484,7 +485,6 @@ assets = [
     ["docs/agent-guide.md", "/usr/share/doc/tab-atelier-headless/", "644"],
     ["docs/config-guide.md", "/usr/share/doc/tab-atelier-headless/", "644"],
     ["docs/catbus-headless.md", "/usr/share/doc/tab-atelier-headless/", "644"],
-    ["crates/catbus-agent/examples/tools.json", "/usr/share/doc/tab-atelier-headless/", "644"],
     # pi bridge: status hooks + gateway routing, passed by the `tab-atelier pi`
     # launcher (src/cli/pi.rs) with `--extension`. Claude reads its hooks from
     # /etc/claude-code; pi takes them on the command line instead.
@@ -506,7 +506,7 @@ maintainer-scripts = "assets/headless-debian/"
 # cgroup, so no userspace-NAT (`passt`) dependency.
 # `bubblewrap` provides `bwrap`, used to give a net-off tab its own empty
 # network namespace (`no_internet_command`); it runs unprivileged.
-depends = "$auto, libgcc-s1, adduser, init-system-helpers, nftables, bubblewrap"
+depends = "$auto, libgcc-s1, adduser, init-system-helpers, nftables, bubblewrap, catbus-agent (>= 0.7.0~)"
 # `openssh-client` provides `ssh-agent`/`ssh-add` for the optional per-tab
 # ssh-agent feature (`tab-atelier-headless ssh-agent <tab>`). Only a
 # Recommends — a box that never uses per-tab agents doesn't need it, and the

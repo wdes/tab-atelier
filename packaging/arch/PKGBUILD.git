@@ -10,7 +10,7 @@
 # stable packages, so only one tab-atelier of any flavour is ever installed.
 
 pkgbase=tab-atelier-git
-pkgname=('tab-atelier-git' 'tab-atelier-headless-git')
+pkgname=('catbus-agent-git' 'tab-atelier-git' 'tab-atelier-headless-git')
 pkgver=0.5.0.r0.gHEAD
 pkgrel=1
 pkgdesc='Guake-style drop-down terminal emulator (alacritty_terminal + gpui)'
@@ -47,9 +47,27 @@ build() {
     --features headless,energy,catbus --bin tab-atelier-headless
 }
 
+package_catbus-agent-git() {
+  pkgdesc='Model-agnostic agent runner for tab-atelier (git)'
+  depends=('gcc-libs')
+  provides=('catbus-agent')
+  conflicts=('catbus-agent')
+
+  install -Dm755 target/release/catbus-agent "$pkgdir/usr/bin/catbus-agent"
+  install -Dm644 crates/catbus-agent/README.md \
+    "$pkgdir/usr/share/doc/catbus-agent/README.md"
+  install -Dm644 docs/config-guide.md \
+    "$pkgdir/usr/share/doc/catbus-agent/config-guide.md"
+  install -Dm644 docs/catbus-headless.md \
+    "$pkgdir/usr/share/doc/catbus-agent/catbus-headless.md"
+  install -Dm644 crates/catbus-agent/examples/tools.json \
+    "$pkgdir/usr/share/doc/catbus-agent/tools.json"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/catbus-agent/LICENSE"
+}
+
 package_tab-atelier-git() {
   pkgdesc='Guake-style drop-down terminal emulator for Linux/X11 (desktop GUI, git)'
-  depends=('gcc-libs' 'freetype2' 'fontconfig' 'libxcb' 'libxkbcommon'
+  depends=('gcc-libs' 'catbus-agent' 'freetype2' 'fontconfig' 'libxcb' 'libxkbcommon'
            'libxkbcommon-x11' 'ttf-dejavu')
   optdepends=('noto-fonts-emoji: colour emoji in the UI (menus, status markers)')
   provides=('tab-atelier')
@@ -59,7 +77,6 @@ package_tab-atelier-git() {
 
   cd "$srcdir/tab-atelier"
   install -Dm755 target/release/tab-atelier  "$pkgdir/usr/bin/tab-atelier"
-  install -Dm755 target/release/catbus-agent "$pkgdir/usr/bin/catbus-agent"
   install -Dm644 assets/tab-atelier.desktop \
     "$pkgdir/usr/share/applications/tab-atelier.desktop"
   install -Dm644 assets/tab-atelier-autostart.desktop \
@@ -85,7 +102,7 @@ package_tab-atelier-git() {
 
 package_tab-atelier-headless-git() {
   pkgdesc='Display-less tab-atelier daemon: same HTTP/TLS API, no X11/gpui (git)'
-  depends=('gcc-libs' 'nftables' 'bubblewrap' 'systemd')
+  depends=('gcc-libs' 'catbus-agent' 'nftables' 'bubblewrap' 'systemd')
   provides=('tab-atelier-headless')
   conflicts=('tab-atelier' 'tab-atelier-headless')
   backup=('etc/tab-atelier/preferences.json'
@@ -95,8 +112,6 @@ package_tab-atelier-headless-git() {
   cd "$srcdir/tab-atelier"
   install -Dm755 target/release/tab-atelier-headless \
     "$pkgdir/usr/bin/tab-atelier-headless"
-  install -Dm755 target/release/catbus-agent \
-    "$pkgdir/usr/bin/catbus-agent"
   install -Dm644 assets/tab-atelier-headless.service \
     "$pkgdir/usr/lib/systemd/system/tab-atelier-headless.service"
   install -Dm644 packaging/arch/tab-atelier-headless.sysusers \

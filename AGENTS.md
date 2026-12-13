@@ -27,7 +27,13 @@ Tab Atelier is a Guake-style drop-down terminal emulator for Linux (X11), built 
 `crates/` holds projects that are **independent** of this binary and of each
 other: `tab-atelier-proxy` and `tab-atelier-kiosk` are their own `.deb`, their
 own systemd unit and their own port, and are deliberately **not** default
-workspace members (see the comment in `Cargo.toml`). They talk to this daemon —
+workspace members (see the comment in `Cargo.toml`).
+
+`crates/catbus-agent` is the one exception in shape: it is also its own `.deb`
+now, but it stays a **default workspace member**, because a dev build still has
+to produce `target/release/catbus-agent` for the app to spawn into a tab. The
+app packages depend on it rather than bundling the binary, so `apt install
+catbus-agent` is a two-dependency install - the small one for a container. They talk to this daemon —
 and, in the kiosk's case, to several daemons — **over the HTTP API only**, and
 never import this crate's types.
 

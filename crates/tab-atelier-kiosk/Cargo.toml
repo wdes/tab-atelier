@@ -1,6 +1,6 @@
 [package]
 name = "tab-atelier-kiosk"
-version = "0.1.0-dev"
+version = "0.7.0-dev"
 edition = "2024"
 license = "MPL-2.0"
 description = "Web kiosk for tab-atelier"

@@ -6,6 +6,11 @@
 # you if the deb side is missing it. The Arch PKGBUILD calls
 # scripts/install-docs.sh, which reads this directly.
 #
+# catbus-agent's own handbook (its README, config-guide and tools.json) is NOT
+# here: the agent is its own package now and carries those under
+# /usr/share/doc/catbus-agent/. Listing them here would ship them twice and
+# make the two packages collide on the paths.
+#
 # The Arch package fell behind exactly because there was no such list: the deb
 # gained the handbook and nobody thought to touch the PKGBUILD.
 #
@@ -19,4 +24,3 @@ docs/self-organization.md
 docs/fleet-playbook.md
 docs/agent-guide.md
 docs/config-guide.md
-crates/catbus-agent/examples/tools.json

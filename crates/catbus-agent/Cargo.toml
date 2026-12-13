@@ -1,12 +1,46 @@
 [package]
 name = "catbus-agent"
-version = "0.1.0-dev"
+version = "0.7.0-dev"
 edition = "2024"
 rust-version = "1.92"
 authors = ["William Desportes <williamdes@wdes.fr>"]
-description = "Model-agnostic agent runner for tab-atelier — many tabs, many windows."
+description = "Model-agnostic agent runner for tab-atelier - many tabs, many windows."
 license = "MPL-2.0"
+repository = "https://github.com/wdes/tab-atelier"
 publish = false
+
+# Its own package, not a bundled file. The two app packages used to ship
+# /usr/bin/catbus-agent and now depend on this one instead, so a container that
+# wants the agent installs ~2 dependencies rather than a 39 MB desktop daemon.
+#
+# `replaces` is UNVERSIONED on purpose: at unpack time the old app package still
+# owns the path, and dpkg needs permission to overwrite it regardless of which
+# version that app is. `breaks` is what forces the old pairing apart, bounded
+# below 0.7.0~ so it can never match the new app packages - they depend on this
+# one, and a package that breaks its own dependency makes apt drop one of them.
+[package.metadata.deb]
+name = "catbus-agent"
+section = "utils"
+priority = "optional"
+# `maintainer` is deliberately absent: cargo-deb fills it from the
+# package's `authors`, which already names the maintainer. Repeating the
+# address here adds a second copy of it to the tree for no gain.
+license-file = ["../../LICENSE", "0"]
+replaces = "tab-atelier, tab-atelier-headless"
+breaks = "tab-atelier (<< 0.7.0~), tab-atelier-headless (<< 0.7.0~)"
+# $auto resolves libc6 from the ELF; libgcc_s.so.1 is DT_NEEDED but cargo-deb's
+# resolver leaves it out (the app packages spell it the same way). rustls with
+# bundled roots means no ca-certificates, and this is a foreground per-tab
+# process, so no adduser, no systemd and no conffiles.
+depends = "$auto, libgcc-s1"
+extended-description = "Agent runner for tab-atelier. One agent session per tab against a relay, serving a UNIX socket and answering one-shot prompts from scripts and CI."
+assets = [
+    ["target/release/catbus-agent", "/usr/bin/", "755"],
+    ["README.md", "/usr/share/doc/catbus-agent/", "644"],
+    ["../../docs/config-guide.md", "/usr/share/doc/catbus-agent/", "644"],
+    ["../../docs/catbus-headless.md", "/usr/share/doc/catbus-agent/", "644"],
+    ["examples/tools.json", "/usr/share/doc/catbus-agent/", "644"],
+]
 
 [lints.rust]
 unsafe_code = "deny"

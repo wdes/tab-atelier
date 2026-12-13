@@ -6,11 +6,15 @@ package:
 
 | package                   | binary                     | equivalent .deb           |
 | ------------------------- | -------------------------- | ------------------------- |
+| `catbus-agent`            | `catbus-agent`             | `catbus-agent_*.deb`      |
 | `tab-atelier`             | `tab-atelier` (GUI, X11)   | `tab-atelier_*.deb`       |
 | `tab-atelier-headless`    | `tab-atelier-headless`     | `tab-atelier-headless_*.deb` |
 
-Both ship `/usr/bin/catbus-agent`, so they **conflict** — install one or the
-other, exactly like the two `.deb`s.
+`catbus-agent` is its own package, exactly as on Debian, and the two app
+packages depend on it instead of shipping `/usr/bin/catbus-agent`. The two app
+packages still **conflict** with each other - they share
+`/usr/share/tab-atelier/pi-extension.js`, the `/etc` config and the
+single-instance lock - so install one or the other.
 
 ## Files
 

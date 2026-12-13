@@ -85,11 +85,18 @@ jobs:
                   # whose `--version` contradicts its own name — and nothing
                   # else in the pipeline notices. So notice here.
                   TAG="${GITHUB_REF#refs/tags/v}"
-                  CARGO=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-                  if [ "$TAG" != "$CARGO" ]; then
-                      echo "::error::tag v$TAG but Cargo.toml says $CARGO — bump the version before tagging"
-                      exit 1
-                  fi
+                  # Every package in the release reports the same version: the
+                  # app debs depend on `catbus-agent (>= X~)`, and the tag names
+                  # the release. One number, checked against every manifest, so
+                  # a half-bumped release fails here instead of shipping an
+                  # agent whose --version contradicts the tag.
+                  for manifest in Cargo.toml crates/catbus-agent/Cargo.toml; do
+                      CARGO=$(grep -m1 '^version = ' "$manifest" | cut -d'"' -f2)
+                      if [ "$TAG" != "$CARGO" ]; then
+                          echo "::error::tag v$TAG but $manifest says $CARGO — bump the version before tagging"
+                          exit 1
+                      fi
+                  done
             - name: Install cargo-deb
               # Prebuilt and version-pinned. The pin matters most here: the
               # tool that assembles an attested, immutable release should be
@@ -122,12 +129,15 @@ jobs:
                   # through Rust's backtraces and zstd may not. The DWARF
                   # comes from CARGO_PROFILE_RELEASE_DEBUG above.
                   DBGSYM=(--dbgsym --compress-debug-symbols=zlib)
+                  cargo deb -p catbus-agent --locked --deb-version "$DEB_VERSION" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier --locked --deb-version "$DEB_VERSION" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier --variant headless --locked --deb-version "$DEB_VERSION" "${DBGSYM[@]}"
                   # A release that only installs on the newest Debian is a
                   # release that mostly does not install. Fail here rather than
                   # ship it; see scripts/check-deb-glibc.sh.
                   scripts/check-deb-glibc.sh
+                  # The app debs depend on catbus-agent and must not bundle it.
+                  scripts/check-deb-split.sh
             - name: Attest .deb + .ddeb
               uses: actions/attest-build-provenance@v4
               with:
