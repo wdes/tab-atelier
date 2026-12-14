@@ -208,16 +208,23 @@ jobs:
                   path: pkgs
             - name: Install packages + probe crypto
               run: |
-                  # The two variants ship /usr/bin/catbus-agent and Conflict, so
-                  # install + probe sequentially. `tab-atelier-[0-9]*` matches the
-                  # GUI package without the `-headless`/`-debug` ones. The GUI's
+                  # catbus-agent is its own package and both app packages depend
+                  # on it, so it is installed once and left in place across the
+                  # swap. The two app packages still Conflict with each other, hence
+                  # the sequential install. `tab-atelier-[0-9]*` matches the GUI
+                  # package without the `-headless`/`-debug` ones. The GUI's
                   # --check-crypto runs headless (only rustls, no gpui).
                   docker run --rm -v "$PWD/pkgs:/pkgs:ro" archlinux:latest bash -c '
                       set -e
                       pacman -Sy --noconfirm
+                      pacman -U --noconfirm /pkgs/catbus-agent-[0-9]*.pkg.tar.zst
+                      catbus-agent --version
                       pacman -U --noconfirm /pkgs/tab-atelier-headless-*.pkg.tar.zst
                       tab-atelier-headless --check-crypto
-                      pacman -Rns --noconfirm tab-atelier-headless
+                      pacman -R --noconfirm tab-atelier-headless
                       pacman -U --noconfirm /pkgs/tab-atelier-[0-9]*.pkg.tar.zst
                       tab-atelier --check-crypto
+                      # The agent survives the swap: it is a dependency, not a
+                      # file either app owns.
+                      pacman -Q catbus-agent
                   '
