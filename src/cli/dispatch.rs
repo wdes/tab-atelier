@@ -65,7 +65,7 @@ pub struct Cli {
     /// of a shell.
     ///
     /// The right-click "New bash tab" item cancels it. GUI only.
-    #[arg(long, global = true, value_name = "AGENT", value_parser = ["claude", "catbus", "pi"])]
+    #[arg(long, global = true, value_name = "AGENT", value_parser = ["claude", "catbus", "pi", "dario"])]
     pub agent_only: Option<String>,
 
     /// Start in relay mode: claude tabs' Anthropic API calls are forwarded
@@ -295,7 +295,7 @@ pub enum Commands {
     /// against a headless daemon this just records the choice.)
     AgentOnly {
         /// The agent to force, or `off` to restore shells.
-        #[arg(value_parser = ["claude", "catbus", "pi", "off"])]
+        #[arg(value_parser = ["claude", "catbus", "pi", "dario", "off"])]
         state: String,
     },
 
@@ -1222,6 +1222,7 @@ mod tests {
             ),
             (&["tab-atelier-headless", "agent-only", "catbus"], "agent-only catbus"),
             (&["tab-atelier-headless", "agent-only", "pi"], "agent-only pi"),
+            (&["tab-atelier-headless", "agent-only", "dario"], "agent-only dario"),
             (&["tab-atelier-headless", "agent-only", "off"], "agent-only off"),
             (&["tab-atelier-headless", "relay", "on"], "relay on"),
             (&["tab-atelier-headless", "relay", "off"], "relay off"),
@@ -1394,7 +1395,7 @@ mod tests {
 
     #[test]
     fn agent_only_subcommand_accepts_an_agent_or_off() {
-        for word in ["claude", "catbus", "pi", "off"] {
+        for word in ["claude", "catbus", "pi", "dario", "off"] {
             assert!(Cli::try_parse_from(["tab-atelier-headless", "agent-only", word]).is_ok());
         }
         // Anything else is a parse error (value_parser).

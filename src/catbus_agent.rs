@@ -163,7 +163,7 @@ fn proc_uid(pid: &str) -> Option<u32> {
 /// /proc handles this for us, those entries simply don't exist.
 fn find_agent_descendant(root_pid: u32) -> Option<u32> {
     use std::fmt::Write as _;
-    const AGENT_COMMS: &[&str] = &["catbus-agent", "claude"];
+    const AGENT_COMMS: &[&str] = &["catbus-agent", "claude", "dario"];
     // Only trust processes owned by the same UID as this daemon. A
     // descendant can freely rename its own `comm` to "claude" /
     // "catbus-agent"; without this check, on a shared host another

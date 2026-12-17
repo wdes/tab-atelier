@@ -296,9 +296,9 @@ struct TabInfo {
     /// match any of our hard-coded patterns).
     #[serde(default)]
     agent_state: Option<String>,
-    /// Durable agent CLI kind ("claude" / "catbus" / …). None when
-    /// no agent has ever attached to this tab; the brain only
-    /// monitors tabs whose kind is `"claude"`.
+    /// Durable agent CLI kind ("claude" / "dario" / "catbus" / ...). None when
+    /// no agent has ever attached to this tab; the brain only monitors tabs
+    /// whose kind is `"claude"` or `"dario"` (same CLI semantics).
     #[serde(default)]
     agent_kind: Option<String>,
     /// Durable agent session UUID set by the Claude Code hook. The
@@ -640,7 +640,10 @@ impl Brain {
             .into_iter()
             .filter(|t| {
                 !t.id.is_empty()
-                    && t.agent_kind.as_deref() == Some("claude")
+                    // dario is a drop-in Claude Code CLI and reports the same
+                    // hook events, so a stuck dario tab is the same problem as a
+                    // stuck claude one.
+                    && matches!(t.agent_kind.as_deref(), Some("claude" | "dario"))
                     && !t.agent_session_id.as_deref().unwrap_or("").is_empty()
             })
             .collect();

@@ -113,7 +113,7 @@ Both app packages depend on it and neither ships the binary. It declares `Replac
 **Session**
 - Tabs, working directories, and full terminal output persisted across restarts
 - Active tab selection restored on startup
-- **Agent auto-resume**: tabs that were running `catbus-agent`, `claude` or `codex` at last save reopen with `catbus-agent --resume <uuid>` / `claude --resume <uuid>` / `codex resume <uuid>` typed into the freshly-spawned shell
+- **Agent auto-resume**: tabs that were running `catbus-agent`, `claude`, `dario`, `pi` or `codex` at last save reopen with `catbus-agent --resume <uuid>` / `claude --resume <uuid>` / `dario --resume <uuid>` / `tab-atelier pi --session <uuid>` / `codex resume <uuid>` typed into the freshly-spawned shell
 
 **Preferences**
 - Theme selection (Dark, Tomorrow Night Blue, Light)
@@ -122,7 +122,7 @@ Both app packages depend on it and neither ships the binary. It declares `Replac
 - Language (English, French)
 - Configurable toggle hotkeys (press any key to register, applied immediately)
 - Configurable browser and code editor for opening links
-- **Agent-only mode** (right-click > *Agent-only mode: Claude*, *catbus* or *pi*): forces every new tab to launch that agent - `claude` in `auto` mode, `catbus-agent`, or `tab-atelier pi` (pi only gets its status hooks, resume and gateway routing through our launcher); right-click > *New bash tab* cancels it and drops back to a shell. Also settable at launch with `--agent-only claude|catbus|pi`, or live on a running instance with `tab-atelier agent-only claude|catbus|pi|off`. Stored as `agent_only` in `preferences.json`; an older `claude_only: true` is read as `claude`.
+- **Agent-only mode** (right-click > *Agent-only mode: Claude*, *catbus*, *pi* or *dario*): forces every new tab to launch that agent - `claude` in `auto` mode, `catbus-agent`, `tab-atelier pi` (pi only gets its status hooks, resume and gateway routing through our launcher) or `dario` (a drop-in Claude Code CLI in Rust, which reads the same managed settings and fires the same hooks); right-click > *New bash tab* cancels it and drops back to a shell. Also settable at launch with `--agent-only claude|catbus|pi|dario`, or live on a running instance with `tab-atelier agent-only claude|catbus|pi|dario|off`. Stored as `agent_only` in `preferences.json`; an older `claude_only: true` is read as `claude`.
 
 **Monitoring**
 - Per-tab CPU usage, power draw (watts), energy consumption (Wh), and uptime
@@ -705,6 +705,7 @@ When a tab carries both `agent_kind` and `agent_session_id` in `tabs.json`, the 
 |---|---|
 | `catbus` | `catbus-agent --resume <uuid>` (plus ` --plan` if the agent was in plan mode at save time) |
 | `claude` | `claude --resume <uuid>` |
+| `dario` | `dario --resume <uuid>` |
 | `codex` | `codex resume <uuid>` |
 | `pi` | `tab-atelier pi --session <uuid>` |
 | anything else | no-op |

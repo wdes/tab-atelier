@@ -2233,10 +2233,11 @@ impl AppState {
                 });
             }
             // Claude Code's fullscreen transcript scrolls by page, so tell the
-            // view to translate the wheel into PgUp/PgDn for this tab.
+            // view to translate the wheel into PgUp/PgDn for this tab. dario is a
+            // drop-in and takes the alternate screen too (CSI ?1049h).
             tab.view
                 .read(cx)
-                .set_alt_scroll_pages(tab.agent_kind.as_deref() == Some("claude"));
+                .set_alt_scroll_pages(matches!(tab.agent_kind.as_deref(), Some("claude" | "dario")));
             // Per-tab RSS (#28 S1/S5): one /proc-subtree walk at the 2 s persist
             // cadence, cached on the tab for the tab-bar gauge and mirrored to
             // the snapshot below.
@@ -4111,6 +4112,29 @@ impl AppState {
                     .child("\u{3c0} pi"),
             );
 
+            // dario - a drop-in Claude Code CLI in Rust. No launcher of our own
+            // is needed: it reads the same managed settings and fires the same
+            // hook events as claude, so the hooks already wired in the tab do
+            // the rest (session id, state, resume).
+            container = container.child(
+                div()
+                    .id("menu-dario")
+                    .px(px(12.0))
+                    .py(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(menu_hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev: &MouseDownEvent, _window, cx| {
+                            let cmd = "\x15dario --permission-mode auto\n";
+                            this.tabs[idx].view.read(cx).send_input_bytes(cmd.as_bytes().to_vec());
+                            this.context_menu = None;
+                            cx.notify();
+                        }),
+                    )
+                    .child("dario"),
+            );
+
             // ⛑ Brain — same pattern as Catbus: Ctrl-U + the command +
             // newline, takes over the current tab. Inside the brain
             // tab the user sees the rescue log; the brain watches
@@ -4640,6 +4664,11 @@ impl AppState {
                             "menu-agent-only-pi",
                             "\u{3c0} Agent-only mode: pi",
                             Some(crate::AgentOnly::Pi),
+                        ),
+                        (
+                            "menu-agent-only-dario",
+                            "Agent-only mode: dario",
+                            Some(crate::AgentOnly::Dario),
                         ),
                     ]
                 };

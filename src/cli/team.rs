@@ -79,12 +79,12 @@ pub(crate) fn fetch_tab_views(ep: &Endpoint) -> Result<Vec<TabView>, String> {
         .collect()
 }
 
-/// Pick the tabs to show as teammates: Claude sessions only, unless `all`.
-/// A Claude tab is one whose `agent_kind` is `"claude"`.
+/// Pick the tabs to show as teammates: Claude-compatible sessions unless `all`.
+/// That is `"claude"` and `"dario"`, which is a drop-in Claude Code CLI.
 #[must_use]
 pub fn select_peers(tabs: &[TabView], all: bool) -> Vec<&TabView> {
     tabs.iter()
-        .filter(|t| all || t.agent_kind.as_deref() == Some("claude"))
+        .filter(|t| all || matches!(t.agent_kind.as_deref(), Some("claude" | "dario")))
         .collect()
 }
 
@@ -940,13 +940,16 @@ mod tests {
             tab(0, "a", Some("claude"), None),
             tab(1, "sh", None, None),
             tab(2, "cb", Some("catbus"), None),
+            // dario is a drop-in Claude Code CLI, so it is a peer like claude.
+            tab(3, "d", Some("dario"), None),
         ];
         let claude = select_peers(&tabs, false);
-        assert_eq!(claude.len(), 1);
+        assert_eq!(claude.len(), 2);
         assert_eq!(claude[0].name, "a");
+        assert_eq!(claude[1].name, "d");
         // --all keeps everything, order preserved.
         let all = select_peers(&tabs, true);
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
     }
 
     #[test]

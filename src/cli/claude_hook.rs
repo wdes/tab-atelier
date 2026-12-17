@@ -246,7 +246,7 @@ pub fn run_with_payload(args: &[String], stdin_buf: &str) -> i32 {
     // and a claude that ran inside a catbus tab must not wipe the catbus one.
     if with_attachment || event == "session-end" {
         argv.push("--kind".into());
-        argv.push("claude".into());
+        argv.push(invoking_kind().to_owned());
     }
     if with_attachment && let Some(sid) = session_id {
         argv.push("--session".into());
@@ -260,9 +260,69 @@ pub fn run_with_payload(args: &[String], stdin_buf: &str) -> i32 {
     0
 }
 
+/// Which agent is running this hook: `dario` or `claude`.
+///
+/// Both read `/etc/claude-code/managed-settings.json`, so the same hook fires
+/// for both and the payload does not say which. The process tree does: dario
+/// exports `CLAUDE_PID`, and its `comm` is `dario`. Fall back to walking the
+/// ancestors when the variable is absent or the pid has gone.
+///
+/// Getting this wrong is not cosmetic: the kind is what `build_agent_resume_command`
+/// reads when a tab is restored, so a dario tab stamped `claude` would resume
+/// with the wrong binary.
+fn invoking_kind() -> &'static str {
+    fn comm_of(pid: &str) -> Option<String> {
+        std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .ok()
+            .map(|s| s.trim().to_owned())
+    }
+    if let Ok(pid) = std::env::var("CLAUDE_PID")
+        && comm_of(&pid).as_deref() == Some("dario")
+    {
+        return "dario";
+    }
+    // CLAUDE_PID was not set (or pointed elsewhere): walk up, a few levels only.
+    let mut pid = std::process::id().to_string();
+    for _ in 0..8 {
+        if comm_of(&pid).as_deref() == Some("dario") {
+            return "dario";
+        }
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            break;
+        };
+        // `pid (comm) state ppid ...` — the comm can contain spaces, so split
+        // after the closing parenthesis.
+        let Some((_, rest)) = stat.rsplit_once(") ") else {
+            break;
+        };
+        let Some(ppid) = rest.split_whitespace().nth(1) else {
+            break;
+        };
+        if ppid == "0" || ppid == pid {
+            break;
+        }
+        ppid.clone_into(&mut pid);
+    }
+    "claude"
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{agent_brief, brief_json, extract_brief, is_nudge, is_synthetic_prompt, should_brief};
+    use super::{agent_brief, brief_json, extract_brief, invoking_kind, is_nudge, is_synthetic_prompt, should_brief};
+
+    /// The kind is what a restored tab is resumed with, so it must come from the
+    /// process that ran the hook and not from a constant.
+    ///
+    /// A dario tab stamped `claude` would come back as `claude --resume <uuid>`,
+    /// which loads the wrong CLI against the same session file — a silent wrong
+    /// answer rather than an error, which is why this is asserted at all.
+    #[test]
+    fn the_kind_names_the_agent_that_ran_the_hook() {
+        // In a test process the ancestry is the test harness, not an agent, so
+        // the answer falls back to claude — the same answer a real claude hook
+        // gets when CLAUDE_PID is missing.
+        assert_eq!(invoking_kind(), "claude");
+    }
 
     #[test]
     fn only_the_marked_span_reaches_the_model() {

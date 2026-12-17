@@ -187,6 +187,28 @@ Everything else (the `set-status` channel, `tab-atelier brief`, the `--session`
 resume) reuses what already exists, with no new server route. See
 [pi.md](pi.md).
 
+## 6quater. dario (checked 2026-12-14)
+
+dario is a drop-in Claude Code CLI written in Rust. That makes it the **cheapest**
+agent to support: it reads the same `/etc/claude-code/managed-settings.json` our
+deb installs, dispatches the same hook events with the same payload (`session_id`
+included), accepts `--permission-mode auto` and `--resume <uuid>`, and uses
+`~/.claude` for config and transcripts.
+
+So no wrapper and no new hook: `claude-hook` fires for it unchanged. Two things
+still had to exist, both because the kind string is what the daemon restores a tab
+with:
+
+- `claude-hook` reports `--kind dario` when the invoking process is dario. It is
+  told apart by `CLAUDE_PID` (which dario exports) and `/proc/<pid>/comm`, with an
+  ancestor walk as fallback; the payload itself does not say which CLI ran.
+  Stamped `claude`, a dario tab would restore as `claude --resume <uuid>` - same
+  session file, wrong binary, no error.
+- `kind_report_wins` treats dario-in-catbus the way it treats claude-in-catbus,
+  so a wrapped dario cannot overwrite a catbus session id on SessionEnd.
+
+`dario` also joins `AGENT_KINDS` (kiosk) and `AGENT_COMMS` (process detection).
+
 ## 7. Reproduire ces constats
 
 ```bash

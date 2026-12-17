@@ -125,6 +125,10 @@ pub enum AgentOnly {
     /// The pi coding agent, launched through our own wrapper so its bridge
     /// extension (status hooks, gateway routing) is always loaded.
     Pi,
+    /// Dario: a drop-in Claude Code CLI in Rust. It reads the same
+    /// `/etc/claude-code/managed-settings.json` and fires the same hook events,
+    /// so the existing claude hooks wire it; only the binary name differs.
+    Dario,
 }
 
 impl AgentOnly {
@@ -134,6 +138,7 @@ impl AgentOnly {
             Self::Claude => "claude",
             Self::Catbus => "catbus",
             Self::Pi => "pi",
+            Self::Dario => "dario",
         }
     }
 
@@ -143,6 +148,7 @@ impl AgentOnly {
             "claude" => Some(Self::Claude),
             "catbus" => Some(Self::Catbus),
             "pi" => Some(Self::Pi),
+            "dario" => Some(Self::Dario),
             _ => None,
         }
     }
@@ -159,6 +165,10 @@ impl AgentOnly {
         match self {
             Self::Claude => "claude --permission-mode auto",
             Self::Catbus => "catbus-agent",
+            // A drop-in Claude Code CLI in Rust: same flag, same managed
+            // settings, same hook events, so the hooks that wire a claude tab
+            // wire this one too. Only the binary differs.
+            Self::Dario => "dario --permission-mode auto",
             // Spelled out per edition because `concat!` cannot take the const
             // fn's output; `fresh_command_spells_our_own_binary` guards it.
             #[cfg(feature = "gui")]
@@ -174,6 +184,7 @@ impl AgentOnly {
             Some(Self::Claude) => 1,
             Some(Self::Catbus) => 2,
             Some(Self::Pi) => 3,
+            Some(Self::Dario) => 4,
         }
     }
 }
@@ -210,6 +221,7 @@ pub fn agent_only() -> Option<AgentOnly> {
         1 => Some(AgentOnly::Claude),
         2 => Some(AgentOnly::Catbus),
         3 => Some(AgentOnly::Pi),
+        4 => Some(AgentOnly::Dario),
         _ => None,
     }
 }
@@ -1115,7 +1127,7 @@ pub fn is_daemon_kind(kind: &str) -> bool {
     // subcommands — `tab-atelier pi --session <id>` — because the tab carries a
     // session, so it has to go through `build_agent_resume_command` rather than
     // the session-less daemon path.)
-    !matches!(kind, "catbus" | "claude" | "codex" | "pi")
+    !matches!(kind, "catbus" | "claude" | "codex" | "pi" | "dario")
         && (2..=24).contains(&kind.len())
         && kind.starts_with(|c: char| c.is_ascii_lowercase())
         && kind.chars().all(|c| c.is_ascii_lowercase() || c == '-')
@@ -1159,6 +1171,8 @@ pub fn build_agent_resume_command(kind: &str, session_id: &str, plan: Option<boo
         // would stop reporting state and could never resume twice.
         // `assets/pi-extension.js` hands us the id over `set-status`.
         "pi" => Some(format!("{} pi --session {session_id}", cli_binary_name())),
+        // Dario is a drop-in Claude Code CLI: same `--resume <uuid>` shape.
+        "dario" => Some(format!("dario --resume {session_id}")),
         // The ⛑ brain watchdog has no session to resume — it's a standalone
         // tool that re-attaches to every OTHER tab over the local API, so
         // restore just relaunches it. `session_id` is unused. Brain predates
@@ -1184,7 +1198,10 @@ pub fn build_agent_resume_command(kind: &str, session_id: &str, plan: Option<boo
 /// catbus tab makes when it announces itself after its shell started.
 #[must_use]
 pub fn kind_report_wins(current: Option<&str>, incoming: &str) -> bool {
-    !(current == Some("catbus") && incoming == "claude")
+    // dario is a Claude Code CLI too and fires the same hooks, so inside a
+    // catbus tab it is the wrapped agent for exactly the same reason: its
+    // SessionEnd would wipe the catbus session id the tab must resume with.
+    !(current == Some("catbus") && matches!(incoming, "claude" | "dario"))
 }
 
 /// Whether a status report may touch the tab's durable attachment at all — the
@@ -1558,7 +1575,10 @@ pub struct TabState {
     /// Durable — which agent CLI owns the persisted `agent_session_id`.
     /// Known values: "catbus" (catbus-agent), "claude" (official
     /// Claude Code CLI), "codex" (the `codex` CLI, resumed via
-    /// `codex resume <uuid>`). Free-form string for future agents.
+    /// `codex resume <uuid>`), "pi" (the pi coding agent, resumed via our
+    /// launcher so its bridge extension comes back), "dario" (a drop-in
+    /// Claude Code CLI in Rust, resumed via `dario --resume <uuid>`). Free-form
+    /// string for future agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_kind: Option<String>,
     /// Durable — whether the agent was in plan / read-only mode at
@@ -4624,7 +4644,7 @@ mod tests {
             format!("{} pi", cli_binary_name()),
             "a fresh pi tab must go through our launcher, not bare `pi`"
         );
-        for agent in [AgentOnly::Claude, AgentOnly::Catbus, AgentOnly::Pi] {
+        for agent in [AgentOnly::Claude, AgentOnly::Catbus, AgentOnly::Pi, AgentOnly::Dario] {
             assert_eq!(AgentOnly::parse(agent.as_str()), Some(agent));
         }
     }
@@ -4695,6 +4715,13 @@ mod tests {
             format!("{} pi --session 01a23c05-00e5-7375", cli_binary_name())
         );
         assert!(!is_daemon_kind("pi"));
+        // Dario takes the claude shape: `--resume <uuid>`, no launcher of ours,
+        // because it reads the same managed settings and fires the same hooks.
+        assert_eq!(
+            build_agent_resume_command("dario", "01a23c05-00e5-7375", None).unwrap(),
+            "dario --resume 01a23c05-00e5-7375"
+        );
+        assert!(!is_daemon_kind("dario"));
         assert!(!is_daemon_kind("claude") && !is_daemon_kind("catbus"));
         // Even flagged, anything that isn't a plain lowercase verb is refused:
         // the relaunch is always OUR binary plus one subcommand, leaving no
@@ -6781,6 +6808,10 @@ mod state_writer_tests {
             "an unrelated previous kind yields"
         );
         assert!(kind_report_wins(Some("claude"), "codex"), "and so does a real handover");
+        assert!(
+            !kind_report_wins(Some("catbus"), "dario"),
+            "dario is a claude-shaped CLI: inside a catbus session it is the wrapped agent too"
+        );
     }
 
     /// A catbus tab comes back as catbus, not as the claude it wraps.
