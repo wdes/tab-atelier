@@ -1157,8 +1157,10 @@ impl AppState {
         // Boot loader: only the active tab forked its shell up front. Warm the
         // rest — skeletons — in the background, a couple per tick, so startup
         // isn't blocked on ~60 shell forks yet restored agents still come back
-        // online (their `exec claude` is baked into the deferred spawn). Runs
-        // until every tab is spawned, then exits.
+        // online (their `exec claude` is baked into the deferred spawn). The
+        // order is the active tab first, then most-recently-used first (see
+        // `restore_order`), so the sessions you were working on resume before
+        // the stale ones. Runs until every tab is spawned, then exits.
         cx.spawn(async |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
                 cx.background_executor()
@@ -1166,13 +1168,14 @@ impl AppState {
                     .await;
                 let done = this
                     .update(cx, |app, cx| {
+                        let keys: Vec<Option<u64>> = app.tabs.iter().map(|t| t.last_used_at).collect();
                         let mut newly: Vec<usize> = Vec::new();
-                        for (i, tab) in app.tabs.iter().enumerate() {
+                        for i in crate::restore_order(app.active, &keys) {
                             if newly.len() >= 2 {
                                 break;
                             }
-                            if !tab.view.read(cx).is_spawned() {
-                                tab.view.update(cx, |v, _| v.ensure_spawned());
+                            if !app.tabs[i].view.read(cx).is_spawned() {
+                                app.tabs[i].view.update(cx, |v, _| v.ensure_spawned());
                                 newly.push(i);
                             }
                         }

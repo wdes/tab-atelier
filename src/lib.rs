@@ -2333,6 +2333,22 @@ pub struct AgentStateSnapshot {
     pub updated_at: std::time::Instant,
 }
 
+/// Cold-start restore order for a saved tab list.
+///
+/// The active tab first, then every other tab most-recently-used-first
+/// (`last_used_at` descending, the same ordering the Ctrl+P switcher uses;
+/// never-used tabs trail in saved order). Returns every tab index exactly
+/// once. Shared by the GUI boot loader and the headless restore loop so both
+/// bring the sessions that were being worked on back up before stale ones.
+#[must_use]
+pub fn restore_order<T: Ord>(active: usize, last_used: &[Option<T>]) -> Vec<usize> {
+    let mut order: Vec<usize> = (active < last_used.len()).then_some(active).into_iter().collect();
+    let mut rest: Vec<usize> = (0..last_used.len()).filter(|&i| i != active).collect();
+    rest.sort_by(|&a, &b| last_used[b].cmp(&last_used[a]));
+    order.extend(rest);
+    order
+}
+
 /// Wall-clock milliseconds since the Unix epoch (`0` if the clock predates it).
 ///
 /// Used to stamp `last_used_at` on tabs so any client can sort the list
@@ -6655,6 +6671,20 @@ mod tests {
             !json.contains("cf_access_client_id") || json.matches("cf_access_client_id").count() == 1,
             "empty CF token must be skipped in serialization, got {json}"
         );
+    }
+
+    #[test]
+    fn restore_order_is_active_first_then_mru() {
+        // Active tab always leads, even with an older stamp; the rest follow
+        // newest to oldest, never-used tabs trail in saved order.
+        let ts = vec![Some(10u64), Some(30), Some(5), None, Some(20)];
+        assert_eq!(restore_order(2, &ts), vec![2, 1, 4, 0, 3]);
+        // A single tab still appears once, first.
+        assert_eq!(restore_order(0, &[Some(5u64)]), vec![0]);
+        // Nothing stamped: active first, then saved order.
+        assert_eq!(restore_order(1, &[None::<u64>, None, None]), vec![1, 0, 2]);
+        // An out-of-range active index cannot appear (and never duplicates).
+        assert_eq!(restore_order(9, &[None::<u64>, None]), vec![0, 1]);
     }
 }
 

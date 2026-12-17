@@ -891,13 +891,22 @@ pub fn run() -> std::io::Result<()> {
     if let Some(saved) = saved_state {
         info!("restoring {} tab(s) from saved state", saved.tabs.len());
         windowed = saved.windowed;
-        for ts in &saved.tabs {
+        let saved_active = saved.active.min(saved.tabs.len().saturating_sub(1));
+        // Cold-start restore order: the active tab first, then
+        // most-recently-used first (same `last_used_at` MRU order Ctrl+P
+        // uses), so the sessions being worked on respawn ahead of stale ones.
+        // The `tabs` vector keeps the saved tab-strip order either way.
+        let keys: Vec<Option<u64>> = saved.tabs.iter().map(|ts| ts.last_used_at).collect();
+        let order = crate::restore_order(saved_active, &keys);
+        let mut placed: Vec<Option<HeadlessTab>> = (0..saved.tabs.len()).map(|_| None).collect();
+        for idx in order {
+            let ts = &saved.tabs[idx];
             let cwd = ts.cwd.as_ref().map(PathBuf::from);
             let env = tab_env_extras(&ts.id, &api_url_for_pty, &api_token, &ts.tab_env);
             let saved_hash = ts.output.as_deref().map_or(0, |s| crc32(s.as_bytes()));
             // Active tab restores eagerly; others defer until activate
             // (mirrors the GUI cold-launch optimization).
-            let is_active = tabs.len() == saved.active;
+            let is_active = idx == saved_active;
             let (eager, deferred) = ts.output.clone().map_or((None, None), |out| {
                 if is_active {
                     (Some(out), None)
@@ -967,11 +976,15 @@ pub fn run() -> std::io::Result<()> {
                     debug!("restoring {} chars of output for '{}'", out.len(), ts.name);
                     t.restore_output(&out);
                 }
-                tabs.push(t);
+                placed[idx] = Some(t);
             }
         }
+        let active_id = saved.tabs.get(saved_active).map(|ts| ts.id.clone());
+        tabs = placed.into_iter().flatten().collect();
         if !tabs.is_empty() {
-            active = saved.active.min(tabs.len() - 1);
+            active = active_id
+                .and_then(|id| tabs.iter().position(|t| t.id.as_ref() == id.as_str()))
+                .unwrap_or_else(|| saved_active.min(tabs.len() - 1));
             tabs[active].activate();
         }
     }
