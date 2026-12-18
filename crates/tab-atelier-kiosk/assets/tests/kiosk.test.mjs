@@ -4,7 +4,7 @@
 // effort, files[], state(open|read|tranched|archived), verdict?, at } ] }.
 // The server owns state/verdict/visibility — the web renders VERBATIM (no re-gate).
 import assert from "node:assert/strict";
-import { kioskView, decisionCardHtml, kioskHtml, renderDetail } from "../kiosk.js";
+import { kioskView, boardDecisions, decisionCardHtml, kioskHtml, renderDetail } from "../kiosk.js";
 
 // ============================ kioskView ============================
 {
@@ -109,4 +109,23 @@ import { kioskView, decisionCardHtml, kioskHtml, renderDetail } from "../kiosk.j
   assert.match(evil, /<br>/, "newline still rendered");
 }
 
-console.log("OK: kiosk render logic (view, card server-verbatim state, grouping/open-first, badge count, detail toggle)");
+// ============================ a ruled decision leaves the board ============================
+{
+  const rm = { decisions: [
+    { id: "t1", state: "tranched", title: "ruled", verdict: "GO" },
+    { id: "o1", state: "open", title: "still open" },
+  ] };
+  assert.deepEqual(boardDecisions(rm).map((d) => d.id), ["o1"], "tranchées are hidden on the board");
+  assert.deepEqual(boardDecisions(rm, true).map((d) => d.id).sort(), ["o1", "t1"], "the toggle shows them again");
+  // The board says so when nothing is left.
+  assert.match(kioskHtml({ decisions: [{ id: "t1", state: "tranched", title: "ruled" }] }), /kk-empty/, "a board of only tranchées is empty");
+  // The toggle is there.
+  assert.match(kioskHtml(rm), /class="kk-show-tranched"/, "show-tranched toggle present");
+
+  // A tranched card can be taken off the board for good; an open one cannot.
+  const ruled = decisionCardHtml({ id: "t1", state: "tranched", title: "ruled", verdict: "GO" });
+  assert.match(ruled, /class="kk-archive"/, "tranched card carries the Archiver button");
+  assert.ok(!/class="kk-archive"/.test(decisionCardHtml({ id: "o1", state: "open", title: "open" })), "open card has no Archiver button");
+}
+
+console.log("OK: kiosk render logic (view, card server-verbatim state, grouping/open-first, badge count, detail toggle, tranched hidden)");

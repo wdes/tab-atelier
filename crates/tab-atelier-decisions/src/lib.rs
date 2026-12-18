@@ -204,6 +204,18 @@ impl Journal {
         })
     }
 
+    /// Archives a decision: the line stays in the journal, the card leaves the
+    /// board for good.
+    ///
+    /// # Errors
+    ///
+    /// [`DecisionError::NotFound`] when no line carries the id.
+    pub fn archive(&self, id: &str) -> Result<Decision, DecisionError> {
+        self.update(id, |decision| {
+            decision.state = STATE_ARCHIVED.to_string();
+        })
+    }
+
     /// Rewrites the one line for `id` with `edit` applied, leaving the rest byte
     /// for byte. Rewriting in place keeps the journal the single source: a
     /// separate index would be a second thing to keep in step.
@@ -371,7 +383,9 @@ fn expand_with(raw: &str, home: Option<&Path>) -> PathBuf {
 /// The content type for a served file, by extension.
 #[cfg(test)]
 mod tests {
-    use super::{Appended, Decision, DecisionError, Journal, STATE_OPEN, STATE_READ, STATE_TRANCHED, expand_with};
+    use super::{
+        Appended, Decision, DecisionError, Journal, STATE_ARCHIVED, STATE_OPEN, STATE_READ, STATE_TRANCHED, expand_with,
+    };
     use std::fs;
     use std::io::Write as _;
     use std::path::PathBuf;
@@ -450,6 +464,23 @@ mod tests {
         let (journal, _dir) = scratch("unknown");
         write(&journal.path, "{\"id\":\"a\"}\n");
         assert_eq!(journal.tranch("nope", "x"), Err(DecisionError::NotFound));
+    }
+
+    /// Archiving hides the card from the board without losing the line.
+    #[test]
+    fn archive_hides_the_card_but_keeps_the_line() {
+        let (journal, _dir) = scratch("archive");
+        write(&journal.path, "{\"id\":\"a\",\"state\":\"tranched\"}\n{\"id\":\"b\"}\n");
+
+        let archived = journal.archive("a").expect("archive");
+        assert_eq!(archived.state, STATE_ARCHIVED);
+
+        let board = journal.list(false).expect("list");
+        assert_eq!(board.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        let all = journal.list(true).expect("list all");
+        assert_eq!(all.len(), 2);
+
+        assert_eq!(journal.archive("nope"), Err(DecisionError::NotFound));
     }
 
     /// Files are served only from inside the outbox; `..` and a symlink out both

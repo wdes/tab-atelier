@@ -59,53 +59,8 @@ body {
 
 kiosk { padding: 1rem; }
 
-/* --- clipped-field 'voir plus' toggle (catalogue prompt, kiosk bodies) --- */
-.ac-more {
-  color: var(--led-working-stroke); cursor: pointer; text-decoration: underline;
-  margin-left: 0.25rem; font-size: 0.9em; white-space: nowrap;
-}
-.ac-more:hover { opacity: 0.8; }
-
-/* --- Catalogue: topbar button + cold-source overlay (distinct from live cards) --- */
-.catalog-toggle {
-  margin-left: auto;
-  padding: 0.25rem 0.7rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--fg);
-  font: inherit; font-size: 0.82rem; cursor: pointer;
-}
-.catalog-toggle:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
-
-.catalog-panel {
-  position: fixed;
-  top: 50%; left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 60;
-  width: min(760px, 94vw);
-  max-height: 86vh;
-  overflow: auto;
-  background: var(--panel);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-}
-.catalog-panel .cat-header {
-  position: sticky; top: 0;
-  display: flex; align-items: center; gap: 0.6rem;
-  padding: 0.7rem 1rem;
-  background: var(--panel);
-  border-bottom: 2px solid var(--border);
-}
-.cat-title { font-weight: 700; font-size: 1rem; }
-.cat-count { color: var(--muted); font-size: 0.78rem; }
-.cat-refresh, .cat-close { margin-left: auto; border: none; background: transparent; color: var(--muted); font-size: 1rem; cursor: pointer; }
-.cat-refresh { margin-left: auto; } .cat-close { margin-left: 0.3rem; font-size: 1.2rem; }
+/* --- collapsible group headers + sort selector (the reports tab reuses them) --- */
 .cat-list { padding: 0.4rem 0.6rem 0.8rem; }
-.cat-loading, .cat-error, .cat-empty { padding: 1rem; color: var(--muted); }
-/* category-sort: the header sort selector + collapsible group headers. */
 .cat-sort-wrap { font-size: 0.72rem; color: var(--muted); display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.4rem; }
 .cat-sort { font: inherit; font-size: 0.72rem; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 0.05rem 0.3rem; cursor: pointer; }
 .cat-group + .cat-group { margin-top: 0.3rem; }
@@ -114,65 +69,6 @@ kiosk { padding: 1rem; }
 .cat-group-caret { display: inline-block; width: 1em; }
 .cat-group-count { color: var(--muted); font-weight: 400; }
 .cat-group-body[hidden] { display: none; }
-/* distilled agent cards surfaced in the "catégorie" mode: read-only, origin tag. */
-.cat-origin { color: var(--muted); font-size: 0.72rem; font-weight: 400; }
-.cat-skill.cat-readonly .cat-name { font-weight: 500; }
-
-.cat-skill { border-bottom: 1px solid var(--border); }
-.cat-skill-head {
-  width: 100%; text-align: left; border: none; background: transparent;
-  color: var(--fg); font: inherit; padding: 0.55rem 0.4rem; cursor: pointer;
-  display: flex; align-items: center; gap: 0.4rem;
-}
-.cat-skill-head:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
-.cat-caret { color: var(--muted); font-size: 0.75rem; width: 0.9rem; }
-.cat-name { font-weight: 600; }
-.cat-ver { color: var(--muted); font-size: 0.72rem; }
-.cat-skill-body { padding: 0.2rem 0.4rem 0.7rem 1.3rem; font-size: 0.84rem; }
-.cat-field { margin: 0.25rem 0; }
-.cat-key { color: var(--muted); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.03em; margin-right: 0.3rem; }
-.cat-tag { font-size: 0.72rem; padding: 0.02rem 0.35rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); white-space: nowrap; }
-.cat-prompt { white-space: pre-wrap; }
-
-.cat-metrics { margin-top: 0.5rem; }
-.metrics-table { border-collapse: collapse; font-size: 0.76rem; width: 100%; max-width: 460px; }
-.metrics-table th, .metrics-table td { border: 1px solid var(--border); padding: 0.15rem 0.4rem; text-align: right; }
-.metrics-table th[scope="row"], .metrics-table thead th:first-child { text-align: left; color: var(--muted); }
-.fvr-line { margin-top: 0.35rem; font-size: 0.78rem; color: var(--muted); }
-/* Verdict = DIRECTION only (never pass/fail): fresh=blue, resume=purple, else muted. */
-.fvr-verdict { font-size: 0.72rem; padding: 0.05rem 0.4rem; border-radius: 999px; border: 1px solid var(--border); }
-.fvr-verdict.fvr-fresh { color: var(--led-idle-stroke); border-color: var(--led-idle-stroke); background: color-mix(in srgb, var(--led-idle-stroke) 12%, transparent); }
-.fvr-verdict.fvr-resume { color: var(--orchestrator-accent); border-color: var(--orchestrator-accent); background: color-mix(in srgb, var(--orchestrator-accent) 12%, transparent); }
-.fvr-verdict.fvr-inconclusive { color: var(--muted); }
-.fvr-verdict.fvr-insufficient { color: var(--muted); border-style: dashed; }
-.catalog-panel[hidden] { display: none; }
-
-/* --- Catalogue: edit form + delete/restore --- */
-.cat-edit { margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px dashed var(--border); }
-.cat-edit-row { display: flex; gap: 0.6rem; align-items: flex-start; margin-bottom: 0.4rem; }
-.cat-edit-row > label { flex: 0 0 6.5rem; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); padding-top: 0.25rem; }
-.cat-edit-row > label small { text-transform: none; letter-spacing: 0; }
-.cat-edit input, .cat-edit textarea {
-  flex: 1 1 auto; font: inherit; font-size: 0.82rem;
-  padding: 0.3rem 0.4rem; border: 1px solid var(--border); border-radius: 6px;
-  background: var(--bg); color: var(--fg); resize: vertical;
-}
-.cat-edit-actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.2rem; }
-.cat-save, .cat-delete, .cat-restore {
-  font: inherit; font-size: 0.78rem; padding: 0.25rem 0.7rem; border-radius: 6px;
-  border: 1px solid var(--border); background: var(--panel); color: var(--fg); cursor: pointer;
-}
-.cat-save { border-color: var(--led-working-stroke); color: var(--led-working-stroke); }
-.cat-delete { border-color: var(--led-error-stroke); color: var(--led-error-stroke); }
-.cat-restore { border-color: var(--led-idle-stroke); color: var(--led-idle-stroke); }
-.cat-edit-msg { font-size: 0.74rem; color: var(--muted); }
-.cat-edit-msg.err { color: var(--led-error-stroke); }
-.cat-tombstone { font-size: 0.62rem; text-transform: uppercase; color: var(--muted); border: 1px dashed var(--border); border-radius: 999px; padding: 0 0.35rem; }
-.cat-skill.cat-deleted .cat-name { color: var(--muted); text-decoration: line-through; }
-
-/* --- Catalogue: show-deleted control --- */
-.cat-deleted-toggle { font-size: 0.72rem; color: var(--muted); display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.4rem; cursor: pointer; }
-.cat-deleted-toggle input { margin: 0; }
 
 /* --- Kiosk: cross-project pending-decisions panel --- */
 .kiosk-toggle {
@@ -371,6 +267,8 @@ kiosk { padding: 1rem; }
 /* The explicit ruling action — makes verdict submission evident. */
 .kk-send { font: inherit; font-size: 0.78rem; padding: 0.25rem 0.7rem; border-radius: 6px; border: 1px solid var(--led-working-stroke); background: var(--panel); color: var(--led-working-stroke); cursor: pointer; }
 .kk-send:disabled { opacity: 0.5; cursor: not-allowed; }
+.kk-archive { font: inherit; font-size: 0.78rem; padding: 0.25rem 0.7rem; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.kk-archive:hover { color: var(--fg); border-color: var(--fg); }
 .kk-verdict { font-size: 0.76rem; color: var(--muted); }
 .kk-hint { font-size: 0.72rem; color: var(--muted); font-style: italic; }
 .kk-msg { font-size: 0.74rem; color: var(--muted); }
@@ -542,32 +440,62 @@ kiosk { padding: 1rem; }
 .fleet-refresh.spinning { animation: fleet-spin 0.8s linear infinite; }
 @keyframes fleet-spin { to { transform: rotate(360deg); } }
 
-/* The two-view switch, in the topbar. */
-.view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.view-btn {
-  font: inherit; font-size: 0.82rem; padding: 0.2rem 0.7rem; border: 0;
-  background: transparent; color: var(--muted); cursor: pointer;
-}
-.view-btn + .view-btn { border-left: 1px solid var(--border); }
-.view-btn:hover { color: var(--fg); }
-/* The selected view: darker and bold, with a faint fill — a text toggle, not a
-   loud coloured pill. */
-.view-btn.active {
-  color: var(--fg); font-weight: 600;
-  background: color-mix(in srgb, var(--fg) 7%, transparent);
-}
-
-/* The dashboard: a board of phase lanes, scrolling sideways on a narrow screen. */
+/* The dashboard: the tabs that are working right now on top, then the whole
+   fleet as one compact multi-column list — a few dozen rows fit on one screen. */
 #fleet { display: block; }
-.board-bar { display: flex; justify-content: flex-end; padding: 0 1rem 0.5rem; }
-.board { display: flex; gap: 1rem; padding: 0 1rem 1rem; align-items: flex-start; overflow-x: auto; }
-.lane { flex: 0 0 20rem; display: grid; gap: 0.5rem; align-content: start; }
-.lane h2 {
+.board-bar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0 1rem 0.5rem; }
+.board-count { font-size: 0.82rem; color: var(--muted); }
+.board-bar .fleet-refresh { margin-left: 0; }
+.board-bar .fleet-add { margin-left: auto; }
+.board-bar .fleet-add input { flex: 0 1 12rem; padding: 0.2rem 0.4rem; font-size: 0.8rem; }
+.board-bar .fleet-add button { padding: 0.2rem 0.5rem; font-size: 0.8rem; }
+
+.active-tabs { padding: 0 1rem 0.75rem; }
+.active-tabs h2 {
   margin: 0; font-size: 0.82rem; font-weight: 600; text-transform: uppercase;
   letter-spacing: 0.04em; color: var(--muted);
 }
-.lane-count {
-  font-weight: 400; border: 1px solid var(--border); border-radius: 999px;
-  padding: 0 0.4rem; margin-left: 0.3rem;
+.active-list { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; gap: 0.2rem; }
+.active-row {
+  display: flex; align-items: baseline; gap: 0.5rem;
+  font-size: 0.85rem; padding: 0.2rem 0.45rem; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--panel);
 }
-.lane .cards { grid-template-columns: 1fr; }
+.active-row .cwd { color: var(--muted); font-family: ui-monospace, monospace; font-size: 0.72rem; white-space: nowrap; }
+.active-row .led { margin-right: 0; flex: 0 0 auto; }
+.active-row .card-agent { margin-left: 0; }
+.active-task {
+  flex: 1 1 auto; min-width: 0; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.active-task .unset { font-style: italic; }
+.active-row .card-open { flex: 0 0 auto; }
+
+/* The fleet grid: one line per tab, as many columns as fit. */
+.tabs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr));
+  gap: 0.1rem 0.75rem;
+  padding: 0 1rem 1rem;
+}
+/* A tab as one line: led, name, agent kind, cwd, label, actions. */
+.tab-row {
+  display: flex; align-items: baseline; gap: 0.4rem;
+  border: 0; border-radius: 4px; padding: 0.15rem 0.3rem;
+  font-size: 0.8rem; min-width: 0;
+}
+.tab-row:hover { background: var(--panel); }
+.tab-row .led { margin-right: 0; flex: 0 0 auto; }
+.tab-row .card-name {
+  font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 9rem; flex: 0 0 auto;
+}
+.tab-row .card-agent { margin-left: 0; flex: 0 0 auto; }
+.tab-row .cwd {
+  color: var(--muted); font-family: ui-monospace, monospace; font-size: 0.72rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  flex: 1 1 4rem; min-width: 0; overflow-wrap: normal;
+}
+.tab-row .card-tag { flex: 0 0 auto; }
+.tab-row .card-actions { margin-left: auto; flex: 0 0 auto; display: inline-flex; gap: 0.15rem; }
+.tab-row .card-open, .tab-row .card-close { padding: 0 0.25rem; font-size: 0.72rem; border-radius: 4px; }

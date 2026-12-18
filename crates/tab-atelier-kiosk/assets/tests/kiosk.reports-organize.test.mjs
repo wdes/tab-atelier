@@ -4,7 +4,7 @@
 //   reportGroups(readModel, mode) -> ordered [{label,count,reports}] for repo/task/date;
 //   reportsFeatured(readModel, n) -> the top-N by mtime desc (the distinct "à la une").
 import assert from "node:assert/strict";
-import { reportFacets, reportGroups, reportsFeatured, REPORTS_SORT_MODES } from "../kiosk.js";
+import { reportFacets, reportGroups, reportsFeatured, reportsHtml, reportsWindow, REPORTS_SORT_MODES, REPORTS_WINDOWS } from "../kiosk.js";
 
 const D = 86400;
 const at = (name, mtime) => ({ name, path: `outbox/${name}`, mtime });
@@ -78,5 +78,28 @@ const rm = { reports: REPORTS };
 // ---- the ranging modes are registered for the selector -----------------------------------------
 assert.deepEqual(REPORTS_SORT_MODES.map((m) => m.value), ["date", "repo", "task"], "ranging modes wired for the selector");
 assert.ok(REPORTS_SORT_MODES.some((m) => m.label === "tâche"), "task mode is labelled 'tâche'");
+
+// ---- the recent window: 7 days by default, "all" opens it --------------------------
+{
+  const NOW = (100 * D + 10) * 1000; // just after the newest fixture (mtime is in seconds)
+  const recent = reportsWindow(rm, "7", NOW);
+  assert.ok(recent.some((r) => r.name === "app-back-review-01.md"), "a fresh report is in the 7-day window");
+  assert.ok(!recent.some((r) => r.name === "misc-oneoff-77.md"), "the old report is out of the 7-day window");
+  assert.equal(reportsWindow(rm, "all", NOW).length, REPORTS.length, "'all' keeps everything");
+  assert.deepEqual(reportsWindow(null, "7", NOW), [], "null -> [], no throw");
+  assert.deepEqual(REPORTS_WINDOWS.map((w) => w.value), ["7", "30", "all"], "the selector offers 7 / 30 / all");
+
+  // The rendered panel carries the selector; an empty window explains itself instead of
+  // showing the old reports.
+  const html = reportsHtml(rm, false, "date", "7");
+  assert.match(html, /class="kk-reports-window"/, "the window selector is rendered");
+  assert.match(html, /<option value="7" selected>/, "7 days is the default option");
+  assert.doesNotMatch(html, /misc-oneoff-77\.md/, "the old report is not in the 7-day list");
+  const empty = reportsHtml({ reports: [at("old.md", 1)] }, false, "date", "7");
+  assert.match(empty, /Aucun rapport sur cette fenêtre/, "an empty window says so");
+  assert.match(empty, /class="kk-reports-window"/, "and still offers to widen the window");
+  const open = reportsHtml(rm, false, "date", "all");
+  assert.match(open, /misc-oneoff-77\.md/, "'all' brings the old report back");
+}
 
 console.log("kiosk.reports-organize.test.mjs: OK");

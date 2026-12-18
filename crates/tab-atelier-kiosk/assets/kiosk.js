@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Harness control panel — Kiosk + Catalogue only (fungal-mode trim).
+// Harness control panel — the fleet dashboard + the Kiosk panel (décisions,
+// rapports, intention).
 // ES module: the pure functions are exported so assets/tests/*.test.mjs can
 // import them under Node. The DOM bootstrap at the bottom is guarded so the
 // import stays side-effect-free off-browser.
@@ -39,374 +40,6 @@ export function clipWords(text, max = 50) {
   return { text: words.slice(0, max).join(" ") + "…", clipped: true, full: s };
 }
 
-// --- Catalogue: the read-model ---
-// GET /catalog/list -> { retired, skills }. A skill's fold key is `skill`; metrics
-// are `metrics.byMode.{fresh,resume}{spawns,success,problem,tokensAvg,costAvg}`; the
-// A/B compare is an OBJECT `freshVsResume{verdict, freshN, resumeN, deliveryDelta,
-// tokensRatio}`. The RUST is the single source of the G1 guard (MIN_SAMPLE=3) — the
-// web renders the server verdict VERBATIM, never re-gates (no MIN_SAMPLE in JS).
-// The catalogue is a COLD source, fetched on-demand (RB2).
-
-// Pure: the read-model's skills -> a deterministic list (sorted by the fold key
-// `skill`). Tombstoned skills are already filtered server-side. Null-safe.
-export function catalogView(readModel) {
-  const skills = readModel && Array.isArray(readModel.skills) ? readModel.skills : [];
-  return skills
-    .filter((s) => s && s.skill != null)
-    .slice()
-    .sort((a, b) => String(a.skill).localeCompare(String(b.skill)));
-}
-
-// The category-sort MODES. Option A (name/usage/status) = mechanical sort/group on a
-// field ALREADY on the ACTIVE skills — ,  deterministic. Option B3
-// "category" = data-backed SEMANTIC grouping by the `skill` a card was distilled from,
-// over the COMBINED active-templates + retired distilled-agent cards (`readModel.retired`,
-// already served by /catalog/list — still). Upgrade path: when the distillation
-// emits a real `type`, re-point catGroupKey below from `skill` to `type` (zero UI rework).
-export const CATALOG_SORT_MODES = [
-  { value: "name", label: "nom" },
-  { value: "usage", label: "usage" },
-  { value: "status", label: "statut" },
-  { value: "category", label: "catégorie" },
-];
-
-// Pure: the skills folded into an ORDERED list of GROUPS `{label, count, skills}` for a
-// display `mode`. `label:null` = a flat, header-less list (the default "name" mode = the
-// historical alpha view -> non-breaking). Empty groups are dropped. Null-safe.
-export function catalogGroups(readModel, mode = "name") {
-  const skills = readModel && Array.isArray(readModel.skills) ? readModel.skills : [];
-  const live = skills.filter((s) => s && s.skill != null);
-  const alpha = (a, b) => String(a.skill).localeCompare(String(b.skill));
-  const usageOf = (s) => (s.usageCount != null ? Number(s.usageCount) : 0);
-  // "deleted" = the soft-delete flag ONLY. NOT retiredAt: active templates carry a
-  // stale retiredAt timestamp, so it can't gate active-vs-deleted.
-  const isDeleted = (s) => s.deleted === true || s.tombstoned === true;
-  const withCount = (g) => ({ ...g, count: g.skills.length });
-
-  if (mode === "usage") {
-    // Buckets on the existing usageCount; most-used first within each bucket.
-    const byUse = (a, b) => usageOf(b) - usageOf(a) || alpha(a, b);
-    const buckets = [
-      { label: "fréquent (5+)", test: (n) => n >= 5 },
-      { label: "rare (1–4)", test: (n) => n >= 1 && n <= 4 },
-      { label: "jamais utilisé", test: (n) => n <= 0 },
-    ];
-    return buckets
-      .map((b) => ({ label: b.label, skills: live.filter((s) => b.test(usageOf(s))).sort(byUse) }))
-      .filter((g) => g.skills.length)
-      .map(withCount);
-  }
-  if (mode === "status") {
-    return [
-      { label: "actifs", skills: live.filter((s) => !isDeleted(s)).sort(alpha) },
-      { label: "supprimés", skills: live.filter(isDeleted).sort(alpha) },
-    ].filter((g) => g.skills.length).map(withCount);
-  }
-  if (mode === "category") {
-    // B3 (data-backed): group the COMBINED active templates + retired distilled-agent
-    // cards by the `skill` they were distilled from. `.retired` is already served by
-    // /catalog/list -> still /. Cards with no skill (one-off distilled
-    // agents) fall into "Divers", always last. Biggest cluster first, ties alpha.
-    const retired = readModel && Array.isArray(readModel.retired) ? readModel.retired : [];
-    const all = live.concat(retired.filter((s) => s && (s.skill != null || s.name != null)));
-    const catKey = (s) => (s.skill != null ? String(s.skill) : null); // <- swap to s.type once distillation emits it
-    const DIVERS = "Divers / non catégorisé";
-    const activeRef = new Set(live); // provenance: active templates head their cluster (retiredAt is set even on active)
-    const within = (a, b) =>
-      (activeRef.has(b) - activeRef.has(a)) ||
-      String(a.name || a.skill || "").localeCompare(String(b.name || b.skill || ""));
-    const byKey = new Map();
-    for (const s of all) {
-      const k = catKey(s) || DIVERS;
-      if (!byKey.has(k)) byKey.set(k, []);
-      byKey.get(k).push(s);
-    }
-    return [...byKey.entries()]
-      .map(([label, skills]) => ({ label, skills: skills.slice().sort(within) }))
-      .sort((a, b) =>
-        ((a.label === DIVERS) - (b.label === DIVERS)) ||
-        (b.skills.length - a.skills.length) ||
-        a.label.localeCompare(b.label))
-      .map(withCount);
-  }
-  // default "name": one flat, header-less group = the historical catalogView list.
-  return [{ label: null, count: live.length, skills: catalogView(readModel) }];
-}
-
-const CATALOG_SORT_KEY = "ta-dash.catalog-sort";
-// Restore the persisted sort mode (same pattern as LEGEND_KEY / MESH_KEY). Unknown -> name.
-function loadCatalogSort() {
-  try {
-    const v = localStorage.getItem(CATALOG_SORT_KEY);
-    return CATALOG_SORT_MODES.some((m) => m.value === v) ? v : "name";
-  } catch { return "name"; }
-}
-
-// Pure: a skill's profile fold -> normalised render fields. Absent -> ""/[]/null.
-export function skillProfileModel(skill) {
-  const s = skill || {};
-  const arr = (x) => (Array.isArray(x) ? x.map(String) : []);
-  return {
-    name: s.skill != null ? String(s.skill) : "",
-    prompt: s.prompt != null ? String(s.prompt) : "",
-    specialty: s.specialty != null ? String(s.specialty) : "",
-    conventions: arr(s.conventions),
-    tools: arr(s.tools),
-    patterns: arr(s.patterns),
-    promptVersion: s.promptVersion != null ? s.promptVersion : null,
-    usageCount: s.usageCount != null ? s.usageCount : null,
-  };
-}
-
-// Pure: the byMode metrics table model. The fresh_vs_resume VERDICT is the server's
-// (`freshVsResume.verdict`, camelCase: insufficientSample | inconclusive |
-// freshFavored | resumeFavored) rendered VERBATIM — the rust applies G1 (MIN_SAMPLE=3)
-// as the single source of truth, so there is NO JS re-gate. Per-arm sample sizes
-// (freshN/resumeN) are surfaced (G3). Never a per-task pass/fail. Null-safe.
-export function byModeMetricsModel(skill) {
-  const bm = (skill && skill.metrics && skill.metrics.byMode) || {};
-  const norm = (m) => ({
-    spawns: Number((m && m.spawns) || 0),
-    success: Number((m && m.success) || 0),
-    problem: Number((m && m.problem) || 0),
-    tokensAvg: m && m.tokensAvg != null ? Number(m.tokensAvg) : null,
-    costAvg: m && m.costAvg != null ? Number(m.costAvg) : null,
-  });
-  const fvr = (skill && skill.freshVsResume) || {};
-  const verdict = fvr.verdict != null ? String(fvr.verdict) : "insufficientSample";
-  const freshN = Number(fvr.freshN || 0);
-  const resumeN = Number(fvr.resumeN || 0);
-  return {
-    fresh: norm(bm.fresh),
-    resume: norm(bm.resume),
-    verdict,
-    freshN,
-    resumeN,
-    n: freshN + resumeN,
-    insufficient: verdict === "insufficientSample",
-    deliveryDelta: fvr.deliveryDelta != null ? Number(fvr.deliveryDelta) : null,
-    tokensRatio: fvr.tokensRatio != null ? Number(fvr.tokensRatio) : null,
-  };
-}
-
-// Pure: the catalogue edit form -> {ok, body}|{ok:false, error}. CLIENT guard (double
-// garde with the server 409): the prompt must stay non-empty. conventions accept an
-// array or a newline-separated string (blank lines dropped). promptVersion rides as
-// the optimistic-concurrency token when present.
-export function editBody(form) {
-  const f = form || {};
-  const prompt = f.prompt != null ? String(f.prompt) : "";
-  if (!prompt.trim()) return { ok: false, error: "le prompt ne peut pas être vide" };
-  const body = { prompt };
-  if (f.specialty != null) body.specialty = String(f.specialty);
-  if (f.conventions != null) {
-    body.conventions = Array.isArray(f.conventions)
-      ? f.conventions.map(String).map((x) => x.trim()).filter(Boolean)
-      : String(f.conventions).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-  }
-  if (f.promptVersion != null && f.promptVersion !== "") {
-    const pv = Number(f.promptVersion);
-    if (!Number.isNaN(pv)) body.promptVersion = pv;
-  }
-  return { ok: true, body };
-}
-
-// A possibly-long value rendered with a 'voir plus' toggle past 50 words. The
-// FULL text rides in data-full so the delegated click handler swaps it in.
-function clippedHtml(value) {
-  const cw = clipWords(value);
-  if (!cw.clipped) return escapeHtml(cw.text);
-  // The clipped prefix AND the toggle live in one .ac-clip container carrying the
-  // full text, so expanding replaces the whole container — no duplicated prefix.
-  return `<span class="ac-clip" data-full="${escapeHtml(cw.full)}">${escapeHtml(cw.text)} <span class="ac-more" role="button" tabindex="0">voir plus</span></span>`;
-}
-
-// --- Catalogue: on-demand overlay over the catalog read-model ---
-// The read-only catalog read-model (camelCase, same page token as the kiosk).
-const CATALOG_URL = "/catalog/list";
-
-// The server verdict (camelCase, VERBATIM) -> {cls, label}. Never pass/fail: the
-// class encodes the DIRECTION (or the explicit insufficient-sample case). The rust
-// owns the G1 guard — no JS threshold here.
-function verdictBadge(m) {
-  const map = {
-    freshFavored: { cls: "fvr-fresh", label: "fresh favorisé" },
-    resumeFavored: { cls: "fvr-resume", label: "resume favorisé" },
-    inconclusive: { cls: "fvr-inconclusive", label: "non concluant" },
-    insufficientSample: { cls: "fvr-insufficient", label: "échantillon trop petit, pas de verdict" },
-  };
-  const v = map[m.verdict] || map.inconclusive;
-  const n = `fresh n=${m.freshN} · resume n=${m.resumeN}`;
-  return `<span class="fvr-verdict ${v.cls}" data-verdict="${escapeHtml(m.verdict)}">${escapeHtml(v.label)} · ${escapeHtml(n)}</span>`;
-}
-
-// The fresh-vs-resume metrics table for a skill (byMode ledger).
-function metricsTableHtml(skill) {
-  const m = byModeMetricsModel(skill);
-  const num = (x) => (x == null ? "—" : x);
-  const row = (label, mode) =>
-    `<tr><th scope="row">${label}</th><td>${mode.spawns}</td><td>${mode.success}</td><td>${mode.problem}</td><td>${num(mode.tokensAvg)}</td><td>${num(mode.costAvg)}</td></tr>`;
-  return `<div class="cat-metrics">
-    <table class="metrics-table"><thead><tr><th></th><th>spawns</th><th>success</th><th>problem</th><th>tokensAvg</th><th>costAvg</th></tr></thead>
-    <tbody>${row("fresh", m.fresh)}${row("resume", m.resume)}</tbody></table>
-    <div class="fvr-line">fresh_vs_resume : ${verdictBadge(m)}</div>
-  </div>`;
-}
-
-// One skill row: a header (proper name + version) that toggles a collapsible body
-// (profile + metrics). The long prompt reuses the 'voir plus' fold (clippedHtml).
-function catalogSkillHtml(skill, editable = true) {
-  const p = skillProfileModel(skill);
-  const deleted = !!(skill && (skill.deleted === true || skill.tombstoned === true));
-  // A distilled AGENT card carries a proper `name` (Colette, Ponytail…) and is surfaced
-  // read-only in the "catégorie" mode. `editable` is provenance-driven (in readModel.skills
-  // = an active skill-TEMPLATE, keeps the edit form) — NOT a field heuristic: even active
-  // templates carry a `retiredAt`, so that field can't gate editability. displayName falls
-  // back to the card's `name` for distilled/skill==null cards. Active view = unchanged.
-  const distilled = !!(skill && skill.name != null);
-  const displayName = distilled ? String(skill.name) : (p.name || "(sans nom)");
-  const origin = distilled && p.name ? ` <span class="cat-origin" title="distillé depuis">◦ ${escapeHtml(p.name)}</span>` : "";
-  const list = (label, xs) => (xs.length ? `<div class="cat-field"><span class="cat-key">${label}</span> ${xs.map((x) => `<span class="cat-tag">${escapeHtml(x)}</span>`).join(" ")}</div>` : "");
-  const ver = p.promptVersion != null ? ` <span class="cat-ver">v${escapeHtml(String(p.promptVersion))}</span>` : "";
-  const pvAttr = p.promptVersion != null ? escapeHtml(String(p.promptVersion)) : "";
-  // The edit form (specialty / prompt / conventions) + delete / restore.
-  const editForm = `<form class="cat-edit" data-skill="${escapeHtml(p.name)}" data-prompt-version="${pvAttr}">
-      <div class="cat-edit-row"><label>specialty</label><input class="cat-edit-specialty" type="text" value="${escapeHtml(p.specialty)}"></div>
-      <div class="cat-edit-row"><label>prompt</label><textarea class="cat-edit-prompt" rows="4">${escapeHtml(p.prompt)}</textarea></div>
-      <div class="cat-edit-row"><label>conventions<br><small>(un .md par ligne)</small></label><textarea class="cat-edit-conventions" rows="2">${escapeHtml(p.conventions.join("\n"))}</textarea></div>
-      <div class="cat-edit-actions">
-        <button type="button" class="cat-save">Enregistrer</button>
-        ${deleted
-          ? `<button type="button" class="cat-restore" data-skill="${escapeHtml(p.name)}">Restaurer</button>`
-          : `<button type="button" class="cat-delete" data-skill="${escapeHtml(p.name)}">Supprimer</button>`}
-        <span class="cat-edit-msg" role="status"></span>
-      </div>
-    </form>`;
-  return `<div class="cat-skill${deleted ? " cat-deleted" : ""}${editable ? "" : " cat-readonly"}" data-skill="${escapeHtml(p.name)}">
-    <button class="cat-skill-head" aria-expanded="false"><span class="cat-caret">▸</span> <span class="cat-name">${escapeHtml(displayName)}</span>${ver}${origin}${deleted ? ` <span class="cat-tombstone">supprimé</span>` : ""}</button>
-    <div class="cat-skill-body" hidden>
-      ${p.specialty ? `<div class="cat-field"><span class="cat-key">specialty</span> ${escapeHtml(p.specialty)}</div>` : ""}
-      ${p.prompt ? `<div class="cat-field"><span class="cat-key">prompt</span> <span class="cat-prompt">${clippedHtml(p.prompt)}</span></div>` : ""}
-      ${list("conventions", p.conventions)}
-      ${list("tools", p.tools)}
-      ${list("patterns", p.patterns)}
-      ${metricsTableHtml(skill)}
-      ${editable ? editForm : ""}
-    </div>
-  </div>`;
-}
-
-function catalogHtml(readModel) {
-  const groups = catalogGroups(readModel, catalogMode);
-  const total = groups.reduce((n, g) => n + g.count, 0);
-  const grouped = groups.length > 1 || (groups[0] && groups[0].label != null);
-  // Editability is PROVENANCE-driven: a card is an editable skill-template iff it's in the
-  // active `readModel.skills` (object-ref set) — retired/distilled cards surfaced by the
-  // "catégorie" mode render read-only. In name/usage/statut modes every card is active ->
-  // editable=true -> the edit form is unchanged (non-breaking).
-  const activeSet = new Set(readModel && Array.isArray(readModel.skills) ? readModel.skills : []);
-  const card = (s) => catalogSkillHtml(s, activeSet.has(s));
-  // A `label:null` group renders flat (name mode); a labelled group gets a collapsible
-  // header `▾ Label (n)` (usage/statut/catégorie modes).
-  const groupHtml = (g) =>
-    g.label == null
-      ? g.skills.map(card).join("")
-      : `<div class="cat-group"><button class="cat-group-head" aria-expanded="true"><span class="cat-group-caret">▾</span> <span class="cat-group-label">${escapeHtml(g.label)}</span> <span class="cat-group-count">(${g.count})</span></button><div class="cat-group-body">${g.skills.map(card).join("")}</div></div>`;
-  const body = total
-    ? groups.map(groupHtml).join("")
-    : `<div class="cat-empty">Aucun skill au catalogue.</div>`;
-  const opts = CATALOG_SORT_MODES.map((m) => `<option value="${m.value}"${m.value === catalogMode ? " selected" : ""}>${escapeHtml(m.label)}</option>`).join("");
-  // "afficher les supprimés" toggle -> re-fetch with ?includeDeleted so the
-  // tombstoned cards (deleted:true) show, making the Restore button reachable.
-  return `<div class="cat-header">
-      <span class="cat-title">Catalogue des skills</span>
-      <span class="cat-count">${total} skill${total === 1 ? "" : "s"}</span>
-      <label class="cat-sort-wrap">tri : <select class="cat-sort" aria-label="trier le catalogue">${opts}</select></label>
-      <label class="cat-deleted-toggle"><input type="checkbox" class="cat-show-deleted"${catalogIncludeDeleted ? " checked" : ""}> afficher les supprimés</label>
-      <button class="cat-refresh" title="rafraîchir">↻</button>
-      <button class="cat-close" title="fermer" aria-label="fermer">×</button>
-    </div>
-    <div class="cat-list${grouped ? " cat-list-grouped" : ""}">${body}</div>`;
-}
-
-let catalogOpen = false;
-// whether the current fetch asks the server for tombstoned skills.
-let catalogIncludeDeleted = false;
-// Category-sort (Option A): the active display MODE + the last fetched model, so
-// switching the sort re-renders client-side WITHOUT a re-fetch (RB2: catalogue cold).
-let catalogMode = loadCatalogSort();
-let catalogModel = null;
-
-async function openCatalog() {
-  const el = document.getElementById("catalog-panel");
-  if (!el) return;
-  catalogOpen = true;
-  el.innerHTML = `<div class="cat-header"><span class="cat-title">Catalogue des skills</span></div><div class="cat-loading">chargement…</div>`;
-  el.hidden = false;
-  try {
-    const url = catalogIncludeDeleted ? `${CATALOG_URL}?includeDeleted=true` : CATALOG_URL;
-    const res = await fetch(url, { headers: { accept: "application/json", ...AUTH_HEADERS } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    catalogModel = await res.json(); // cache: the sort selector re-renders from this, no re-fetch
-    el.innerHTML = catalogHtml(catalogModel);
-  } catch (err) {
-    el.innerHTML = `<div class="cat-header"><span class="cat-title">Catalogue des skills</span><button class="cat-close" title="fermer" aria-label="fermer">×</button></div><div class="cat-error">catalogue indisponible (${escapeHtml(err.message)})</div>`;
-  }
-}
-
-function closeCatalog() {
-  const el = document.getElementById("catalog-panel");
-  if (el) { el.hidden = true; catalogOpen = false; }
-}
-
-// a catalog mutation (edit/delete/restore) with the page token. Returns the
-// Response so the caller can read 2xx (refresh) vs 409 (show the server error).
-function catalogPost(skill, verb, body) {
-  return fetch(`/catalog/${encodeURIComponent(skill)}/${verb}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json", ...AUTH_HEADERS },
-    body: JSON.stringify(body || {}),
-  });
-}
-
-// Handle a click on an edit-form control (save/delete/restore). Returns true if
-// it handled the target. Async: refreshes the read-model after a 2xx (server = the
-// source of truth, no optimistic mutation).
-async function handleCatalogEdit(target) {
-  const save = target.closest && target.closest(".cat-save");
-  if (save) {
-    const form = save.closest(".cat-edit");
-    const msg = form.querySelector(".cat-edit-msg");
-    const built = editBody({
-      prompt: form.querySelector(".cat-edit-prompt").value,
-      specialty: form.querySelector(".cat-edit-specialty").value,
-      conventions: form.querySelector(".cat-edit-conventions").value,
-      promptVersion: form.dataset.promptVersion,
-    });
-    if (!built.ok) { msg.textContent = built.error; msg.className = "cat-edit-msg err"; return true; }
-    try {
-      const res = await catalogPost(form.dataset.skill, "edit", built.body);
-      if (res.ok) { openCatalog(); }
-      else { const t = (await res.text().catch(() => "")) || `HTTP ${res.status}`; msg.textContent = `erreur ${res.status} : ${t}`; msg.className = "cat-edit-msg err"; }
-    } catch (err) { msg.textContent = `erreur réseau : ${err.message}`; msg.className = "cat-edit-msg err"; }
-    return true;
-  }
-  const del = target.closest && target.closest(".cat-delete");
-  if (del) {
-    const skill = del.dataset.skill;
-    // STICKY deletion — restaurable only via an explicit Restore (strong confirm).
-    if (typeof confirm === "function" && !confirm(`Supprimer « ${skill} » du catalogue ?\n\nSuppression STICKY — restaurable UNIQUEMENT via l'action Restore explicite.`)) return true;
-    try { const res = await catalogPost(skill, "delete", {}); if (res.ok) openCatalog(); } catch { /* ignore */ }
-    return true;
-  }
-  const restore = target.closest && target.closest(".cat-restore");
-  if (restore) {
-    try { const res = await catalogPost(restore.dataset.skill, "restore", {}); if (res.ok) openCatalog(); } catch { /* ignore */ }
-    return true;
-  }
-  return false;
-}
-
 // ===== Kiosk: the cross-project pending-decisions panel =====
 // Same ossature as the catalogue: a topbar button opens a cold overlay fetched
 // on-demand (a separate cold source). The server read-model is
@@ -421,6 +54,9 @@ const KIOSK_TAB_KEY = "ta-dash.kiosk-tab";
 const KIOSK_TABS = ["decisions", "reports", "intent"];
 let kioskOpen = false;
 let kioskIncludeArchived = false;
+// Ruled decisions leave the board by default: once a decision is tranchée there is
+// nothing left to decide. The toggle shows them again (their verdict is still there).
+let kioskIncludeTranched = false;
 
 // The persisted active tab, defaulting to décisions. Feature-detect: node / no-localStorage
 // falls back to "decisions" so the pure render (unit tests) is deterministic.
@@ -655,6 +291,7 @@ export function decisionCardHtml(d) {
     <div class="kk-rule">
       <input type="text" class="kk-verdict-input" placeholder="verdict court…" value="${escapeHtml(String(d.verdict || ""))}"${ruleDisabled ? " disabled" : ""}>
       <button type="button" class="kk-send"${ruleDisabled ? " disabled" : ""}>Trancher</button>
+      ${state === "tranched" ? `<button type="button" class="kk-archive"${canRule ? "" : " disabled"} title="retirer la carte du plateau">Archiver</button>` : ""}
       ${d.verdict ? `<span class="kk-verdict">verdict : ${escapeHtml(String(d.verdict))}</span>` : ""}
       ${canRule ? "" : `<span class="kk-hint">lecture seule — ouvrez le kiosque avec un token pour trancher</span>`}
       <span class="kk-msg" role="status"></span>
@@ -737,8 +374,15 @@ function toggleDetail(btn) {
 
 // Onglet (a) — the decisions list (grouped by project, open-first). Extracted UNCHANGED from
 // the former single-panel kiosk so the panel gains tabs with ZERO regression on the cards.
+/** The decisions the board shows: a tranchée one is ruled, it leaves the board —
+ *  unless the toggle asks for it back. */
+export function boardDecisions(readModel, includeTranched = kioskIncludeTranched) {
+  return kioskView(readModel).filter((d) => includeTranched || d.state !== "tranched");
+}
+
 function kioskDecisionsHtml(readModel) {
-  const decisions = kioskView(readModel);
+  const all = kioskView(readModel);
+  const decisions = boardDecisions(readModel);
   // Group by project (transverse); within a group, open first.
   const byProject = new Map();
   for (const d of decisions) {
@@ -752,10 +396,11 @@ function kioskDecisionsHtml(readModel) {
       .map(decisionCardHtml).join("");
     return `<div class="kk-group"><h3 class="kk-project">${escapeHtml(String(p))}</h3>${cards}</div>`;
   }).join("");
-  const openCount = decisions.filter((d) => d.state === "open").length;
+  const openCount = all.filter((d) => d.state === "open").length;
   const body = decisions.length ? groups : `<div class="kk-empty">Aucune décision en attente.</div>`;
   return `<div class="kk-subhead">
       <span class="kk-count">${openCount} à trancher</span>
+      <label class="kk-archived-toggle"><input type="checkbox" class="kk-show-tranched"${kioskIncludeTranched ? " checked" : ""}> afficher les tranchées</label>
       <label class="kk-archived-toggle"><input type="checkbox" class="kk-show-archived"${kioskIncludeArchived ? " checked" : ""}> afficher les archivées</label>
       <button class="kk-refresh" title="rafraîchir">↻</button>
     </div>
@@ -798,6 +443,24 @@ export const REPORTS_SORT_MODES = [
   { value: "repo", label: "repo" },
   { value: "task", label: "tâche" },
 ];
+
+// An outbox shared with the conventions holds hundreds of reports; the tab shows the
+// recent ones by default (a quiet week is what you want to see at a glance), and the
+// selector opens the window up when you need an old one.
+export const REPORTS_WINDOWS = [
+  { value: "7", label: "7 derniers jours" },
+  { value: "30", label: "30 derniers jours" },
+  { value: "all", label: "tout" },
+];
+
+/** Pure: the reports modified within `window` ("7", "30" or "all"); `now` in ms. */
+export function reportsWindow(readModel, window = "7", now = Date.now()) {
+  const reports = reportsView(readModel);
+  const days = Number(window);
+  if (!Number.isFinite(days) || days <= 0) return reports;
+  const since = now - days * 86_400_000;
+  return reports.filter((r) => (Number(r && r.mtime) || 0) * 1000 >= since);
+}
 
 // Pure: a report's derived facets {repo, task, day, mtime}. Ponytail ceiling: repo/tâche are a
 // FILENAME heuristic (the outbox is flat: path is always `outbox/<name>`). repo = the first path
@@ -867,21 +530,28 @@ function loadReportsSort() {
 // selector (calqué catalogue) + the grouped list REUSING the catalogue group look (cat-group /
 // cat-group-head / cat-group-body = same headers & collapse interaction). Empty state when the
 // outbox has no report. Each row keeps its LOCAL viewer link + remote-link "Ouvrir en distant" intact.
-export function reportsHtml(readModel, canRule, mode = "date") {
-  const reports = reportsView(readModel);
-  if (!reports.length) return `<div class="kk-empty">Aucun rapport dans l'outbox.</div>`;
+export function reportsHtml(readModel, canRule, mode = "date", window = "7") {
+  const all = reportsView(readModel);
+  if (!all.length) return `<div class="kk-empty">Aucun rapport dans l'outbox.</div>`;
+  const opts = REPORTS_SORT_MODES.map((m) => `<option value="${m.value}"${m.value === mode ? " selected" : ""}>${escapeHtml(m.label)}</option>`).join("");
+  const winOpts = REPORTS_WINDOWS.map((w) => `<option value="${w.value}"${w.value === window ? " selected" : ""}>${escapeHtml(w.label)}</option>`).join("");
+  const winSel = `<label class="cat-sort-wrap">depuis : <select class="kk-reports-window" aria-label="fenêtre des rapports">${winOpts}</select></label>`;
+  const reports = reportsWindow(all, window);
+  if (!reports.length) {
+    return `<div class="kk-reports-sub">${winSel}</div><div class="kk-empty">Aucun rapport sur cette fenêtre.</div>`;
+  }
+  const scoped = { reports };
   const item = (r) => reportItemHtml(r, canRule);
-  const featured = reportsFeatured(readModel, 5);
+  const featured = reportsFeatured(scoped, 5);
   const featuredHtml = `<div class="kk-featured">
       <div class="kk-featured-head">À la une — ${featured.length} récent${featured.length === 1 ? "" : "s"}</div>
       <div class="kk-report-list">${featured.map(item).join("")}</div>
     </div>`;
-  const opts = REPORTS_SORT_MODES.map((m) => `<option value="${m.value}"${m.value === mode ? " selected" : ""}>${escapeHtml(m.label)}</option>`).join("");
-  const groups = reportGroups(readModel, mode);
+  const groups = reportGroups(scoped, mode);
   const groupHtml = (g) =>
     `<div class="cat-group"><button class="cat-group-head" aria-expanded="true"><span class="cat-group-caret">▾</span> <span class="cat-group-label">${escapeHtml(String(g.label))}</span> <span class="cat-group-count">(${g.count})</span></button><div class="cat-group-body kk-report-list">${g.reports.map(item).join("")}</div></div>`;
   return `${featuredHtml}
-    <div class="kk-reports-sub"><label class="cat-sort-wrap">ranger par : <select class="kk-reports-sort" aria-label="ranger les rapports">${opts}</select></label></div>
+    <div class="kk-reports-sub"><label class="cat-sort-wrap">ranger par : <select class="kk-reports-sort" aria-label="ranger les rapports">${opts}</select></label>${winSel}</div>
     <div class="cat-list cat-list-grouped kk-report-groups">${groups.map(groupHtml).join("")}</div>`;
 }
 
@@ -1355,6 +1025,7 @@ function switchKioskTab(el, tabId) {
 // Onglet (b) — the active ranging mode + the last fetched model/canRule, so switching the sort
 // re-renders client-side WITHOUT a re-fetch (reports are a cold source, same as the catalogue).
 let reportsMode = loadReportsSort();
+let reportsWindowValue = "7";
 let reportsModel = null;
 let reportsCanRule = false;
 
@@ -1368,7 +1039,7 @@ async function loadReports(el) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     reportsCanRule = typeof TOKEN === "string" && TOKEN.length > 0;
     reportsModel = await res.json(); // cache: the ranging selector re-renders from this, no re-fetch
-    host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode);
+    host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode, reportsWindowValue);
   } catch (err) {
     host.innerHTML = `<div class="kk-error">rapports indisponibles (${escapeHtml(err.message)})</div>`;
   }
@@ -1444,85 +1115,33 @@ async function submitTranch(card) {
   catch (err) { fail(`réseau : ${err.message}`); }
 }
 
-// Handle a click on the Lu checkbox or the "Trancher" button. The SERVER decides the new
+// Take a ruled card off the board. The SERVER decides the new state; we re-fetch
+// after a 2xx (no optimistic mutation).
+async function archiveDecision(card) {
+  const msg = card.querySelector(".kk-msg");
+  const fail = (t) => { if (msg) { msg.textContent = t; msg.className = "kk-msg err"; } };
+  try { const res = await decisionPost(card.dataset.id, "archive"); if (res.ok) openKiosk(); else fail(`erreur ${res.status}`); }
+  catch (err) { fail(`réseau : ${err.message}`); }
+}
+
+// Handle a click on the "Trancher" or "Archiver" button. The SERVER decides the new
 // state; we re-fetch after a 2xx (no optimistic mutation). Returns true if handled.
 async function handleKioskAction(target) {
   const card = target.closest && target.closest(".kk-card");
   if (!card) return false;
-  // the verdict flow (#kiosk): the "Lu" mark-read action was removed from the panel — the only
-  // remaining Kiosk action is Trancher (the explicit ruling).
+  // the verdict flow (#kiosk): the "Lu" mark-read action was removed from the panel — the
+  // remaining Kiosk actions are Trancher (the explicit ruling) and Archiver (a ruled card).
   if (target.closest(".kk-send")) { submitTranch(card); return true; }
+  if (target.closest(".kk-archive")) { archiveDecision(card); return true; }
   return false;
 }
 
 // --- DOM wiring (defined always, executed only in a browser) ---
 
 function bootstrap() {
-  // Open the cold catalog overlay on-demand.
-  const catToggle = document.getElementById("catalog-toggle");
-  if (catToggle) catToggle.addEventListener("click", () => { catalogIncludeDeleted = false; openCatalog(); });
-  const catPanel = document.getElementById("catalog-panel");
-  if (catPanel) {
-    catPanel.addEventListener("click", (e) => {
-      // Handled in-panel: never let the document outside-click handler see it (a
-      // refresh replaces innerHTML synchronously, which would detach e.target and
-      // fool the outside-click guard into closing the panel).
-      e.stopPropagation();
-      if (e.target.closest(".cat-close")) { closeCatalog(); return; }
-      if (e.target.closest(".cat-refresh")) { openCatalog(); return; }
-      // "afficher les supprimés" re-fetches with ?includeDeleted so the
-      // tombstoned cards (and their Restore button) become reachable.
-      const showDel = e.target.closest(".cat-show-deleted");
-      if (showDel) { catalogIncludeDeleted = !!showDel.checked; openCatalog(); return; }
-      // edit-form controls (save/delete/restore) are async mutations.
-      if (e.target.closest(".cat-save, .cat-delete, .cat-restore")) { handleCatalogEdit(e.target); return; }
-      // category-sort: collapse/expand a group (usage/statut modes). Pure DOM, no fetch.
-      const ghead = e.target.closest(".cat-group-head");
-      if (ghead) {
-        const gbody = ghead.parentElement && ghead.parentElement.querySelector(".cat-group-body");
-        const gcaret = ghead.querySelector(".cat-group-caret");
-        if (gbody) {
-          const willShow = gbody.hidden;
-          gbody.hidden = !willShow;
-          ghead.setAttribute("aria-expanded", willShow ? "true" : "false");
-          if (gcaret) gcaret.textContent = willShow ? "▾" : "▸";
-        }
-        return;
-      }
-      const head = e.target.closest(".cat-skill-head");
-      if (head) {
-        const body = head.parentElement && head.parentElement.querySelector(".cat-skill-body");
-        const caret = head.querySelector(".cat-caret");
-        if (body) {
-          const willShow = body.hidden;
-          body.hidden = !willShow;
-          head.setAttribute("aria-expanded", willShow ? "true" : "false");
-          if (caret) caret.textContent = willShow ? "▾" : "▸";
-        }
-      }
-    });
-    // category-sort: the sort <select> fires "change". Re-render from the CACHED model
-    // (RB2: catalogue stays cold, no re-fetch); persist the mode like the catalogue sort.
-    catPanel.addEventListener("change", (e) => {
-      const sortSel = e.target.closest(".cat-sort");
-      if (!sortSel) return;
-      e.stopPropagation();
-      catalogMode = CATALOG_SORT_MODES.some((m) => m.value === sortSel.value) ? sortSel.value : "name";
-      try { localStorage.setItem(CATALOG_SORT_KEY, catalogMode); } catch { /* ignore */ }
-      if (catalogModel) catPanel.innerHTML = catalogHtml(catalogModel);
-    });
-  }
-  // Close the catalog on Escape or a click outside it (but not the toggle button).
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCatalog(); });
-  document.addEventListener("click", (e) => {
-    if (!catalogOpen) return;
-    if (e.target.closest("#catalog-panel") || e.target.closest("#catalog-toggle")) return;
-    closeCatalog();
-  });
-
   // Open the cold decisions overlay on-demand.
   const kioskToggle = document.getElementById("kiosk-toggle");
-  if (kioskToggle) kioskToggle.addEventListener("click", () => { kioskIncludeArchived = false; openKiosk(); });
+  if (kioskToggle) kioskToggle.addEventListener("click", () => { kioskIncludeArchived = false; kioskIncludeTranched = false; openKiosk(); });
   const kioskPanel = document.getElementById("kiosk-panel");
   if (kioskPanel) {
     kioskPanel.addEventListener("click", (e) => {
@@ -1544,6 +1163,8 @@ function bootstrap() {
       if (e.target.closest(".kk-refresh")) { openKiosk(); return; }
       const showArch = e.target.closest(".kk-show-archived");
       if (showArch) { kioskIncludeArchived = !!showArch.checked; openKiosk(); return; }
+      const showTranched = e.target.closest(".kk-show-tranched");
+      if (showTranched) { kioskIncludeTranched = !!showTranched.checked; openKiosk(); return; }
       // Detail toggle: a LOCAL UI flip (no server round-trip, no re-fetch — re-rendering
       // would collapse it again). Expand/collapse the long-form body in place.
       const dt = e.target.closest(".kk-detail-toggle");
@@ -1569,7 +1190,7 @@ function bootstrap() {
       // click copies it so the reader can paste it. Best-effort (no clipboard → silent no-op).
       const ref = e.target.closest(".kk-file-ref");
       if (ref) { copyToClipboard(ref); return; }
-      if (e.target.closest(".kk-send")) { handleKioskAction(e.target); return; }
+      if (e.target.closest(".kk-send, .kk-archive")) { handleKioskAction(e.target); return; }
     });
     // Enter in the verdict field submits the ruling, as well as the "Trancher" button.
     kioskPanel.addEventListener("keydown", (e) => {
@@ -1588,12 +1209,16 @@ function bootstrap() {
     // source, no re-fetch); persist the mode like the catalogue sort.
     kioskPanel.addEventListener("change", (e) => {
       const sortSel = e.target.closest(".kk-reports-sort");
-      if (!sortSel) return;
+      const winSel = e.target.closest(".kk-reports-window");
+      if (!sortSel && !winSel) return;
       e.stopPropagation();
-      reportsMode = REPORTS_SORT_MODES.some((m) => m.value === sortSel.value) ? sortSel.value : "date";
-      try { localStorage.setItem(REPORTS_SORT_KEY, reportsMode); } catch { /* ignore */ }
+      if (sortSel) {
+        reportsMode = REPORTS_SORT_MODES.some((m) => m.value === sortSel.value) ? sortSel.value : "date";
+        try { localStorage.setItem(REPORTS_SORT_KEY, reportsMode); } catch { /* ignore */ }
+      }
+      if (winSel) reportsWindowValue = REPORTS_WINDOWS.some((w) => w.value === winSel.value) ? winSel.value : "7";
       const host = kioskPanel.querySelector('[data-panel="reports"] .kk-reports');
-      if (host && reportsModel) host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode);
+      if (host && reportsModel) host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode, reportsWindowValue);
     });
   }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeKiosk(); });
@@ -1619,10 +1244,6 @@ function bootstrap() {
   }
   // The landing view: the servers and their tabs, so the tabs are the first
   // thing on screen. Then the heartbeat keeps it current.
-  paintViewSwitch();
-  for (const button of document.querySelectorAll(".view-btn")) {
-    button.addEventListener("click", () => setView(button.dataset.view));
-  }
   loadFleet();
   startHeartbeat();
 }
@@ -1639,153 +1260,48 @@ function openServeurs() {
 
 // ---- The fleet: the landing view -------------------------------------------
 //
-// Every server this Kiosk aggregates and its tabs — the first thing on screen,
-// not hidden behind the Serveurs page. This is the entry point: you see your
-// tabs here, and you add one here.
+// One compact line per tab in a multi-column grid — a few dozen tabs fit on one
+// screen without scrolling — with a section on top for the tabs that are
+// working right now. Each row is the led, the name, the agent kind, the cwd, the
+// operator's label (when there is one) and the two actions (open, close).
 
-// ---- The two views over one fleet ------------------------------------------
-//
-// Both read the same `/kiosk/fleet` model; only the layout differs. The
-// Dashboard groups the cards into a lane per phase (a kanban-style board, the
-// default); Flotte lists them per server, which is where you manage (add a tab,
-// refresh, ask the agents). The phase is a `meta` label the operator sets — the
-// kiosk owns that vocabulary, the daemon does not (see the crate README).
-
-const VIEW_KEY = "kiosk-view";
-/// The canonical phases, in flow order — the columns, left to right. Anything
-/// else is an operator-invented label and sorts after these, alpha.
-export const PHASES = ["scope", "plan", "build", "review", "verify", "sweep", "done"];
-export const NO_PHASE = "non assigné";
-
-/**
- * The band a tab belongs to: its typed assignment's phase, or the unassigned bucket.
- *
- * A phase of `""` counts as unassigned — `Assignment::parse` keeps an empty phase only for input
- * that had nothing in it, and a band named "" would be a column with no heading.
- */
-export function bandOf(tab) {
-  const assignment = tab && tab.assignment;
-  const phase = assignment && typeof assignment.phase === "string" ? assignment.phase.trim() : "";
-  return phase === "" ? NO_PHASE : phase;
+/** The task a tab is on: the first line of the last prompt it was given. */
+export function taskOf(tab) {
+  const text = tab && typeof tab.context === "string" ? tab.context : "";
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean) || "";
+  const flat = line.replace(/\s+/g, " ");
+  return flat.length > 120 ? `${flat.slice(0, 117)}…` : flat;
 }
 
-/** The role within the band, or "" when nobody is named for one. */
-export function roleOf(tab) {
-  const assignment = tab && tab.assignment;
-  return assignment && typeof assignment.role === "string" ? assignment.role.trim() : "";
-}
-
-/** `phase/role` as one string, for a tooltip or a test. */
-export function assignmentOf(tab) {
-  const phase = bandOf(tab);
-  if (phase === NO_PHASE) return "";
-  const role = roleOf(tab);
-  const over = (tab.assignment && tab.assignment.over) || "";
-  const head = over ? `${over}:${phase}` : phase;
-  return role ? `${head}/${role}` : head;
-}
-
-/** The active view: `?view=` wins, then the saved choice, then Dashboard. */
-function currentView() {
-  if (typeof location !== "undefined") {
-    const fromUrl = new URLSearchParams(location.search).get("view");
-    if (fromUrl === "dashboard" || fromUrl === "fleet") return fromUrl;
-  }
-  const saved = typeof localStorage !== "undefined" ? localStorage.getItem(VIEW_KEY) : null;
-  return saved === "fleet" ? "fleet" : "dashboard";
-}
-
-function setView(view) {
-  if (typeof localStorage !== "undefined") localStorage.setItem(VIEW_KEY, view);
-  paintViewSwitch();
-  loadFleet();
-}
-
-function paintViewSwitch() {
-  if (typeof document === "undefined") return;
-  const view = currentView();
-  for (const button of document.querySelectorAll(".view-btn")) {
-    button.classList.toggle("active", button.dataset.view === view);
-  }
-}
-
-/** The Dashboard: every tab's card, in a lane per phase.
- *
- *  The phase comes from the tab's typed `assignment` (`set-assignment`), not from a `meta` label.
- *  A tab with no assignment is not dropped — it lands in a final "non assigné" lane, so nothing
- *  silently disappears. */
-export function dashboardHtml(model) {
-  const byPhase = new Map();
-  for (const server of (model && model.servers) || []) {
-    if (server.error) continue;
-    for (const tab of server.tabs || []) {
-      // The daemon's typed `assignment`, not `meta.phase`.
-      //
-      // `meta.phase` was the original source, and nothing has ever written it: the CLI sets
-      // `assignment` through `/tabs/by-id/<id>/assignment`, and the only `meta.phase` in the tree is
-      // in a test payload. So every band was empty and every tab landed in "sans phase" — a
-      // dashboard that renders, with no information in it.
-      const phase = bandOf(tab);
-      if (!byPhase.has(phase)) byPhase.set(phase, []);
-      byPhase.get(phase).push({ serverId: server.id, tab });
+/** The operator's label for a tab: the typed assignment, else the old meta label. */
+export function assignmentLabel(tab) {
+  const a = tab && tab.assignment;
+  if (a && typeof a === "object") {
+    const phase = typeof a.phase === "string" ? a.phase.trim() : "";
+    const role = typeof a.role === "string" ? a.role.trim() : "";
+    const over = typeof a.over === "string" ? a.over.trim() : "";
+    if (phase !== "" || over !== "") {
+      const head = over ? `${over}:${phase}` : phase;
+      return role ? `${head}/${role}` : head;
     }
   }
-  if (byPhase.size === 0) {
-    return `<p class="fleet-empty">Aucun onglet. Ajoute-en un dans <button class="manage-inline" data-manage>Serveurs</button>.</p>`;
-  }
-  const known = PHASES.filter((phase) => byPhase.has(phase));
-  const invented = [...byPhase.keys()].filter((p) => !PHASES.includes(p) && p !== NO_PHASE).sort();
-  const order = [...known, ...invented, ...(byPhase.has(NO_PHASE) ? [NO_PHASE] : [])];
-  const lanes = order
-    .map((phase) => {
-      const items = byPhase.get(phase);
-      const cards = items.map(({ serverId, tab }) => tabCardHtml(serverId, tab)).join("");
-      return `<section class="lane" data-phase="${escapeHtml(phase)}">
-        <h2>${escapeHtml(phase)} <span class="lane-count">${items.length}</span></h2>
-        <div class="cards">${cards}</div>
-      </section>`;
-    })
-    .join("");
-  return `<div class="board-bar"><button class="fleet-refresh" title="rafraîchir">⟳</button></div><div class="board">${lanes}</div>`;
+  const meta = tab && tab.meta;
+  return meta && meta.assignment ? String(meta.assignment) : "";
 }
 
-function fleetHtml(model) {
-  const servers = (model && model.servers) || [];
-  if (servers.length === 0) {
-    return `<p class="fleet-empty">Aucun serveur. Ajoute-en un dans <button class="manage-inline" data-manage>Serveurs</button>.</p>`;
-  }
-  return servers.map(fleetServerHtml).join("");
+/** `/home/someone/…` as `~/…`, so the column stays narrow. */
+export function shortCwd(path) {
+  return String(path || "").replace(/^\/home\/[^/]+/, "~");
 }
 
-// The card fields, in display order, with their French labels. A card is a
-// conventional set of meta keys (see card.rs), and this is the one place the
-// convention is shown to the reader.
-const CARD_FIELDS = [
-  ["assignment", "assignation"],
-  ["specialty", "spécialité"],
-  ["orchestrator", "orchestrateur"],
-  ["objective", "objectif"],
-  ["conventions", "conventions"],
-  ["current_task", "tâche"],
-];
+const LED_RANK = { working: 0, error: 1, unreviewed: 2, idle: 3 };
 
-function fleetServerHtml(server) {
-  const sid = escapeHtml(String(server.id));
-  const label = escapeHtml(String(server.label || server.id || "serveur"));
-  const head = `<div class="fleet-server-head"><h2>${label}</h2><button class="fleet-ask" data-server="${sid}" title="demander à chaque agent de publier sa carte (rôle, objectif…)">Identifier les agents</button><button class="fleet-refresh" data-server="${sid}" title="rafraîchir les onglets">⟳</button></div>`;
-  if (server.error) {
-    return `<section class="fleet-server" data-server="${sid}">
-      ${head}<p class="fleet-error">Injoignable.</p></section>`;
-  }
-  const cards = (server.tabs || []).map((t) => tabCardHtml(server.id, t)).join("");
-  return `<section class="fleet-server" data-server="${sid}">
-    ${head}
-    <div class="cards">${cards || `<p class="fleet-empty-tab">Aucun onglet.</p>`}</div>
-    <form class="fleet-add" data-server="${sid}">
-      <input name="cwd" placeholder="répertoire (optionnel)" autocomplete="off">
-      <button type="submit">Ouvrir un onglet</button>
-    </form>
-  </section>`;
+/** Working first, then error, unreviewed, idle, none; ties on the name. */
+function byLedThenName(a, b) {
+  const ra = LED_RANK[a.led] ?? 4;
+  const rb = LED_RANK[b.led] ?? 4;
+  if (ra !== rb) return ra - rb;
+  return String(a.name || a.id || "").localeCompare(String(b.name || b.id || ""));
 }
 
 // The daemon's five tab LEDs (src/lib.rs `TabLed`), slug → class. The daemon is
@@ -1810,50 +1326,97 @@ const LED_TITLE = {
  *  The daemon omits the led for a tab it does not mark: `compute_tab_led`
  *  returns `None` unless the agent is dead, a transient state exists, or a
  *  session is attached and alive-or-unreviewed. A brain tab has no long-lived
- *  process, so it has NO led. `null` here means the card draws no dot — not a
+ *  process, so it has NO led. `null` here means the row draws no dot — not a
  *  grey one we made up. */
 function ledOf(tab) {
   if (typeof tab.led !== "string") return null;
   return { cls: LED_CLASS[tab.led] || "led-idle", title: LED_TITLE[tab.led] || "au repos" };
 }
 
-/** One tab as an agent card: its led, its name, its labels — each editable —
- *  and an icon that opens its terminal (edit mode) in a new browser tab. */
-function tabCardHtml(serverId, tab) {
+// A real link, not a fetch: the terminal viewer is served by the REMOTE and is
+// interactive. `target=_blank` opens it in our own browser tab. The Kiosk's
+// /view route is behind the Kiosk token, and an `<a href>` sends no header —
+// so the token rides in the query, exactly as the page's own `?token=` works.
+function openLink(serverId, tab) {
+  return (
+    `<a class="card-open" title="ouvrir le terminal (édition)" target="_blank" rel="noopener" ` +
+    `href="/kiosk/remotes/${encodeURIComponent(serverId)}/tabs/${encodeURIComponent(String(tab.id || ""))}/view?token=${encodeURIComponent(TOKEN)}">↗</a>`
+  );
+}
+
+/** One tab as a compact row: led, name, agent kind, cwd, label, actions. */
+function tabRowHtml(serverId, tab) {
   const sid = escapeHtml(String(serverId));
   const tid = escapeHtml(String(tab.id || ""));
-  const meta = tab.meta || {};
   const led = ledOf(tab);
-  const fields = CARD_FIELDS.map(([key, label]) => {
-    // `assignment` is a typed field on the tab now, not a meta label: the daemon parses
-    // `[override:]phase[/role]` and answers `{over?, phase, role}`. Reading it from `meta` showed
-    // "—" for every tab that used `set-assignment`, which is the command the field exists for.
-    // The other card fields are still meta conventions — those are free text by design.
-    const value = key === "assignment" ? assignmentOf(tab) : meta[key];
-    const shown = value ? escapeHtml(String(value)) : `<span class="unset">—</span>`;
-    return `<div class="card-field" data-key="${key}" title="modifier ${label}"><dt>${label}</dt><dd>${shown}</dd></div>`;
-  }).join("");
-  // Labels that are not card fields (project, phase, …) shown as raw tags.
-  const extras = Object.keys(meta)
-    .filter((k) => !CARD_FIELDS.some(([f]) => f === k) && k !== "assignment")
-    .map((k) => `<span class="card-tag">${escapeHtml(k)}=${escapeHtml(String(meta[k]))}</span>`)
-    .join("");
-  // A real link, not a fetch: the terminal viewer is served by the REMOTE and is
-  // interactive. `target=_blank` opens it in our own browser tab. The Kiosk's
-  // /view route is behind the Kiosk token, and an `<a href>` sends no header —
-  // so the token rides in the query, exactly as the page's own `?token=` works.
-  const open =
-    `<a class="card-open" title="ouvrir le terminal (édition)" target="_blank" rel="noopener" ` +
-    `href="/kiosk/remotes/${encodeURIComponent(serverId)}/tabs/${encodeURIComponent(String(tab.id || ""))}/view?token=${encodeURIComponent(TOKEN)}">↗</a>`;
-  return `<article class="agent-card" data-server="${sid}" data-tab="${tid}">
-    <header>
-      <span class="card-title">${led ? `<span class="led ${led.cls}" title="${led.title}"></span>` : ""}<span class="card-name">${escapeHtml(String(tab.name || tab.id || "(sans nom)"))}</span>${tab.agent_kind ? `<span class="card-agent" title="agent présent">${escapeHtml(String(tab.agent_kind))}</span>` : ""}</span>
-      <span class="card-actions">${open}<button class="card-close" title="fermer l'onglet" aria-label="fermer l'onglet">×</button></span>
-    </header>
-    <span class="cwd">${escapeHtml(String(tab.cwd || ""))}</span>
-    <dl class="card-fields">${fields}</dl>
-    ${extras ? `<p class="card-tags">${extras}</p>` : ""}
+  const label = assignmentLabel(tab);
+  return `<article class="agent-card tab-row" data-server="${sid}" data-tab="${tid}">
+    ${led ? `<span class="led ${led.cls}" title="${led.title}"></span>` : ""}
+    <span class="card-name" title="${escapeHtml(String(tab.id || ""))}">${escapeHtml(String(tab.name || tab.id || "(sans nom)"))}</span>
+    ${tab.agent_kind ? `<span class="card-agent" title="agent présent">${escapeHtml(String(tab.agent_kind))}</span>` : ""}
+    <span class="cwd" title="${escapeHtml(String(tab.cwd || ""))}">${escapeHtml(shortCwd(tab.cwd))}</span>
+    ${label ? `<span class="card-tag">${escapeHtml(label)}</span>` : ""}
+    <span class="card-actions">${openLink(serverId, tab)}<button class="card-close" title="fermer l'onglet" aria-label="fermer l'onglet">×</button></span>
   </article>`;
+}
+
+/** A working tab as one line of the "En cours" section, with its task. */
+function activeRowHtml(serverId, tab) {
+  const sid = escapeHtml(String(serverId));
+  const tid = escapeHtml(String(tab.id || ""));
+  const task = taskOf(tab);
+  return `<li class="active-row" data-server="${sid}" data-tab="${tid}">
+    <span class="led led-working" title="${LED_TITLE.working}"></span>
+    <span class="card-name">${escapeHtml(String(tab.name || tab.id || "(sans nom)"))}</span>
+    ${tab.agent_kind ? `<span class="card-agent">${escapeHtml(String(tab.agent_kind))}</span>` : ""}
+    <span class="cwd">${escapeHtml(shortCwd(tab.cwd))}</span>
+    <span class="active-task"${task ? ` title="${escapeHtml(task)}"` : ""}>${task ? escapeHtml(task) : `<span class="unset">pas de tâche connue</span>`}</span>
+    ${openLink(serverId, tab)}
+  </li>`;
+}
+
+/** The Dashboard: the tabs that are working right now, then the whole fleet as
+ *  one compact multi-column list. */
+export function dashboardHtml(model) {
+  const servers = (model && model.servers) || [];
+  if (servers.length === 0) {
+    return `<p class="fleet-empty">Aucun serveur. Ajoute-en un dans <button class="manage-inline" data-manage>Serveurs</button>.</p>`;
+  }
+  const rows = [];
+  const working = [];
+  const errors = [];
+  const adds = [];
+  for (const server of servers) {
+    const sid = escapeHtml(String(server.id));
+    const label = escapeHtml(String(server.label || server.id || "serveur"));
+    if (server.error) {
+      errors.push(`<p class="fleet-error">${label} : injoignable.</p>`);
+      continue;
+    }
+    const tabs = [...(server.tabs || [])].sort(byLedThenName);
+    for (const tab of tabs) {
+      rows.push(tabRowHtml(server.id, tab));
+      if (tab.led === "working") working.push(activeRowHtml(server.id, tab));
+    }
+    const placeholder =
+      servers.length > 1 ? `répertoire sur « ${label} » (optionnel)` : "répertoire (optionnel)";
+    adds.push(`<form class="fleet-add" data-server="${sid}">
+      <input name="cwd" placeholder="${escapeHtml(placeholder)}" autocomplete="off">
+      <button type="submit">Ouvrir un onglet</button>
+    </form>`);
+  }
+  const count = `${rows.length} onglet${rows.length === 1 ? "" : "s"} · ${working.length} actif${working.length === 1 ? "" : "s"}`;
+  const bar =
+    `<div class="board-bar"><span class="board-count">${count}</span>` +
+    `<button class="fleet-refresh" title="rafraîchir">⟳</button>` +
+    `${adds.join("")}</div>`;
+  const active = working.length
+    ? `<section class="active-tabs"><h2>En cours <span class="lane-count">${working.length}</span></h2><ul class="active-list">${working.join("")}</ul></section>`
+    : "";
+  if (rows.length === 0) {
+    return `${bar}${errors.join("")}<p class="fleet-empty">Aucun onglet.</p>`;
+  }
+  return `${bar}${errors.join("")}${active}<div class="tabs-grid">${rows.join("")}</div>`;
 }
 
 // A heartbeat: the tab list refreshes on its own so the view stays current
@@ -1908,31 +1471,21 @@ async function loadFleet() {
     const res = await fetch("/kiosk/fleet", { headers: { accept: "application/json", ...AUTH_HEADERS } });
     if (!res.ok) throw new Error("HTTP " + res.status);
     const model = await res.json();
-    // Same data, two layouts: the dashboard (lanes by phase) or the fleet
-    // (per server). The handlers below fit both — a view without a given element
-    // simply has none to wire.
-    host.innerHTML = currentView() === "fleet" ? fleetHtml(model) : dashboardHtml(model);
+    host.innerHTML = dashboardHtml(model);
     for (const form of host.querySelectorAll(".fleet-add")) {
       form.addEventListener("submit", (e) => onAddTab(e, form.dataset.server));
     }
-    // Each card can be acted on: close the tab, or click a field to edit it.
+    // Each row can be acted on: close the tab.
     for (const card of host.querySelectorAll(".agent-card")) {
       const close = card.querySelector(".card-close");
       if (close) close.addEventListener("click", () => onCloseTab(card));
-      for (const field of card.querySelectorAll(".card-field")) {
-        field.addEventListener("click", () => onEditField(card, field.dataset.key));
-      }
     }
-    // A refresh button per server, next to its name, and a heartbeat that
-    // refreshes the list on its own so the view stays current without a click.
+    // A refresh button, and a heartbeat that refreshes the list on its own so
+    // the view stays current without a click.
     for (const button of host.querySelectorAll(".fleet-refresh")) {
       button.addEventListener("click", () => refreshFleet());
     }
     paintRefresh();
-    // "cartes": ask every agent tab on this server to publish its card.
-    for (const button of host.querySelectorAll(".fleet-ask")) {
-      button.addEventListener("click", () => onBroadcast(button.dataset.server, button));
-    }
   } catch (err) {
     host.innerHTML = `<p class="fleet-error">Flotte indisponible : ${escapeHtml(String(err.message || err))}</p>`;
   }
@@ -1957,23 +1510,6 @@ function fleetNote(message, ok = false) {
   note.className = ok ? "fleet-ok" : "fleet-error";
   note.textContent = message;
   host.prepend(note);
-}
-
-/** Ask every agent tab on a server to publish its card. */
-async function onBroadcast(serverId, button) {
-  if (!(await confirmModal("Demander à tous les agents de ce serveur de publier leur carte ?"))) return;
-  button.disabled = true;
-  try {
-    const { started } = await remotePost(`/kiosk/remotes/${encodeURIComponent(serverId)}/broadcast`);
-    fleetNote(
-      started ? `Demande envoyée à ${started} agent(s), étalée dans le temps.` : "Aucun agent à qui demander.",
-      true,
-    );
-  } catch (err) {
-    fleetNote(`Envoi impossible : ${err.message || err}`);
-  } finally {
-    button.disabled = false;
-  }
 }
 
 async function onAddTab(event, serverId) {
@@ -2034,31 +1570,6 @@ async function onCloseTab(card) {
   } catch (err) {
     if (button) button.disabled = false;
     fleetNote(`Fermeture impossible : ${err.message || err}`);
-  }
-}
-
-async function onEditField(card, key) {
-  const { server, tab } = card.dataset;
-  const shown = card.querySelector(`.card-field[data-key="${key}"] dd`);
-  const current = shown && !shown.querySelector(".unset") ? shown.textContent : "";
-  const label = (CARD_FIELDS.find(([f]) => f === key) || [key, key])[1];
-  const value = prompt(`${label} :`, current);
-  if (value === null) return;
-  const trimmed = value.trim();
-  try {
-    await remotePost(`/kiosk/remotes/${encodeURIComponent(server)}/tabs/${encodeURIComponent(tab)}/meta`, {
-      key,
-      // An emptied field clears the label; the daemon takes null as "remove".
-      value: trimmed === "" ? null : trimmed,
-    });
-    // Patch THIS field in place — no `loadFleet()`, so the page does not reflow
-    // and the operator keeps their place. The one value that changed is the one
-    // value redrawn.
-    if (shown) {
-      shown.innerHTML = trimmed === "" ? `<span class="unset">—</span>` : escapeHtml(trimmed);
-    }
-  } catch (err) {
-    fleetNote(`Carte non modifiée : ${err.message || err}`);
   }
 }
 
