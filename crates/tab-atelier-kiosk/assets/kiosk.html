@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- Harness control panel — Kiosk + Catalogue only (fungal-mode trim).
-     Vanilla JS, no build step. -->
+<!-- Harness control panel — the fleet dashboard + the Kiosk panel (décisions,
+     rapports, intention). Vanilla JS, no build step. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -23,17 +23,7 @@
 <body>
   <header class="topbar">
     <h1>Harness</h1>
-    <!-- Two views over the same fleet data: the Dashboard (cards grouped into
-         phase lanes) is the default; Flotte is the per-server list you manage
-         from. Remembered in localStorage, overridable with `?view=`. -->
-    <nav id="view-switch" class="view-switch" aria-label="vue">
-      <button class="view-btn" data-view="dashboard">Dashboard</button>
-      <button class="view-btn" data-view="fleet">Flotte</button>
-    </nav>
     <span id="status" class="status" aria-live="polite">prêt</span>
-    <!-- Catalogue: opens the cold catalog read-model in a separate overlay
-         (a skill is NOT a live tab — distinct visual vocabulary). -->
-    <button id="catalog-toggle" class="catalog-toggle" aria-controls="catalog-panel">Catalogue</button>
     <!-- Kiosk: the cross-project PENDING-DECISIONS panel, a separate cold
          source fetched on-demand. The badge = nb of open decisions; hidden when zero. -->
     <button id="kiosk-toggle" class="kiosk-toggle" aria-controls="kiosk-panel">Kiosk<span id="kiosk-badge" class="kiosk-badge" hidden>0</span></button>
@@ -44,14 +34,10 @@
     <button id="manage-toggle" class="manage-toggle">Serveurs</button>
   </header>
 
-  <!-- The landing view: every server this Kiosk aggregates and its tabs, so the
-       tabs are the first thing on screen rather than behind the Serveurs page.
+  <!-- The dashboard: every server this Kiosk aggregates and its tabs — the
+       working tabs on top, the whole fleet as one compact grid below.
        Populated by kiosk.js from GET /kiosk/fleet. -->
   <main id="fleet" aria-label="serveurs et onglets"></main>
-
-  <!-- Catalogue: the cold catalog read-model, opened on-demand from the
-       topbar button. Populated by kiosk.js from catalogView(readModel). -->
-  <div id="catalog-panel" class="catalog-panel" role="dialog" aria-label="catalogue des skills" hidden></div>
 
   <!-- Kiosk: the cross-project pending-decisions read-model, opened
        on-demand from the topbar. Populated by kiosk.js from kioskView(readModel). -->
