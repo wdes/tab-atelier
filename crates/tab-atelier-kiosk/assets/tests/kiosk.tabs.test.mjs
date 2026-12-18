@@ -65,7 +65,8 @@ import { kioskHtml, reportsView, reportItemHtml, reportsHtml, intentMarkdown } f
 
   // reportsHtml: empty state + list.
   assert.match(reportsHtml({ reports: [] }, true), /kk-empty/, "no reports -> empty state");
-  assert.match(reportsHtml({ reports: [{ name: "a.md", path: "outbox/a.md" }] }, true), /kk-report-list/, "reports -> a list");
+  const fresh = Math.floor(Date.now() / 1000);
+  assert.match(reportsHtml({ reports: [{ name: "a.md", path: "outbox/a.md", mtime: fresh }] }, true), /kk-report-list/, "reports -> a list");
 }
 
 // ============================ intentMarkdown — grid fields -> markdown ============================

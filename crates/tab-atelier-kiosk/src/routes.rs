@@ -116,6 +116,13 @@ fn decision_tranch(
     panes.tranch(id, &body.verdict)
 }
 
+/// `POST /decisions/<id>/archive` — take a decision off the board.
+#[openapi(tag = "decisions")]
+#[post("/decisions/<id>/archive")]
+fn decision_archive(panes: &State<Panes>, _actor: Actor<KioskAuth>, id: &str) -> Answer<DecisionOne> {
+    panes.archive(id)
+}
+
 // ---------------------------------------------------------------------------
 // Reports
 // ---------------------------------------------------------------------------
@@ -380,6 +387,7 @@ pub fn all() -> (
         decisions,
         decision_read,
         decision_tranch,
+        decision_archive,
         reports,
         intent,
         intent_list,

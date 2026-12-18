@@ -383,6 +383,11 @@ async fn the_board_is_read_and_ruled_through_http() {
     assert!(ruled_body.contains("\"state\":\"tranched\""));
     assert!(ruled_body.contains("\"verdict\":\"ship\""));
 
+    // Archive, then the card leaves the board.
+    let archived = send(Method::POST, addr, "/decisions/a/archive", &[auth], vec![]);
+    assert_eq!(archived.status(), 200);
+    assert!(body_string(archived).contains("\"state\":\"archived\""));
+
     // An unknown id is a 404; a body that is not the expected JSON is a 400.
     let unknown = send(
         Method::POST,

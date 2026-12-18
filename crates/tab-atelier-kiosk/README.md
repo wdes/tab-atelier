@@ -19,6 +19,7 @@ operator's — each read and written directly, behind its own token:
 | `GET /decisions/file?path=…` | one linked file, confined to the outbox |
 | `POST /decisions/<id>/read` | mark a decision read |
 | `POST /decisions/<id>/tranch` | rule a decision, with a verdict |
+| `POST /decisions/<id>/archive` | take a decision off the board |
 | `GET /reports` | the outbox listing, newest first |
 | `POST /intent` | record an intention (`{"content": …}`) |
 | `GET /intent/list` | the intentions, the ready ones last |

@@ -132,6 +132,14 @@ impl Panes {
         }
     }
 
+    /// `POST /decisions/<id>/archive` — take the card off the board.
+    pub fn archive(&self, id: &str) -> Answer<DecisionOne> {
+        match self.journal.archive(id) {
+            Ok(decision) => Ok(Doc::ok(DecisionOne { decision })),
+            Err(error) => Err(decision_problem(&error)),
+        }
+    }
+
     /// `GET /reports` — the outbox, newest first.
     ///
     /// The one pane method that cannot fail, so it answers a `Doc` rather than
