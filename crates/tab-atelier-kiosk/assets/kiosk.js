@@ -54,6 +54,9 @@ const KIOSK_TAB_KEY = "ta-dash.kiosk-tab";
 const KIOSK_TABS = ["decisions", "reports", "intent"];
 let kioskOpen = false;
 let kioskIncludeArchived = false;
+// Ruled decisions leave the board by default: once a decision is tranchée there is
+// nothing left to decide. The toggle shows them again (their verdict is still there).
+let kioskIncludeTranched = false;
 
 // The persisted active tab, defaulting to décisions. Feature-detect: node / no-localStorage
 // falls back to "decisions" so the pure render (unit tests) is deterministic.
@@ -288,6 +291,7 @@ export function decisionCardHtml(d) {
     <div class="kk-rule">
       <input type="text" class="kk-verdict-input" placeholder="verdict court…" value="${escapeHtml(String(d.verdict || ""))}"${ruleDisabled ? " disabled" : ""}>
       <button type="button" class="kk-send"${ruleDisabled ? " disabled" : ""}>Trancher</button>
+      ${state === "tranched" ? `<button type="button" class="kk-archive"${canRule ? "" : " disabled"} title="retirer la carte du plateau">Archiver</button>` : ""}
       ${d.verdict ? `<span class="kk-verdict">verdict : ${escapeHtml(String(d.verdict))}</span>` : ""}
       ${canRule ? "" : `<span class="kk-hint">lecture seule — ouvrez le kiosque avec un token pour trancher</span>`}
       <span class="kk-msg" role="status"></span>
@@ -370,8 +374,15 @@ function toggleDetail(btn) {
 
 // Onglet (a) — the decisions list (grouped by project, open-first). Extracted UNCHANGED from
 // the former single-panel kiosk so the panel gains tabs with ZERO regression on the cards.
+/** The decisions the board shows: a tranchée one is ruled, it leaves the board —
+ *  unless the toggle asks for it back. */
+export function boardDecisions(readModel, includeTranched = kioskIncludeTranched) {
+  return kioskView(readModel).filter((d) => includeTranched || d.state !== "tranched");
+}
+
 function kioskDecisionsHtml(readModel) {
-  const decisions = kioskView(readModel);
+  const all = kioskView(readModel);
+  const decisions = boardDecisions(readModel);
   // Group by project (transverse); within a group, open first.
   const byProject = new Map();
   for (const d of decisions) {
@@ -385,10 +396,11 @@ function kioskDecisionsHtml(readModel) {
       .map(decisionCardHtml).join("");
     return `<div class="kk-group"><h3 class="kk-project">${escapeHtml(String(p))}</h3>${cards}</div>`;
   }).join("");
-  const openCount = decisions.filter((d) => d.state === "open").length;
+  const openCount = all.filter((d) => d.state === "open").length;
   const body = decisions.length ? groups : `<div class="kk-empty">Aucune décision en attente.</div>`;
   return `<div class="kk-subhead">
       <span class="kk-count">${openCount} à trancher</span>
+      <label class="kk-archived-toggle"><input type="checkbox" class="kk-show-tranched"${kioskIncludeTranched ? " checked" : ""}> afficher les tranchées</label>
       <label class="kk-archived-toggle"><input type="checkbox" class="kk-show-archived"${kioskIncludeArchived ? " checked" : ""}> afficher les archivées</label>
       <button class="kk-refresh" title="rafraîchir">↻</button>
     </div>
@@ -431,6 +443,24 @@ export const REPORTS_SORT_MODES = [
   { value: "repo", label: "repo" },
   { value: "task", label: "tâche" },
 ];
+
+// An outbox shared with the conventions holds hundreds of reports; the tab shows the
+// recent ones by default (a quiet week is what you want to see at a glance), and the
+// selector opens the window up when you need an old one.
+export const REPORTS_WINDOWS = [
+  { value: "7", label: "7 derniers jours" },
+  { value: "30", label: "30 derniers jours" },
+  { value: "all", label: "tout" },
+];
+
+/** Pure: the reports modified within `window` ("7", "30" or "all"); `now` in ms. */
+export function reportsWindow(readModel, window = "7", now = Date.now()) {
+  const reports = reportsView(readModel);
+  const days = Number(window);
+  if (!Number.isFinite(days) || days <= 0) return reports;
+  const since = now - days * 86_400_000;
+  return reports.filter((r) => (Number(r && r.mtime) || 0) * 1000 >= since);
+}
 
 // Pure: a report's derived facets {repo, task, day, mtime}. Ponytail ceiling: repo/tâche are a
 // FILENAME heuristic (the outbox is flat: path is always `outbox/<name>`). repo = the first path
@@ -500,21 +530,28 @@ function loadReportsSort() {
 // selector (calqué catalogue) + the grouped list REUSING the catalogue group look (cat-group /
 // cat-group-head / cat-group-body = same headers & collapse interaction). Empty state when the
 // outbox has no report. Each row keeps its LOCAL viewer link + remote-link "Ouvrir en distant" intact.
-export function reportsHtml(readModel, canRule, mode = "date") {
-  const reports = reportsView(readModel);
-  if (!reports.length) return `<div class="kk-empty">Aucun rapport dans l'outbox.</div>`;
+export function reportsHtml(readModel, canRule, mode = "date", window = "7") {
+  const all = reportsView(readModel);
+  if (!all.length) return `<div class="kk-empty">Aucun rapport dans l'outbox.</div>`;
+  const opts = REPORTS_SORT_MODES.map((m) => `<option value="${m.value}"${m.value === mode ? " selected" : ""}>${escapeHtml(m.label)}</option>`).join("");
+  const winOpts = REPORTS_WINDOWS.map((w) => `<option value="${w.value}"${w.value === window ? " selected" : ""}>${escapeHtml(w.label)}</option>`).join("");
+  const winSel = `<label class="cat-sort-wrap">depuis : <select class="kk-reports-window" aria-label="fenêtre des rapports">${winOpts}</select></label>`;
+  const reports = reportsWindow(all, window);
+  if (!reports.length) {
+    return `<div class="kk-reports-sub">${winSel}</div><div class="kk-empty">Aucun rapport sur cette fenêtre.</div>`;
+  }
+  const scoped = { reports };
   const item = (r) => reportItemHtml(r, canRule);
-  const featured = reportsFeatured(readModel, 5);
+  const featured = reportsFeatured(scoped, 5);
   const featuredHtml = `<div class="kk-featured">
       <div class="kk-featured-head">À la une — ${featured.length} récent${featured.length === 1 ? "" : "s"}</div>
       <div class="kk-report-list">${featured.map(item).join("")}</div>
     </div>`;
-  const opts = REPORTS_SORT_MODES.map((m) => `<option value="${m.value}"${m.value === mode ? " selected" : ""}>${escapeHtml(m.label)}</option>`).join("");
-  const groups = reportGroups(readModel, mode);
+  const groups = reportGroups(scoped, mode);
   const groupHtml = (g) =>
     `<div class="cat-group"><button class="cat-group-head" aria-expanded="true"><span class="cat-group-caret">▾</span> <span class="cat-group-label">${escapeHtml(String(g.label))}</span> <span class="cat-group-count">(${g.count})</span></button><div class="cat-group-body kk-report-list">${g.reports.map(item).join("")}</div></div>`;
   return `${featuredHtml}
-    <div class="kk-reports-sub"><label class="cat-sort-wrap">ranger par : <select class="kk-reports-sort" aria-label="ranger les rapports">${opts}</select></label></div>
+    <div class="kk-reports-sub"><label class="cat-sort-wrap">ranger par : <select class="kk-reports-sort" aria-label="ranger les rapports">${opts}</select></label>${winSel}</div>
     <div class="cat-list cat-list-grouped kk-report-groups">${groups.map(groupHtml).join("")}</div>`;
 }
 
@@ -988,6 +1025,7 @@ function switchKioskTab(el, tabId) {
 // Onglet (b) — the active ranging mode + the last fetched model/canRule, so switching the sort
 // re-renders client-side WITHOUT a re-fetch (reports are a cold source, same as the catalogue).
 let reportsMode = loadReportsSort();
+let reportsWindowValue = "7";
 let reportsModel = null;
 let reportsCanRule = false;
 
@@ -1001,7 +1039,7 @@ async function loadReports(el) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     reportsCanRule = typeof TOKEN === "string" && TOKEN.length > 0;
     reportsModel = await res.json(); // cache: the ranging selector re-renders from this, no re-fetch
-    host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode);
+    host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode, reportsWindowValue);
   } catch (err) {
     host.innerHTML = `<div class="kk-error">rapports indisponibles (${escapeHtml(err.message)})</div>`;
   }
@@ -1077,14 +1115,24 @@ async function submitTranch(card) {
   catch (err) { fail(`réseau : ${err.message}`); }
 }
 
-// Handle a click on the Lu checkbox or the "Trancher" button. The SERVER decides the new
+// Take a ruled card off the board. The SERVER decides the new state; we re-fetch
+// after a 2xx (no optimistic mutation).
+async function archiveDecision(card) {
+  const msg = card.querySelector(".kk-msg");
+  const fail = (t) => { if (msg) { msg.textContent = t; msg.className = "kk-msg err"; } };
+  try { const res = await decisionPost(card.dataset.id, "archive"); if (res.ok) openKiosk(); else fail(`erreur ${res.status}`); }
+  catch (err) { fail(`réseau : ${err.message}`); }
+}
+
+// Handle a click on the "Trancher" or "Archiver" button. The SERVER decides the new
 // state; we re-fetch after a 2xx (no optimistic mutation). Returns true if handled.
 async function handleKioskAction(target) {
   const card = target.closest && target.closest(".kk-card");
   if (!card) return false;
-  // the verdict flow (#kiosk): the "Lu" mark-read action was removed from the panel — the only
-  // remaining Kiosk action is Trancher (the explicit ruling).
+  // the verdict flow (#kiosk): the "Lu" mark-read action was removed from the panel — the
+  // remaining Kiosk actions are Trancher (the explicit ruling) and Archiver (a ruled card).
   if (target.closest(".kk-send")) { submitTranch(card); return true; }
+  if (target.closest(".kk-archive")) { archiveDecision(card); return true; }
   return false;
 }
 
@@ -1093,7 +1141,7 @@ async function handleKioskAction(target) {
 function bootstrap() {
   // Open the cold decisions overlay on-demand.
   const kioskToggle = document.getElementById("kiosk-toggle");
-  if (kioskToggle) kioskToggle.addEventListener("click", () => { kioskIncludeArchived = false; openKiosk(); });
+  if (kioskToggle) kioskToggle.addEventListener("click", () => { kioskIncludeArchived = false; kioskIncludeTranched = false; openKiosk(); });
   const kioskPanel = document.getElementById("kiosk-panel");
   if (kioskPanel) {
     kioskPanel.addEventListener("click", (e) => {
@@ -1115,6 +1163,8 @@ function bootstrap() {
       if (e.target.closest(".kk-refresh")) { openKiosk(); return; }
       const showArch = e.target.closest(".kk-show-archived");
       if (showArch) { kioskIncludeArchived = !!showArch.checked; openKiosk(); return; }
+      const showTranched = e.target.closest(".kk-show-tranched");
+      if (showTranched) { kioskIncludeTranched = !!showTranched.checked; openKiosk(); return; }
       // Detail toggle: a LOCAL UI flip (no server round-trip, no re-fetch — re-rendering
       // would collapse it again). Expand/collapse the long-form body in place.
       const dt = e.target.closest(".kk-detail-toggle");
@@ -1140,7 +1190,7 @@ function bootstrap() {
       // click copies it so the reader can paste it. Best-effort (no clipboard → silent no-op).
       const ref = e.target.closest(".kk-file-ref");
       if (ref) { copyToClipboard(ref); return; }
-      if (e.target.closest(".kk-send")) { handleKioskAction(e.target); return; }
+      if (e.target.closest(".kk-send, .kk-archive")) { handleKioskAction(e.target); return; }
     });
     // Enter in the verdict field submits the ruling, as well as the "Trancher" button.
     kioskPanel.addEventListener("keydown", (e) => {
@@ -1159,12 +1209,16 @@ function bootstrap() {
     // source, no re-fetch); persist the mode like the catalogue sort.
     kioskPanel.addEventListener("change", (e) => {
       const sortSel = e.target.closest(".kk-reports-sort");
-      if (!sortSel) return;
+      const winSel = e.target.closest(".kk-reports-window");
+      if (!sortSel && !winSel) return;
       e.stopPropagation();
-      reportsMode = REPORTS_SORT_MODES.some((m) => m.value === sortSel.value) ? sortSel.value : "date";
-      try { localStorage.setItem(REPORTS_SORT_KEY, reportsMode); } catch { /* ignore */ }
+      if (sortSel) {
+        reportsMode = REPORTS_SORT_MODES.some((m) => m.value === sortSel.value) ? sortSel.value : "date";
+        try { localStorage.setItem(REPORTS_SORT_KEY, reportsMode); } catch { /* ignore */ }
+      }
+      if (winSel) reportsWindowValue = REPORTS_WINDOWS.some((w) => w.value === winSel.value) ? winSel.value : "7";
       const host = kioskPanel.querySelector('[data-panel="reports"] .kk-reports');
-      if (host && reportsModel) host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode);
+      if (host && reportsModel) host.innerHTML = reportsHtml(reportsModel, reportsCanRule, reportsMode, reportsWindowValue);
     });
   }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeKiosk(); });

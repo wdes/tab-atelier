@@ -267,6 +267,8 @@ kiosk { padding: 1rem; }
 /* The explicit ruling action — makes verdict submission evident. */
 .kk-send { font: inherit; font-size: 0.78rem; padding: 0.25rem 0.7rem; border-radius: 6px; border: 1px solid var(--led-working-stroke); background: var(--panel); color: var(--led-working-stroke); cursor: pointer; }
 .kk-send:disabled { opacity: 0.5; cursor: not-allowed; }
+.kk-archive { font: inherit; font-size: 0.78rem; padding: 0.25rem 0.7rem; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.kk-archive:hover { color: var(--fg); border-color: var(--fg); }
 .kk-verdict { font-size: 0.76rem; color: var(--muted); }
 .kk-hint { font-size: 0.72rem; color: var(--muted); font-style: italic; }
 .kk-msg { font-size: 0.74rem; color: var(--muted); }
