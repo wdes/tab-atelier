@@ -557,17 +557,62 @@ kiosk { padding: 1rem; }
   background: color-mix(in srgb, var(--fg) 7%, transparent);
 }
 
-/* The dashboard: a board of phase lanes, scrolling sideways on a narrow screen. */
+/* The dashboard: the tabs that are working right now on top, then the whole
+   fleet as one compact multi-column list — a few dozen rows fit on one screen. */
 #fleet { display: block; }
-.board-bar { display: flex; justify-content: flex-end; padding: 0 1rem 0.5rem; }
-.board { display: flex; gap: 1rem; padding: 0 1rem 1rem; align-items: flex-start; overflow-x: auto; }
-.lane { flex: 0 0 20rem; display: grid; gap: 0.5rem; align-content: start; }
-.lane h2 {
+.board-bar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0 1rem 0.5rem; }
+.board-count { font-size: 0.82rem; color: var(--muted); }
+.board-bar .fleet-refresh { margin-left: 0; }
+.board-bar .fleet-add { margin-left: auto; }
+.board-bar .fleet-add input { flex: 0 1 12rem; padding: 0.2rem 0.4rem; font-size: 0.8rem; }
+.board-bar .fleet-add button { padding: 0.2rem 0.5rem; font-size: 0.8rem; }
+
+.active-tabs { padding: 0 1rem 0.75rem; }
+.active-tabs h2 {
   margin: 0; font-size: 0.82rem; font-weight: 600; text-transform: uppercase;
   letter-spacing: 0.04em; color: var(--muted);
 }
-.lane-count {
-  font-weight: 400; border: 1px solid var(--border); border-radius: 999px;
-  padding: 0 0.4rem; margin-left: 0.3rem;
+.active-list { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; gap: 0.2rem; }
+.active-row {
+  display: flex; align-items: baseline; gap: 0.5rem;
+  font-size: 0.85rem; padding: 0.2rem 0.45rem; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--panel);
 }
-.lane .cards { grid-template-columns: 1fr; }
+.active-row .cwd { color: var(--muted); font-family: ui-monospace, monospace; font-size: 0.72rem; white-space: nowrap; }
+.active-row .led { margin-right: 0; flex: 0 0 auto; }
+.active-row .card-agent { margin-left: 0; }
+.active-task {
+  flex: 1 1 auto; min-width: 0; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.active-task .unset { font-style: italic; }
+.active-row .card-open { flex: 0 0 auto; }
+
+/* The fleet grid: one line per tab, as many columns as fit. */
+.tabs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr));
+  gap: 0.1rem 0.75rem;
+  padding: 0 1rem 1rem;
+}
+/* A tab as one line: led, name, agent kind, cwd, label, actions. */
+.tab-row {
+  display: flex; align-items: baseline; gap: 0.4rem;
+  border: 0; border-radius: 4px; padding: 0.15rem 0.3rem;
+  font-size: 0.8rem; min-width: 0;
+}
+.tab-row:hover { background: var(--panel); }
+.tab-row .led { margin-right: 0; flex: 0 0 auto; }
+.tab-row .card-name {
+  font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 9rem; flex: 0 0 auto;
+}
+.tab-row .card-agent { margin-left: 0; flex: 0 0 auto; }
+.tab-row .cwd {
+  color: var(--muted); font-family: ui-monospace, monospace; font-size: 0.72rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  flex: 1 1 4rem; min-width: 0; overflow-wrap: normal;
+}
+.tab-row .card-tag { flex: 0 0 auto; }
+.tab-row .card-actions { margin-left: auto; flex: 0 0 auto; display: inline-flex; gap: 0.15rem; }
+.tab-row .card-open, .tab-row .card-close { padding: 0 0.25rem; font-size: 0.72rem; border-radius: 4px; }
