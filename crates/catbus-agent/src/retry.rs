@@ -24,11 +24,14 @@
 //! or a 401 must never be retried: they are deterministic, and five attempts at
 //! a malformed request is five times the latency for the same answer.
 //!
+//! Without a `Retry-After` hint each retry waits ten seconds, so three retries
+//! cost at most thirty seconds before the error surfaces.
+//!
 //! `Retry-After` is honoured when present, in both of its forms — a number of
 //! seconds and an HTTP date — because the proxy emits the former and a
-//! provider may emit the latter. It is clamped: a server that asks for an hour
-//! should not silently park the agent for an hour, and a server that asks for
-//! zero should not turn the loop into a spin.
+//! provider may emit the latter. It is capped at ten seconds: a server that
+//! asks for an hour should not silently park the agent for an hour. A hint of
+//! zero is taken literally, so `Retry-After: 0` retries immediately.
 
 use std::time::Duration;
 
@@ -39,15 +42,14 @@ use std::time::Duration;
 /// error in under a minute rather than hanging the agent.
 pub const MAX_ATTEMPTS: u32 = 4;
 
-/// The first delay, doubling each attempt.
-const BASE_DELAY: Duration = Duration::from_millis(500);
+/// The wait before a retry when the provider gives no `Retry-After` hint.
+const DEFAULT_DELAY: Duration = Duration::from_secs(10);
 
 /// The longest a single wait may be, however long the server asks for.
 ///
-/// A `Retry-After` of an hour is a real thing to receive and not a thing to
-/// obey: the user is sitting in front of this, and the honest response to "come
-/// back in an hour" is to say so rather than to appear to work for an hour.
-pub const MAX_DELAY: Duration = Duration::from_secs(30);
+/// Three retries of at most ten seconds gives a burst time to clear without
+/// parking the agent for an hour.
+pub const MAX_DELAY: Duration = Duration::from_secs(10);
 
 /// Whether a status is worth trying again.
 ///
@@ -58,21 +60,21 @@ pub const fn is_retryable(status: u16) -> bool {
     matches!(status, 408 | 429 | 500 | 502 | 503 | 504 | 529)
 }
 
-/// How long to wait before attempt `attempt`, given the server's own hint.
+/// How long to wait before a retry, given the server's own hint.
 ///
-/// `attempt` is 1-based: the wait before the second attempt is `attempt = 2`.
 /// The hint wins when it is present, because the server knows when its window
-/// reopens and a guess is worse than being told.
+/// reopens; it is capped at `MAX_DELAY`. Without a hint the wait is
+/// `DEFAULT_DELAY`. The attempt number is kept in the signature for callers and
+/// tests that read the attempt count.
 #[must_use]
-pub fn delay_for(attempt: u32, retry_after: Option<Duration>) -> Duration {
-    let backoff = BASE_DELAY.saturating_mul(1u32 << attempt.saturating_sub(1).min(5));
-    retry_after.unwrap_or(backoff).min(MAX_DELAY)
+pub fn delay_for(_attempt: u32, retry_after: Option<Duration>) -> Duration {
+    retry_after.unwrap_or(DEFAULT_DELAY).min(MAX_DELAY)
 }
 
 /// Parse a `Retry-After` header, in either of its two forms.
 ///
 /// Returns `None` for anything unparseable, which then falls back to the
-/// exponential delay — a malformed hint is not a reason to retry immediately.
+/// default delay — a malformed hint is not a reason to retry immediately.
 #[must_use]
 pub fn parse_retry_after(value: &str) -> Option<Duration> {
     let trimmed = value.trim();
@@ -115,11 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn the_delay_grows_and_is_capped() {
-        let first = delay_for(2, None);
-        let second = delay_for(3, None);
-        assert!(first < second, "the backoff must grow: {first:?} then {second:?}");
-        assert!(delay_for(20, None) <= MAX_DELAY, "the backoff must be capped");
+    fn the_delay_is_ten_seconds_and_capped() {
+        assert_eq!(MAX_ATTEMPTS - 1, 3, "three retries at most");
+        assert_eq!(delay_for(0, None), Duration::from_secs(10));
+        assert_eq!(delay_for(1, None), Duration::from_secs(10));
+        assert_eq!(delay_for(2, None), Duration::from_secs(10));
+        assert_eq!(delay_for(3, None), Duration::from_secs(10));
+        assert_eq!(delay_for(20, None), MAX_DELAY);
+        assert_eq!(MAX_DELAY, Duration::from_secs(10));
     }
 
     /// A server that knows when its window reopens is believed, up to the cap.
