@@ -210,6 +210,10 @@ fn lean_tabs(text: &str) -> Vec<Value> {
                         "cwd": tab.get("cwd"),
                         // The card: the operator's labels for this tab.
                         "meta": tab.get("meta"),
+                        // The last prompt, the one-phrase task the dashboard shows.
+                        "context": tab.get("context"),
+                        // The typed assignment, when the operator gave one.
+                        "assignment": tab.get("assignment"),
                         // And how it is doing — the led the card shows, plus the
                         // agent kind ("is a claude in it?").
                         "led": tab.get("led"),

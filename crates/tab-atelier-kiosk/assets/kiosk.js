@@ -1619,10 +1619,6 @@ function bootstrap() {
   }
   // The landing view: the servers and their tabs, so the tabs are the first
   // thing on screen. Then the heartbeat keeps it current.
-  paintViewSwitch();
-  for (const button of document.querySelectorAll(".view-btn")) {
-    button.addEventListener("click", () => setView(button.dataset.view));
-  }
   loadFleet();
   startHeartbeat();
 }
@@ -1643,149 +1639,50 @@ function openServeurs() {
 // not hidden behind the Serveurs page. This is the entry point: you see your
 // tabs here, and you add one here.
 
-// ---- The two views over one fleet ------------------------------------------
+// ---- The fleet: the landing view -------------------------------------------
 //
-// Both read the same `/kiosk/fleet` model; only the layout differs. The
-// Dashboard groups the cards into a lane per phase (a kanban-style board, the
-// default); Flotte lists them per server, which is where you manage (add a tab,
-// refresh, ask the agents). The phase is a `meta` label the operator sets — the
-// kiosk owns that vocabulary, the daemon does not (see the crate README).
+// One compact line per tab in a multi-column grid — a few dozen tabs fit on one
+// screen without scrolling — with a section on top for the tabs that are
+// working right now. Each row is the led, the name, the agent kind, the cwd, the
+// operator's label (when there is one) and the two actions (open, close).
 
-const VIEW_KEY = "kiosk-view";
-/// The canonical phases, in flow order — the columns, left to right. Anything
-/// else is an operator-invented label and sorts after these, alpha.
-export const PHASES = ["scope", "plan", "build", "review", "verify", "sweep", "done"];
-export const NO_PHASE = "non assigné";
-
-/**
- * The band a tab belongs to: its typed assignment's phase, or the unassigned bucket.
- *
- * A phase of `""` counts as unassigned — `Assignment::parse` keeps an empty phase only for input
- * that had nothing in it, and a band named "" would be a column with no heading.
- */
-export function bandOf(tab) {
-  const assignment = tab && tab.assignment;
-  const phase = assignment && typeof assignment.phase === "string" ? assignment.phase.trim() : "";
-  return phase === "" ? NO_PHASE : phase;
+/** The task a tab is on: the first line of the last prompt it was given. */
+export function taskOf(tab) {
+  const text = tab && typeof tab.context === "string" ? tab.context : "";
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean) || "";
+  const flat = line.replace(/\s+/g, " ");
+  return flat.length > 120 ? `${flat.slice(0, 117)}…` : flat;
 }
 
-/** The role within the band, or "" when nobody is named for one. */
-export function roleOf(tab) {
-  const assignment = tab && tab.assignment;
-  return assignment && typeof assignment.role === "string" ? assignment.role.trim() : "";
-}
-
-/** `phase/role` as one string, for a tooltip or a test. */
-export function assignmentOf(tab) {
-  const phase = bandOf(tab);
-  if (phase === NO_PHASE) return "";
-  const role = roleOf(tab);
-  const over = (tab.assignment && tab.assignment.over) || "";
-  const head = over ? `${over}:${phase}` : phase;
-  return role ? `${head}/${role}` : head;
-}
-
-/** The active view: `?view=` wins, then the saved choice, then Dashboard. */
-function currentView() {
-  if (typeof location !== "undefined") {
-    const fromUrl = new URLSearchParams(location.search).get("view");
-    if (fromUrl === "dashboard" || fromUrl === "fleet") return fromUrl;
-  }
-  const saved = typeof localStorage !== "undefined" ? localStorage.getItem(VIEW_KEY) : null;
-  return saved === "fleet" ? "fleet" : "dashboard";
-}
-
-function setView(view) {
-  if (typeof localStorage !== "undefined") localStorage.setItem(VIEW_KEY, view);
-  paintViewSwitch();
-  loadFleet();
-}
-
-function paintViewSwitch() {
-  if (typeof document === "undefined") return;
-  const view = currentView();
-  for (const button of document.querySelectorAll(".view-btn")) {
-    button.classList.toggle("active", button.dataset.view === view);
-  }
-}
-
-/** The Dashboard: every tab's card, in a lane per phase.
- *
- *  The phase comes from the tab's typed `assignment` (`set-assignment`), not from a `meta` label.
- *  A tab with no assignment is not dropped — it lands in a final "non assigné" lane, so nothing
- *  silently disappears. */
-export function dashboardHtml(model) {
-  const byPhase = new Map();
-  for (const server of (model && model.servers) || []) {
-    if (server.error) continue;
-    for (const tab of server.tabs || []) {
-      // The daemon's typed `assignment`, not `meta.phase`.
-      //
-      // `meta.phase` was the original source, and nothing has ever written it: the CLI sets
-      // `assignment` through `/tabs/by-id/<id>/assignment`, and the only `meta.phase` in the tree is
-      // in a test payload. So every band was empty and every tab landed in "sans phase" — a
-      // dashboard that renders, with no information in it.
-      const phase = bandOf(tab);
-      if (!byPhase.has(phase)) byPhase.set(phase, []);
-      byPhase.get(phase).push({ serverId: server.id, tab });
+/** The operator's label for a tab: the typed assignment, else the old meta label. */
+export function assignmentLabel(tab) {
+  const a = tab && tab.assignment;
+  if (a && typeof a === "object") {
+    const phase = typeof a.phase === "string" ? a.phase.trim() : "";
+    const role = typeof a.role === "string" ? a.role.trim() : "";
+    const over = typeof a.over === "string" ? a.over.trim() : "";
+    if (phase !== "" || over !== "") {
+      const head = over ? `${over}:${phase}` : phase;
+      return role ? `${head}/${role}` : head;
     }
   }
-  if (byPhase.size === 0) {
-    return `<p class="fleet-empty">Aucun onglet. Ajoute-en un dans <button class="manage-inline" data-manage>Serveurs</button>.</p>`;
-  }
-  const known = PHASES.filter((phase) => byPhase.has(phase));
-  const invented = [...byPhase.keys()].filter((p) => !PHASES.includes(p) && p !== NO_PHASE).sort();
-  const order = [...known, ...invented, ...(byPhase.has(NO_PHASE) ? [NO_PHASE] : [])];
-  const lanes = order
-    .map((phase) => {
-      const items = byPhase.get(phase);
-      const cards = items.map(({ serverId, tab }) => tabCardHtml(serverId, tab)).join("");
-      return `<section class="lane" data-phase="${escapeHtml(phase)}">
-        <h2>${escapeHtml(phase)} <span class="lane-count">${items.length}</span></h2>
-        <div class="cards">${cards}</div>
-      </section>`;
-    })
-    .join("");
-  return `<div class="board-bar"><button class="fleet-refresh" title="rafraîchir">⟳</button></div><div class="board">${lanes}</div>`;
+  const meta = tab && tab.meta;
+  return meta && meta.assignment ? String(meta.assignment) : "";
 }
 
-function fleetHtml(model) {
-  const servers = (model && model.servers) || [];
-  if (servers.length === 0) {
-    return `<p class="fleet-empty">Aucun serveur. Ajoute-en un dans <button class="manage-inline" data-manage>Serveurs</button>.</p>`;
-  }
-  return servers.map(fleetServerHtml).join("");
+/** `/home/someone/…` as `~/…`, so the column stays narrow. */
+export function shortCwd(path) {
+  return String(path || "").replace(/^\/home\/[^/]+/, "~");
 }
 
-// The card fields, in display order, with their French labels. A card is a
-// conventional set of meta keys (see card.rs), and this is the one place the
-// convention is shown to the reader.
-const CARD_FIELDS = [
-  ["assignment", "assignation"],
-  ["specialty", "spécialité"],
-  ["orchestrator", "orchestrateur"],
-  ["objective", "objectif"],
-  ["conventions", "conventions"],
-  ["current_task", "tâche"],
-];
+const LED_RANK = { working: 0, error: 1, unreviewed: 2, idle: 3 };
 
-function fleetServerHtml(server) {
-  const sid = escapeHtml(String(server.id));
-  const label = escapeHtml(String(server.label || server.id || "serveur"));
-  const head = `<div class="fleet-server-head"><h2>${label}</h2><button class="fleet-ask" data-server="${sid}" title="demander à chaque agent de publier sa carte (rôle, objectif…)">Identifier les agents</button><button class="fleet-refresh" data-server="${sid}" title="rafraîchir les onglets">⟳</button></div>`;
-  if (server.error) {
-    return `<section class="fleet-server" data-server="${sid}">
-      ${head}<p class="fleet-error">Injoignable.</p></section>`;
-  }
-  const cards = (server.tabs || []).map((t) => tabCardHtml(server.id, t)).join("");
-  return `<section class="fleet-server" data-server="${sid}">
-    ${head}
-    <div class="cards">${cards || `<p class="fleet-empty-tab">Aucun onglet.</p>`}</div>
-    <form class="fleet-add" data-server="${sid}">
-      <input name="cwd" placeholder="répertoire (optionnel)" autocomplete="off">
-      <button type="submit">Ouvrir un onglet</button>
-    </form>
-  </section>`;
+/** Working first, then error, unreviewed, idle, none; ties on the name. */
+function byLedThenName(a, b) {
+  const ra = LED_RANK[a.led] ?? 4;
+  const rb = LED_RANK[b.led] ?? 4;
+  if (ra !== rb) return ra - rb;
+  return String(a.name || a.id || "").localeCompare(String(b.name || b.id || ""));
 }
 
 // The daemon's five tab LEDs (src/lib.rs `TabLed`), slug → class. The daemon is
@@ -1810,50 +1707,97 @@ const LED_TITLE = {
  *  The daemon omits the led for a tab it does not mark: `compute_tab_led`
  *  returns `None` unless the agent is dead, a transient state exists, or a
  *  session is attached and alive-or-unreviewed. A brain tab has no long-lived
- *  process, so it has NO led. `null` here means the card draws no dot — not a
+ *  process, so it has NO led. `null` here means the row draws no dot — not a
  *  grey one we made up. */
 function ledOf(tab) {
   if (typeof tab.led !== "string") return null;
   return { cls: LED_CLASS[tab.led] || "led-idle", title: LED_TITLE[tab.led] || "au repos" };
 }
 
-/** One tab as an agent card: its led, its name, its labels — each editable —
- *  and an icon that opens its terminal (edit mode) in a new browser tab. */
-function tabCardHtml(serverId, tab) {
+// A real link, not a fetch: the terminal viewer is served by the REMOTE and is
+// interactive. `target=_blank` opens it in our own browser tab. The Kiosk's
+// /view route is behind the Kiosk token, and an `<a href>` sends no header —
+// so the token rides in the query, exactly as the page's own `?token=` works.
+function openLink(serverId, tab) {
+  return (
+    `<a class="card-open" title="ouvrir le terminal (édition)" target="_blank" rel="noopener" ` +
+    `href="/kiosk/remotes/${encodeURIComponent(serverId)}/tabs/${encodeURIComponent(String(tab.id || ""))}/view?token=${encodeURIComponent(TOKEN)}">↗</a>`
+  );
+}
+
+/** One tab as a compact row: led, name, agent kind, cwd, label, actions. */
+function tabRowHtml(serverId, tab) {
   const sid = escapeHtml(String(serverId));
   const tid = escapeHtml(String(tab.id || ""));
-  const meta = tab.meta || {};
   const led = ledOf(tab);
-  const fields = CARD_FIELDS.map(([key, label]) => {
-    // `assignment` is a typed field on the tab now, not a meta label: the daemon parses
-    // `[override:]phase[/role]` and answers `{over?, phase, role}`. Reading it from `meta` showed
-    // "—" for every tab that used `set-assignment`, which is the command the field exists for.
-    // The other card fields are still meta conventions — those are free text by design.
-    const value = key === "assignment" ? assignmentOf(tab) : meta[key];
-    const shown = value ? escapeHtml(String(value)) : `<span class="unset">—</span>`;
-    return `<div class="card-field" data-key="${key}" title="modifier ${label}"><dt>${label}</dt><dd>${shown}</dd></div>`;
-  }).join("");
-  // Labels that are not card fields (project, phase, …) shown as raw tags.
-  const extras = Object.keys(meta)
-    .filter((k) => !CARD_FIELDS.some(([f]) => f === k) && k !== "assignment")
-    .map((k) => `<span class="card-tag">${escapeHtml(k)}=${escapeHtml(String(meta[k]))}</span>`)
-    .join("");
-  // A real link, not a fetch: the terminal viewer is served by the REMOTE and is
-  // interactive. `target=_blank` opens it in our own browser tab. The Kiosk's
-  // /view route is behind the Kiosk token, and an `<a href>` sends no header —
-  // so the token rides in the query, exactly as the page's own `?token=` works.
-  const open =
-    `<a class="card-open" title="ouvrir le terminal (édition)" target="_blank" rel="noopener" ` +
-    `href="/kiosk/remotes/${encodeURIComponent(serverId)}/tabs/${encodeURIComponent(String(tab.id || ""))}/view?token=${encodeURIComponent(TOKEN)}">↗</a>`;
-  return `<article class="agent-card" data-server="${sid}" data-tab="${tid}">
-    <header>
-      <span class="card-title">${led ? `<span class="led ${led.cls}" title="${led.title}"></span>` : ""}<span class="card-name">${escapeHtml(String(tab.name || tab.id || "(sans nom)"))}</span>${tab.agent_kind ? `<span class="card-agent" title="agent présent">${escapeHtml(String(tab.agent_kind))}</span>` : ""}</span>
-      <span class="card-actions">${open}<button class="card-close" title="fermer l'onglet" aria-label="fermer l'onglet">×</button></span>
-    </header>
-    <span class="cwd">${escapeHtml(String(tab.cwd || ""))}</span>
-    <dl class="card-fields">${fields}</dl>
-    ${extras ? `<p class="card-tags">${extras}</p>` : ""}
+  const label = assignmentLabel(tab);
+  return `<article class="agent-card tab-row" data-server="${sid}" data-tab="${tid}">
+    ${led ? `<span class="led ${led.cls}" title="${led.title}"></span>` : ""}
+    <span class="card-name" title="${escapeHtml(String(tab.id || ""))}">${escapeHtml(String(tab.name || tab.id || "(sans nom)"))}</span>
+    ${tab.agent_kind ? `<span class="card-agent" title="agent présent">${escapeHtml(String(tab.agent_kind))}</span>` : ""}
+    <span class="cwd" title="${escapeHtml(String(tab.cwd || ""))}">${escapeHtml(shortCwd(tab.cwd))}</span>
+    ${label ? `<span class="card-tag">${escapeHtml(label)}</span>` : ""}
+    <span class="card-actions">${openLink(serverId, tab)}<button class="card-close" title="fermer l'onglet" aria-label="fermer l'onglet">×</button></span>
   </article>`;
+}
+
+/** A working tab as one line of the "En cours" section, with its task. */
+function activeRowHtml(serverId, tab) {
+  const sid = escapeHtml(String(serverId));
+  const tid = escapeHtml(String(tab.id || ""));
+  const task = taskOf(tab);
+  return `<li class="active-row" data-server="${sid}" data-tab="${tid}">
+    <span class="led led-working" title="${LED_TITLE.working}"></span>
+    <span class="card-name">${escapeHtml(String(tab.name || tab.id || "(sans nom)"))}</span>
+    ${tab.agent_kind ? `<span class="card-agent">${escapeHtml(String(tab.agent_kind))}</span>` : ""}
+    <span class="cwd">${escapeHtml(shortCwd(tab.cwd))}</span>
+    <span class="active-task"${task ? ` title="${escapeHtml(task)}"` : ""}>${task ? escapeHtml(task) : `<span class="unset">pas de tâche connue</span>`}</span>
+    ${openLink(serverId, tab)}
+  </li>`;
+}
+
+/** The Dashboard: the tabs that are working right now, then the whole fleet as
+ *  one compact multi-column list. */
+export function dashboardHtml(model) {
+  const servers = (model && model.servers) || [];
+  if (servers.length === 0) {
+    return `<p class="fleet-empty">Aucun serveur. Ajoute-en un dans <button class="manage-inline" data-manage>Serveurs</button>.</p>`;
+  }
+  const rows = [];
+  const working = [];
+  const errors = [];
+  const adds = [];
+  for (const server of servers) {
+    const sid = escapeHtml(String(server.id));
+    const label = escapeHtml(String(server.label || server.id || "serveur"));
+    if (server.error) {
+      errors.push(`<p class="fleet-error">${label} : injoignable.</p>`);
+      continue;
+    }
+    const tabs = [...(server.tabs || [])].sort(byLedThenName);
+    for (const tab of tabs) {
+      rows.push(tabRowHtml(server.id, tab));
+      if (tab.led === "working") working.push(activeRowHtml(server.id, tab));
+    }
+    const placeholder =
+      servers.length > 1 ? `répertoire sur « ${label} » (optionnel)` : "répertoire (optionnel)";
+    adds.push(`<form class="fleet-add" data-server="${sid}">
+      <input name="cwd" placeholder="${escapeHtml(placeholder)}" autocomplete="off">
+      <button type="submit">Ouvrir un onglet</button>
+    </form>`);
+  }
+  const count = `${rows.length} onglet${rows.length === 1 ? "" : "s"} · ${working.length} actif${working.length === 1 ? "" : "s"}`;
+  const bar =
+    `<div class="board-bar"><span class="board-count">${count}</span>` +
+    `<button class="fleet-refresh" title="rafraîchir">⟳</button>` +
+    `${adds.join("")}</div>`;
+  const active = working.length
+    ? `<section class="active-tabs"><h2>En cours <span class="lane-count">${working.length}</span></h2><ul class="active-list">${working.join("")}</ul></section>`
+    : "";
+  if (rows.length === 0) {
+    return `${bar}${errors.join("")}<p class="fleet-empty">Aucun onglet.</p>`;
+  }
+  return `${bar}${errors.join("")}${active}<div class="tabs-grid">${rows.join("")}</div>`;
 }
 
 // A heartbeat: the tab list refreshes on its own so the view stays current
@@ -1908,31 +1852,21 @@ async function loadFleet() {
     const res = await fetch("/kiosk/fleet", { headers: { accept: "application/json", ...AUTH_HEADERS } });
     if (!res.ok) throw new Error("HTTP " + res.status);
     const model = await res.json();
-    // Same data, two layouts: the dashboard (lanes by phase) or the fleet
-    // (per server). The handlers below fit both — a view without a given element
-    // simply has none to wire.
-    host.innerHTML = currentView() === "fleet" ? fleetHtml(model) : dashboardHtml(model);
+    host.innerHTML = dashboardHtml(model);
     for (const form of host.querySelectorAll(".fleet-add")) {
       form.addEventListener("submit", (e) => onAddTab(e, form.dataset.server));
     }
-    // Each card can be acted on: close the tab, or click a field to edit it.
+    // Each row can be acted on: close the tab.
     for (const card of host.querySelectorAll(".agent-card")) {
       const close = card.querySelector(".card-close");
       if (close) close.addEventListener("click", () => onCloseTab(card));
-      for (const field of card.querySelectorAll(".card-field")) {
-        field.addEventListener("click", () => onEditField(card, field.dataset.key));
-      }
     }
-    // A refresh button per server, next to its name, and a heartbeat that
-    // refreshes the list on its own so the view stays current without a click.
+    // A refresh button, and a heartbeat that refreshes the list on its own so
+    // the view stays current without a click.
     for (const button of host.querySelectorAll(".fleet-refresh")) {
       button.addEventListener("click", () => refreshFleet());
     }
     paintRefresh();
-    // "cartes": ask every agent tab on this server to publish its card.
-    for (const button of host.querySelectorAll(".fleet-ask")) {
-      button.addEventListener("click", () => onBroadcast(button.dataset.server, button));
-    }
   } catch (err) {
     host.innerHTML = `<p class="fleet-error">Flotte indisponible : ${escapeHtml(String(err.message || err))}</p>`;
   }
@@ -1957,23 +1891,6 @@ function fleetNote(message, ok = false) {
   note.className = ok ? "fleet-ok" : "fleet-error";
   note.textContent = message;
   host.prepend(note);
-}
-
-/** Ask every agent tab on a server to publish its card. */
-async function onBroadcast(serverId, button) {
-  if (!(await confirmModal("Demander à tous les agents de ce serveur de publier leur carte ?"))) return;
-  button.disabled = true;
-  try {
-    const { started } = await remotePost(`/kiosk/remotes/${encodeURIComponent(serverId)}/broadcast`);
-    fleetNote(
-      started ? `Demande envoyée à ${started} agent(s), étalée dans le temps.` : "Aucun agent à qui demander.",
-      true,
-    );
-  } catch (err) {
-    fleetNote(`Envoi impossible : ${err.message || err}`);
-  } finally {
-    button.disabled = false;
-  }
 }
 
 async function onAddTab(event, serverId) {
@@ -2034,31 +1951,6 @@ async function onCloseTab(card) {
   } catch (err) {
     if (button) button.disabled = false;
     fleetNote(`Fermeture impossible : ${err.message || err}`);
-  }
-}
-
-async function onEditField(card, key) {
-  const { server, tab } = card.dataset;
-  const shown = card.querySelector(`.card-field[data-key="${key}"] dd`);
-  const current = shown && !shown.querySelector(".unset") ? shown.textContent : "";
-  const label = (CARD_FIELDS.find(([f]) => f === key) || [key, key])[1];
-  const value = prompt(`${label} :`, current);
-  if (value === null) return;
-  const trimmed = value.trim();
-  try {
-    await remotePost(`/kiosk/remotes/${encodeURIComponent(server)}/tabs/${encodeURIComponent(tab)}/meta`, {
-      key,
-      // An emptied field clears the label; the daemon takes null as "remove".
-      value: trimmed === "" ? null : trimmed,
-    });
-    // Patch THIS field in place — no `loadFleet()`, so the page does not reflow
-    // and the operator keeps their place. The one value that changed is the one
-    // value redrawn.
-    if (shown) {
-      shown.innerHTML = trimmed === "" ? `<span class="unset">—</span>` : escapeHtml(trimmed);
-    }
-  } catch (err) {
-    fleetNote(`Carte non modifiée : ${err.message || err}`);
   }
 }
 
