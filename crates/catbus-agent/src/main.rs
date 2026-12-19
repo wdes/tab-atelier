@@ -30,6 +30,7 @@ mod ansi;
 mod applink;
 mod cache;
 mod cost;
+mod dryrun;
 mod guard;
 mod identity;
 mod logging;
@@ -130,6 +131,16 @@ struct Args {
     /// that declares no tools, and nothing can ask.
     #[arg(long, value_name = "PATH")]
     prompt_file: Option<String>,
+
+    /// Print the shape of the request this run would send, without sending it.
+    ///
+    /// Builds the body through the same code as a real call and prints the
+    /// system prompt size and blocks, the tool schemas, the message count, and
+    /// the exact serialised body size. No network, no transcript: it leaves
+    /// nothing in `~/.claude/projects`. Works with `--prompt-file` and
+    /// `--resume`.
+    #[arg(long)]
+    dry_run: bool,
 
     /// Give up on a one-shot prompt after this many seconds (default 180).
     ///
@@ -495,7 +506,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(dir) = args.session_dir.as_ref() {
         redirect_transcripts(dir);
     }
-    let session = session::open(&cwd, args.resume.as_deref(), args.new_session)?;
+    let session = open_session(&args, &cwd)?;
 
     // Apply --name if provided (also works as a rename on resume).
     if let Some(ref name) = args.name {
@@ -525,7 +536,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // deliberately and may be starting a second agent for the same directory on
     // purpose, so the guard is for the derived path: "do not take over a session
     // that is already being served".
-    if args.socket.is_none() && socket::is_live(&socket_path) {
+    if !args.dry_run && args.socket.is_none() && socket::is_live(&socket_path) {
         let id = &session.id;
         let short = id.get(..8).unwrap_or(id);
         return Err(format!(
@@ -593,17 +604,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .with_identity(identity),
     );
 
-    fetch_prices_in_background(&agent);
+    // Fetching prices and announcing the tab are both network traffic; a dry
+    // run says so itself and goes nowhere.
+    if !args.dry_run {
+        fetch_prices_in_background(&agent);
+    }
 
     let spawn_depth = std::env::var("CATBUS_SPAWN_DEPTH")
         .ok()
         .and_then(|depth| depth.parse().ok())
         .unwrap_or(0);
     let on_terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
-    if !applink::owns_the_tab(args.prompt_file.is_some(), args.once, spawn_depth, on_terminal) {
-        applink::stay_silent();
+    if !args.dry_run {
+        if !applink::owns_the_tab(args.prompt_file.is_some(), args.once, spawn_depth, on_terminal) {
+            applink::stay_silent();
+        }
+        announce_to_app(&agent);
     }
-    announce_to_app(&agent);
 
     apply_launch_gate(&agent, args.gate.as_deref()).await?;
 
@@ -613,6 +630,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // places — this flag, the session's saved value, or the default — and this
     // line is the only thing that says which one won.
     log::info!("permission mode: {}", agent.gate().as_str());
+
+    if args.dry_run {
+        return run_dry_run(&agent, args.prompt_file.as_deref()).await;
+    }
 
     // Before the socket is set up: this mode has no client to talk to, so
     // standing one up first would create a socket nobody connects to and exit.
@@ -764,6 +785,37 @@ async fn run_one_prompt(
     // and logs go to stderr through the logger.
     print!("{}", turn.answer);
     std::io::Write::flush(&mut std::io::stdout())?;
+    Ok(())
+}
+
+/// Open the session for this run; a dry run gets a read-only one so it leaves
+/// nothing in `~/.claude/projects`.
+fn open_session(args: &Args, cwd: &std::path::Path) -> Result<session::Session, session::SessionError> {
+    if args.dry_run {
+        session::open_read_only(cwd, args.resume.as_deref(), args.new_session)
+    } else {
+        session::open(cwd, args.resume.as_deref(), args.new_session)
+    }
+}
+
+/// Build the request a prompt would send, print its shape, and send nothing.
+///
+/// Goes through [`agent::Agent::dry_run_request`], which uses the same builders
+/// as the live calls, so every size reported is the size of the bytes that
+/// would have gone out. The prompt is read the same way as `--prompt-file`
+/// answers it; nothing is recorded and nothing reaches the network.
+async fn run_dry_run(
+    agent: &Arc<crate::agent::Agent>,
+    prompt_path: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let prompt = match prompt_path {
+        Some(path) => Some(read_prompt(path)?),
+        None => None,
+    };
+    let summary = agent.dry_run_request(prompt.as_deref()).await?;
+    for line in summary.lines() {
+        println!("{line}");
+    }
     Ok(())
 }
 

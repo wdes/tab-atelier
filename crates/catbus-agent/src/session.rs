@@ -23,6 +23,8 @@ pub enum SessionError {
     NoHome,
     #[error("filesystem error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("session is read-only (dry run)")]
+    ReadOnly,
 }
 
 pub struct Session {
@@ -32,8 +34,11 @@ pub struct Session {
     /// Human-readable label stored in `{id}.name` alongside the transcript.
     /// Empty string means unnamed.
     pub name: Mutex<String>,
-    file: Mutex<File>,
+    /// `None` on a read-only session (see [`open_read_only`]): nothing is
+    /// written, not even a fresh transcript.
+    file: Mutex<Option<File>>,
     last_uuid: Mutex<Option<String>>,
+    read_only: bool,
 }
 
 /// Open (or resume) a session.
@@ -79,8 +84,40 @@ pub fn open(cwd: &Path, resume_id: Option<&str>, _new_session: bool) -> Result<S
         cwd: cwd.to_path_buf(),
         project_dir,
         name: Mutex::new(name),
-        file: Mutex::new(file),
+        file: Mutex::new(Some(file)),
         last_uuid: Mutex::new(last_uuid),
+        read_only: false,
+    })
+}
+
+/// Open a session for reading only: `--dry-run` builds a request against it.
+///
+/// Same id and project directory resolution as [`open`], so a `--resume <id>`
+/// dry run reads the real transcript and sidecars, but nothing is created: no
+/// project directory, no transcript, no sidecar writes. That keeps a dry run
+/// from leaving an empty `.jsonl` in `~/.claude/projects`.
+pub fn open_read_only(cwd: &Path, resume_id: Option<&str>, _new_session: bool) -> Result<Session, SessionError> {
+    let project_dir = if let Some(root) = SESSION_ROOT.get() {
+        root.join(escape_cwd(cwd))
+    } else {
+        let home = std::env::var_os("HOME").ok_or(SessionError::NoHome)?;
+        PathBuf::from(home)
+            .join(".claude")
+            .join("projects")
+            .join(escape_cwd(cwd))
+    };
+    let id = resume_id.map_or_else(|| Uuid::new_v4().to_string(), ToString::to_string);
+    let transcript = project_dir.join(format!("{id}.jsonl"));
+    let last_uuid = last_entry_uuid(&transcript).ok().flatten();
+    let name = load_session_name(&project_dir, &id);
+    Ok(Session {
+        id,
+        cwd: cwd.to_path_buf(),
+        project_dir,
+        name: Mutex::new(name),
+        file: Mutex::new(None),
+        last_uuid: Mutex::new(last_uuid),
+        read_only: true,
     })
 }
 
@@ -412,6 +449,9 @@ impl Session {
     /// `cost` object rather than replacing them. A reader that does not know about `cost` sees
     /// exactly the file it saw before, and one that does gets the amounts per currency.
     pub fn save_tokens(&self, input: u64, output: u64, cost: &serde_json::Value) -> Result<(), SessionError> {
+        if self.read_only {
+            return Ok(());
+        }
         let path = self.project_dir.join(format!("{}.tokens.json", self.id));
         let json = serde_json::to_string(&serde_json::json!({
             "input": input,
@@ -426,6 +466,9 @@ impl Session {
     /// Persist a human-readable name for this session in a `.name`
     /// sidecar file next to the transcript.
     pub fn rename(&self, new_name: &str) -> Result<(), SessionError> {
+        if self.read_only {
+            return Ok(());
+        }
         let path = self.project_dir.join(format!("{}.name", self.id));
         std::fs::write(&path, new_name)?;
         *self.name.lock().expect("name mutex") = new_name.to_string();
@@ -454,6 +497,9 @@ impl Session {
 
     /// Remember the permission mode for this session. See [`Self::saved_gate`].
     pub fn save_gate(&self, gate: crate::tools::Gate) -> Result<(), SessionError> {
+        if self.read_only {
+            return Ok(());
+        }
         std::fs::write(gate_sidecar(&self.project_dir, &self.id), gate.as_str())?;
         Ok(())
     }
@@ -480,6 +526,9 @@ impl Session {
 
     /// Remember the model for this session. See [`Self::saved_model`].
     pub fn save_model(&self, model: &str) -> Result<(), SessionError> {
+        if self.read_only {
+            return Ok(());
+        }
         std::fs::write(model_sidecar(&self.project_dir, &self.id), model.trim())?;
         Ok(())
     }
@@ -540,7 +589,10 @@ impl Session {
     pub fn append(&self, entry: &Entry) -> Result<(), SessionError> {
         let json = serde_json::to_string(entry).expect("Entry is Serialize");
         {
-            let mut f = self.file.lock().expect("transcript mutex poisoned");
+            let mut guard = self.file.lock().expect("transcript mutex poisoned");
+            let Some(f) = guard.as_mut() else {
+                return Err(SessionError::ReadOnly);
+            };
             writeln!(f, "{json}")?;
             f.sync_all()?;
         }

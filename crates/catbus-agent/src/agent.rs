@@ -215,6 +215,17 @@ struct ActiveSession {
     history: Vec<ApiMessage>,
 }
 
+/// One built request body: the exact bytes a call posts, and the sizes
+/// `--dry-run` prints.
+///
+/// Built once so the real send and a dry run cannot disagree, and kept
+/// together so the summary is measured on the payload rather than re-derived
+/// from it.
+struct BuiltRequest {
+    payload: Vec<u8>,
+    summary: crate::dryrun::RequestSummary,
+}
+
 pub struct Agent {
     provider: Provider,
     http: reqwest::Client,
@@ -1586,14 +1597,11 @@ impl Agent {
         }
     }
 
-    /// One Messages call, routed through the relay.
+    /// Build the Anthropic Messages request body for the current history.
     ///
-    /// We send the relay token as `x-api-key` — the header the proxy's
-    /// client guard reads first — and deliberately send no `Authorization`,
-    /// no `anthropic-beta` and no `x-app`: the relay owns those, resolving
-    /// the credential and the beta flags for the upstream it picks. Sending
-    /// ours as well would either be dropped or fight the relay's choice.
-    async fn call_relay(&self, relay: &Relay) -> Result<MessagesResp, AgentError> {
+    /// Shared by [`Self::call_relay`] and [`Self::dry_run_request`], so every
+    /// byte a dry run measures is a byte the real call posts.
+    async fn build_relay_request(&self) -> Result<BuiltRequest, AgentError> {
         let active = self.active.read().await;
         let tool_specs = self.tools.specs().to_vec();
         // Both system blocks are static text, and the live state is the last
@@ -1683,12 +1691,13 @@ impl Agent {
         // transcript, or built live — and the API's answer to an empty message
         // is a 400 that ends the turn. See `cache::prune_empty_content`.
         let reshaped = cache::stabilise_shapes(&mut encoded);
-        let pruned = cache::prune_empty_content(&mut encoded);
+        let pruned = cache::prune_empty_content_report(&mut encoded);
         cache::append_env_turn(&mut encoded, &cwd, self.gate().as_str());
         let breakpoints = cache::mark_breakpoints(&mut encoded);
         log::debug!(
-            "relay request: {reshaped} messages reshaped, {pruned} empty blocks or turns pruned, \
-             {breakpoints} cache breakpoints"
+            "relay request: {reshaped} messages reshaped, {} empty blocks or turns pruned, \
+             {breakpoints} cache breakpoints",
+            pruned.changed()
         );
         // Serialised once and reused as the request body. Two reasons it is not
         // handed to `.json()`: the cache breakpoints have to be written into the
@@ -1697,6 +1706,20 @@ impl Agent {
         // twice, which for a long session is the largest object the process
         // handles.
         let payload = serde_json::to_vec(&encoded).map_err(|e| AgentError::Api(format!("encode: {e}")))?;
+        let summary = crate::dryrun::RequestSummary::from_body("relay", &encoded, payload.len(), pruned);
+        Ok(BuiltRequest { payload, summary })
+    }
+
+    /// One Messages call, routed through the relay.
+    ///
+    /// We send the relay token as `x-api-key` — the header the proxy's
+    /// client guard reads first — and deliberately send no `Authorization`,
+    /// no `anthropic-beta` and no `x-app`: the relay owns those, resolving
+    /// the credential and the beta flags for the upstream it picks. Sending
+    /// ours as well would either be dropped or fight the relay's choice.
+    async fn call_relay(&self, relay: &Relay) -> Result<MessagesResp, AgentError> {
+        let built = self.build_relay_request().await?;
+        let payload = built.payload;
         let payload_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
         // Published after every mutation of `encoded` (state turn and breakpoints
         // both add bytes), or the figure would be short. Cleared by the guard on
@@ -1747,11 +1770,10 @@ impl Agent {
         .await
     }
 
-    /// Same turn, different wire: translate our Anthropic-shaped
-    /// history into an `OpenAI` chat-completions request against the
-    /// configured endpoint, and fold the response back into
-    /// `MessagesResp`. No OAuth dance — the API token is static.
-    async fn call_openai_compat(&self, cfg: &crate::openai::Config) -> Result<MessagesResp, AgentError> {
+    /// Build the `OpenAI` chat-completions body for the current history.
+    ///
+    /// Shared by [`Self::call_openai_compat`] and [`Self::dry_run_request`].
+    async fn build_openai_request(&self, cfg: &crate::openai::Config) -> Result<BuiltRequest, AgentError> {
         let active = self.active.read().await;
         // Static only. The live state is *not* appended here: this wire has one
         // system string rather than a list, so putting the state in it would
@@ -1786,11 +1808,32 @@ impl Agent {
             cfg.reasoning_effort.as_deref(),
         );
         drop(active);
+        let payload = serde_json::to_vec(&body).map_err(|e| AgentError::Api(format!("encode: {e}")))?;
+        let summary = crate::dryrun::RequestSummary::from_body(
+            "openai",
+            &body,
+            payload.len(),
+            // This wire has no anti-400 pruning pass; the history goes out as
+            // the relay builder left it.
+            cache::PruneReport::default(),
+        );
+        Ok(BuiltRequest { payload, summary })
+    }
+
+    /// Same turn, different wire: translate our Anthropic-shaped
+    /// history into an `OpenAI` chat-completions request against the
+    /// configured endpoint, and fold the response back into
+    /// `MessagesResp`. No OAuth dance — the API token is static.
+    async fn call_openai_compat(&self, cfg: &crate::openai::Config) -> Result<MessagesResp, AgentError> {
+        let built = self.build_openai_request(cfg).await?;
         let resp = self
             .http
             .post(&cfg.chat_url)
             .bearer_auth(&cfg.token)
-            .json(&body)
+            // `.body()` rather than `.json()` because the bytes are already
+            // serialised; the header matches what `.json()` would set.
+            .header("content-type", "application/json")
+            .body(built.payload)
             .send()
             .await
             .map_err(|e| AgentError::Http(e.to_string()))?;
@@ -1804,6 +1847,26 @@ impl Agent {
             .await
             .map_err(|e| AgentError::Http(format!("decode: {e}")))?;
         Ok(crate::openai::into_messages_resp(raw))
+    }
+
+    /// Build the request the next turn would send and describe its shape,
+    /// without recording the prompt or touching the network.
+    ///
+    /// Go through the same builders the live calls use, so the summary cannot
+    /// disagree with what would be posted. `--dry-run` is the only caller.
+    pub async fn dry_run_request(&self, prompt: Option<&str>) -> Result<crate::dryrun::RequestSummary, AgentError> {
+        if let Some(text) = prompt {
+            let mut active = self.active.write().await;
+            active.history.push(ApiMessage {
+                role: "user".into(),
+                content: ApiContent::Plain(text.to_owned()),
+            });
+        }
+        let built = match &self.provider {
+            Provider::Relay(_) => self.build_relay_request().await?,
+            Provider::OpenAiCompat(cfg) => self.build_openai_request(cfg).await?,
+        };
+        Ok(built.summary)
     }
 }
 
@@ -2969,5 +3032,66 @@ mod tests {
         // two components rather than echoing its own separator back.
         assert_eq!(short_path("a/b/"), "a/b");
         assert_eq!(short_path("a/b/c/"), "b/c");
+    }
+
+    /// A dry run reports the bytes the real builder produces: same code, same
+    /// body, and the printed lines carry the sizes measured on that body.
+    #[tokio::test]
+    async fn a_dry_run_reports_the_bytes_the_real_builder_produces() {
+        let dir = std::env::temp_dir().join(format!("catbus-dry-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let session = crate::session::open_read_only(&dir, None, true).expect("read-only session");
+        let agent = Agent::new(Provider::Relay(Relay::new("http://127.0.0.1:9", "test-token")), session);
+
+        let summary = agent
+            .dry_run_request(Some("hello there"))
+            .await
+            .expect("the request builds");
+        let lines = summary.lines();
+        assert!(lines[0].starts_with("dry run: relay wire"), "{lines:?}");
+        assert!(
+            lines[1].starts_with("system: ") && lines[1].ends_with("blocks"),
+            "relay system goes as blocks: {lines:?}"
+        );
+        assert!(
+            lines[2].starts_with("tools: ") && lines[2].ends_with("bytes"),
+            "{lines:?}"
+        );
+        // One user turn plus the environment turn `append_env_turn` adds.
+        assert_eq!(lines[3], "messages: 2");
+        assert!(
+            lines[4].starts_with("body: ") && lines[4].ends_with(" bytes"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[5], "dry run: nothing sent");
+
+        // The very builder the live call uses, on the same history.
+        let built = agent.build_relay_request().await.expect("real builder");
+        assert_eq!(
+            summary.body_bytes,
+            built.payload.len(),
+            "the dry run measured the payload the real call would post"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&built.payload).expect("json body");
+        assert_eq!(summary.messages, body["messages"].as_array().map_or(0, Vec::len));
+        assert_eq!(summary.tools, body["tools"].as_array().map_or(0, Vec::len));
+        // Nothing was recorded: a read-only session refuses to append and
+        // leaves no transcript behind in the project directory.
+        let (session, entry) = {
+            let active = agent.active.read().await;
+            (
+                active.session.clone(),
+                crate::session::user_text(&active.session, "x".to_owned()),
+            )
+        };
+        assert!(matches!(
+            session.append(&entry),
+            Err(crate::session::SessionError::ReadOnly)
+        ));
+        assert!(
+            !session.project_dir.join(format!("{}.jsonl", session.id)).exists(),
+            "a dry run must not create a transcript"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

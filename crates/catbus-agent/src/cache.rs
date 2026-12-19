@@ -130,39 +130,142 @@ const NO_OUTPUT: &str = "(no output)";
 /// for, so nothing else is.
 ///
 /// Returns how many blocks and turns were removed or replaced.
+#[cfg(test)]
 pub fn prune_empty_content(body: &mut Value) -> usize {
+    prune_empty_content_report(body).changed()
+}
+
+/// What [`prune_empty_content_report`] removed or filled in, by shape.
+///
+/// A `--dry-run` prints this before a real call could spend a round trip
+/// discovering that the anti-400 net took turns out of the history.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PruneReport {
+    /// Empty `text` blocks removed.
+    pub empty_text_blocks: usize,
+    /// Empty `thinking` blocks (signature with no text) removed.
+    pub empty_thinking_blocks: usize,
+    /// Empty `tool_result` blocks removed.
+    pub empty_tool_result_blocks: usize,
+    /// Empty `tool_result`s filled with `(no output)` so the `tool_use` above
+    /// stays answered.
+    pub filled_tool_results: usize,
+    /// Turns dropped because every block they held was `thinking`.
+    pub thinking_turns: usize,
+    /// Other turns dropped because nothing was left in them.
+    pub emptied_turns: usize,
+}
+
+impl PruneReport {
+    /// How many blocks and turns [`prune_empty_content_report`] removed or
+    /// replaced — the count `prune_empty_content` has always returned.
+    #[must_use]
+    pub const fn changed(&self) -> usize {
+        self.empty_text_blocks
+            + self.empty_thinking_blocks
+            + self.empty_tool_result_blocks
+            + self.filled_tool_results
+            // A thinking-only turn is cleared (one change) and dropped (a
+            // second), the way the loop has always counted it.
+            + self.thinking_turns * 2
+            + self.emptied_turns
+    }
+
+    /// How many blocks and turns did not make it into the body.
+    #[must_use]
+    pub const fn removed(&self) -> usize {
+        self.empty_text_blocks
+            + self.empty_thinking_blocks
+            + self.empty_tool_result_blocks
+            + self.thinking_turns
+            + self.emptied_turns
+    }
+
+    /// One readable phrase naming what was dropped, or `None` when nothing
+    /// was.
+    #[must_use]
+    pub fn describe_removed(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        let mut push = |n: usize, one: &str, many: &str| {
+            if n > 0 {
+                parts.push(format!("{n} {}", if n == 1 { one } else { many }));
+            }
+        };
+        push(
+            self.empty_thinking_blocks,
+            "empty thinking block",
+            "empty thinking blocks",
+        );
+        push(self.empty_text_blocks, "empty text block", "empty text blocks");
+        push(self.empty_tool_result_blocks, "empty tool result", "empty tool results");
+        push(self.thinking_turns, "thinking-only turn", "thinking-only turns");
+        push(self.emptied_turns, "empty turn", "empty turns");
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    /// One readable phrase for the `tool_result`s filled in, or `None` when
+    /// none were.
+    #[must_use]
+    pub fn describe_filled(&self) -> Option<String> {
+        let n = self.filled_tool_results;
+        (n > 0).then(|| {
+            format!(
+                "{n} empty tool {} filled with {NO_OUTPUT}",
+                if n == 1 { "result" } else { "results" }
+            )
+        })
+    }
+}
+
+/// The work behind [`prune_empty_content`] and [`prune_empty_content_report`],
+/// keeping the tally of what went.
+pub fn prune_empty_content_report(body: &mut Value) -> PruneReport {
+    let mut report = PruneReport::default();
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
-        return 0;
+        return report;
     };
-    let mut changed = 0;
     let mut kept = Vec::with_capacity(messages.len());
     for mut message in messages.drain(..) {
+        let mut thinking_only = false;
         if let Some(Value::Array(blocks)) = message.get_mut("content") {
             for block in blocks.iter_mut() {
                 if block["type"] == "tool_result" && empty_block(block) {
                     block["content"] = Value::String(NO_OUTPUT.to_owned());
-                    changed += 1;
+                    report.filled_tool_results += 1;
                 }
             }
-            let before = blocks.len();
-            blocks.retain(|block| !empty_block(block));
-            changed += before - blocks.len();
+            blocks.retain(|block| {
+                let empty = empty_block(block);
+                if empty {
+                    match block["type"].as_str() {
+                        Some("text") => report.empty_text_blocks += 1,
+                        Some("thinking") => report.empty_thinking_blocks += 1,
+                        Some("tool_result") => report.empty_tool_result_blocks += 1,
+                        _ => {}
+                    }
+                }
+                !empty
+            });
             // Deliberation on its own is not a turn. Cleared rather than removed
             // here so the check below drops the message in one place, counting it
             // the same way an emptied turn is counted.
             if only_deliberation(blocks) {
                 blocks.clear();
-                changed += 1;
+                thinking_only = true;
             }
         }
         if message.get("content").is_none_or(empty_content) {
-            changed += 1;
+            if thinking_only {
+                report.thinking_turns += 1;
+            } else {
+                report.emptied_turns += 1;
+            }
             continue;
         }
         kept.push(message);
     }
     *messages = kept;
-    changed
+    report
 }
 
 /// Whether a message holds nothing but the model's own deliberation.
@@ -666,6 +769,40 @@ mod tests {
         assert!(
             !serde_json::to_string(messages).unwrap().contains("weigh the options"),
             "the deliberation itself must be gone, not merely emptied"
+        );
+    }
+
+    /// The report behind the count names each shape, so a dry run can say what
+    /// the anti-400 net took out and what it filled in.
+    #[test]
+    fn the_prune_report_names_what_was_taken_out() {
+        let mut b = body(&json!([
+            { "role": "user", "content": [{ "type": "text", "text": "go" }] },
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "", "signature": "sig" }
+            ]},
+            { "role": "assistant", "content": [
+                { "type": "thinking", "thinking": "full thought", "signature": "sig" }
+            ]},
+            { "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "t1", "content": "" }
+            ]},
+        ]));
+
+        let report = prune_empty_content_report(&mut b);
+        assert_eq!(report.empty_thinking_blocks, 1);
+        assert_eq!(report.emptied_turns, 1);
+        assert_eq!(report.thinking_turns, 1);
+        assert_eq!(report.filled_tool_results, 1);
+        assert_eq!(report.removed(), 3);
+        assert_eq!(report.changed(), 5, "the count prune_empty_content returns");
+        assert_eq!(
+            report.describe_removed().as_deref(),
+            Some("1 empty thinking block, 1 thinking-only turn, 1 empty turn")
+        );
+        assert_eq!(
+            report.describe_filled().as_deref(),
+            Some("1 empty tool result filled with (no output)")
         );
     }
 
