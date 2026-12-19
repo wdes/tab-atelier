@@ -83,7 +83,7 @@ Always pass `-p` — a bare `cargo deb` in this workspace can package the wrong 
 | Path | Permission | Contents |
 |---|---|---|
 | `/usr/bin/catbus-agent` | `0755` | The agent runner (what the "Switch to catbus" tab menu resolves on `PATH`) |
-| `/usr/share/doc/catbus-agent/` | `0644` | `README.md`, `config-guide.md`, `catbus-headless.md`, `tools.json` (example `--tools-config`), `copyright` |
+| `/usr/share/doc/catbus-agent/` | `0644` | `README.md`, `config-guide.md`, `catbus-cache.md`, `catbus-headless.md`, `tools.json` (example `--tools-config`), `copyright` |
 
 Both app packages depend on it and neither ships the binary. It declares `Replaces` and `Breaks` on the app versions that used to own `/usr/bin/catbus-agent`, so an in-place upgrade is one `apt` transaction. No service unit: the agent is a per-tab foreground process, spawned by a tab or by the headless daemon.
 

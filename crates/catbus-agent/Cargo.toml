@@ -38,6 +38,7 @@ assets = [
     ["target/release/catbus-agent", "/usr/bin/", "755"],
     ["README.md", "/usr/share/doc/catbus-agent/", "644"],
     ["../../docs/config-guide.md", "/usr/share/doc/catbus-agent/", "644"],
+    ["../../docs/catbus-cache.md", "/usr/share/doc/catbus-agent/", "644"],
     ["../../docs/catbus-headless.md", "/usr/share/doc/catbus-agent/", "644"],
     ["examples/tools.json", "/usr/share/doc/catbus-agent/", "644"],
 ]

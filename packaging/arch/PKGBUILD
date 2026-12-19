@@ -85,6 +85,8 @@ package_catbus-agent() {
     "$pkgdir/usr/share/doc/catbus-agent/README.md"
   install -Dm644 docs/config-guide.md \
     "$pkgdir/usr/share/doc/catbus-agent/config-guide.md"
+  install -Dm644 docs/catbus-cache.md \
+    "$pkgdir/usr/share/doc/catbus-agent/catbus-cache.md"
   install -Dm644 docs/catbus-headless.md \
     "$pkgdir/usr/share/doc/catbus-agent/catbus-headless.md"
   install -Dm644 crates/catbus-agent/examples/tools.json \

@@ -228,6 +228,11 @@ Two things follow from that, and both are easy to get wrong:
   when the last message is a rebuilt env turn would cache the stable history
   behind a block that changes every request.
 
+A prompt author can also place a breakpoint by hand: a `<!-- cache -->` marker
+in an identity file, a brief or a prompt splits the text block there and marks
+everything before it. See `docs/catbus-cache.md` for the shared four-breakpoint
+budget and how `--dry-run` shows the resulting block count.
+
 ## Configuration
 
 | flag | env | meaning |

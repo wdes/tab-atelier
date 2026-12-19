@@ -75,9 +75,17 @@ fn the_agent_package_declares_what_it_needs() {
         "[\"target/release/catbus-agent\", \"/usr/bin/\", \"755\"]",
         "depends = \"$auto, libgcc-s1\"",
         "replaces = \"tab-atelier, tab-atelier-headless\"",
+        "docs/catbus-cache.md",
         "examples/tools.json",
     ] {
         assert!(agent.contains(needle), "agent manifest is missing {needle}");
+    }
+    // The Arch packages ship the same documents as the deb.
+    for pkgbuild in ["packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.git"] {
+        assert!(
+            read(pkgbuild).contains("docs/catbus-cache.md"),
+            "{pkgbuild} does not install the cache document"
+        );
     }
     // It owns a binary, not a service.
     assert!(!agent.contains("systemd-units"));
