@@ -81,6 +81,28 @@ are *found*, so one that is absent is not a statement and the search carries on.
 that exists but has a blank body is a statement — it silences the identity, and being nearer
 it silences the ones behind it too, which is how a directory turns off a prompt it inherits.
 
+### Cache separators
+
+A prompt author can decide where the cached prefix ends by writing a `<!-- cache -->`
+marker in any text the agent sends as a prompt: an identity file, a brief, or a prompt
+given to `catbus-agent`. The marker splits the text block it sits in, disappears from
+what the model sees, and places a cache breakpoint there, so everything before the
+separator is written to the provider's cache once and read back at the cache rate on the
+next turn.
+
+    ---
+    AllowedTools: Read, FileTree
+    ---
+    You are Tabby, a PHP and VueJS master.
+    <!-- cache -->
+    The project layout is described in docs/architecture.md.
+
+The marker is an HTML comment so it stays invisible wherever the markdown is rendered. A
+request may carry four breakpoints in total; separators are placed first and the agent's
+automatic placements (the last two system blocks and the last real turn) fill only what is
+left. On an OpenAI-compatible endpoint, which has no cache breakpoint field, the marker is
+stripped and caching stays with the endpoint's own prefix cache.
+
 ### Limiting which hosts SSH may reach
 
 `AllowedHosts` does the same job for the `SSH` tool — where it may connect, rather than what may

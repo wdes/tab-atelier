@@ -1691,12 +1691,15 @@ impl Agent {
         // transcript, or built live — and the API's answer to an empty message
         // is a 400 that ends the turn. See `cache::prune_empty_content`.
         let reshaped = cache::stabilise_shapes(&mut encoded);
+        // Author-placed `<!-- cache -->` separators first: they spend the same
+        // four-breakpoint budget that `mark_breakpoints` fills afterwards.
+        let separators = cache::apply_cache_separators(&mut encoded);
         let pruned = cache::prune_empty_content_report(&mut encoded);
         cache::append_env_turn(&mut encoded, &cwd, self.gate().as_str());
         let breakpoints = cache::mark_breakpoints(&mut encoded);
         log::debug!(
             "relay request: {reshaped} messages reshaped, {} empty blocks or turns pruned, \
-             {breakpoints} cache breakpoints",
+             {separators} user cache separators, {breakpoints} cache breakpoints",
             pruned.changed()
         );
         // Serialised once and reused as the request body. Two reasons it is not

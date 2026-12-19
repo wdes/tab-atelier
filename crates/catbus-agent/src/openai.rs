@@ -122,8 +122,9 @@ pub fn build_request(
     history: &[ApiMessage],
     reasoning_effort: Option<&str>,
 ) -> Value {
+    let system = crate::cache::without_separators(system);
     let mut messages = Vec::with_capacity(history.len() + 2);
-    messages.push(json!({ "role": "system", "content": system }));
+    messages.push(json!({ "role": "system", "content": system.as_ref() }));
     for msg in history {
         convert_message(msg, &mut messages);
     }
@@ -164,7 +165,10 @@ fn tool_to_openai(spec: &Value) -> Value {
 
 fn convert_message(msg: &ApiMessage, out: &mut Vec<Value>) {
     match (msg.role.as_str(), &msg.content) {
-        ("user", ApiContent::Plain(text)) => out.push(json!({ "role": "user", "content": text })),
+        ("user", ApiContent::Plain(text)) => out.push(json!({
+            "role": "user",
+            "content": crate::cache::without_separators(text),
+        })),
         ("user", ApiContent::Blocks(blocks)) => {
             // tool_result blocks become individual `tool` messages and
             // must directly follow the assistant turn that carried the
@@ -178,9 +182,11 @@ fn convert_message(msg: &ApiMessage, out: &mut Vec<Value>) {
                     } => out.push(json!({
                         "role": "tool",
                         "tool_call_id": tool_use_id,
-                        "content": content,
+                        "content": crate::cache::without_separators(content),
                     })),
-                    Block::Text { text: t } => append_line(&mut text, t),
+                    Block::Text { text: t } => {
+                        append_line(&mut text, &crate::cache::without_separators(t));
+                    }
                     // Tool-use on a *user* turn does not occur, and reasoning
                     // has no place in the OpenAI wire format — dropping both is
                     // the only faithful translation.
@@ -191,13 +197,18 @@ fn convert_message(msg: &ApiMessage, out: &mut Vec<Value>) {
                 out.push(json!({ "role": "user", "content": text }));
             }
         }
-        ("assistant", ApiContent::Plain(text)) => out.push(json!({ "role": "assistant", "content": text })),
+        ("assistant", ApiContent::Plain(text)) => out.push(json!({
+            "role": "assistant",
+            "content": crate::cache::without_separators(text),
+        })),
         ("assistant", ApiContent::Blocks(blocks)) => {
             let mut text = String::new();
             let mut tool_calls: Vec<Value> = Vec::new();
             for block in blocks {
                 match block {
-                    Block::Text { text: t } => append_line(&mut text, t),
+                    Block::Text { text: t } => {
+                        append_line(&mut text, &crate::cache::without_separators(t));
+                    }
                     Block::ToolUse { id, name, input } => tool_calls.push(json!({
                         "id": id,
                         "type": "function",

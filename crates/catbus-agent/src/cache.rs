@@ -16,20 +16,33 @@
 //! breakpoints, and they want to sit at positions that stop moving, because a
 //! breakpoint whose surrounding bytes change every turn caches nothing.
 //!
-//! So the three used here are, in order:
+//! So the marks placed automatically are, in order:
 //!
-//! 1. the last `system` block — both blocks are static text now, so this
+//! 1. the last two `system` blocks — both are static text now, so this
 //!    prefix is written once per session and read for the rest of it;
-//! 2. the last tool definition — the tool array is resolved once at startup
-//!    and never recomputed, so this prefix is stable for the same reason;
-//! 3. the last **real** conversation turn, not the synthetic tail this module
+//! 2. the last **real** conversation turn, not the synthetic tail this module
 //!    appends after it ([`ENV_MARKER`]).
 //!
-//! The third is the one that has to be right. Marking the final message
+//! The second is the one that has to be right. Marking the final message
 //! instead would put the breakpoint on the env turn, which is rebuilt every
 //! request with a fresh gate and cwd — so the cached prefix would end one
 //! message *before* the stable history and every turn would cache the part
 //! that never changes while re-reading the part that does.
+//!
+//! # Cache separators a prompt can place
+//!
+//! A prompt author who knows where their text stops being stable can place a
+//! separator by hand: a `<!-- cache -->` marker ([`CACHE_SEPARATOR`]) in any
+//! text block of the request — an identity file, a brief, or the prompt
+//! itself. [`apply_cache_separators`] splits that text at the marker, strips
+//! the marker, and marks the block that ends at it, so everything before the
+//! separator is cached and read back on the next turn. The marker is an HTML
+//! comment, so it is invisible where the markdown is rendered.
+//!
+//! Separators spend the same four-breakpoint budget as the automatic marks
+//! and are placed first: whatever budget is left over is filled by
+//! [`mark_breakpoints`], so a body never carries more than
+//! [`MAX_BREAKPOINTS`] of either kind.
 //!
 //! # Why the live state moved out of `system`
 //!
@@ -55,6 +68,14 @@ pub const MAX_BREAKPOINTS: usize = 4;
 /// so tests can find it without depending on its position.
 pub const ENV_MARKER: &str = "<env ";
 
+/// The marker a prompt author writes to place a cache breakpoint by hand.
+///
+/// An HTML comment so it is invisible where the markdown renders. Written in
+/// an identity file, a brief, or any prompt text block: the text before the
+/// marker becomes the cached prefix and the marker itself is removed from
+/// what the model sees. See [`apply_cache_separators`].
+pub const CACHE_SEPARATOR: &str = "<!-- cache -->";
+
 /// The cache marker, as the API wants it.
 fn marker() -> Value {
     serde_json::json!({ "type": "ephemeral" })
@@ -64,12 +85,161 @@ fn marker() -> Value {
 ///
 /// Returns whether it marked anything, so a caller counting breakpoints is
 /// counting what was actually written rather than what it intended to write.
+/// A block that already carries a mark (a user separator placed it) is left
+/// alone and reports `false`: overwriting it would waste budget and could
+/// double-count the breakpoint.
 fn mark(block: &mut Value) -> bool {
-    if !block.is_object() {
+    if !block.is_object() || block.get("cache_control").is_some() {
         return false;
     }
     block["cache_control"] = marker();
     true
+}
+
+/// How many blocks anywhere in `body` already carry a `cache_control` mark.
+fn count_marks(body: &Value) -> usize {
+    let in_array = |value: Option<&Value>| {
+        value.and_then(Value::as_array).map_or(0, |blocks| {
+            blocks
+                .iter()
+                .filter(|block| block.get("cache_control").is_some())
+                .count()
+        })
+    };
+    let mut total = in_array(body.get("system")) + in_array(body.get("tools"));
+    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+        for message in messages {
+            total += in_array(message.get("content"));
+        }
+    }
+    total
+}
+
+/// Turn the author's [`CACHE_SEPARATOR`] markers into cache breakpoints.
+///
+/// Each text block — every `system` block and every text block in the message
+/// history — is split at its markers: the text before a marker becomes its
+/// own block carrying `cache_control`, the marker line is removed, and the
+/// text after continues in a fresh block. A block with no marker is left
+/// byte-for-byte alone, so an ordinary prompt is unaffected.
+///
+/// The marks spend the same four-breakpoint budget as [`mark_breakpoints`],
+/// which runs after this and fills only what is left. A marker past the
+/// budget is still stripped from the text but places no breakpoint.
+///
+/// Run after [`stabilise_shapes`] so message contents are arrays of blocks.
+/// Returns the number of breakpoints placed.
+pub fn apply_cache_separators(body: &mut Value) -> usize {
+    let mut budget = MAX_BREAKPOINTS.saturating_sub(count_marks(body));
+    let mut placed = 0;
+
+    if let Some(system) = body.get_mut("system").and_then(Value::as_array_mut) {
+        let mut out = Vec::with_capacity(system.len());
+        for block in system.drain(..) {
+            out.extend(split_text_block(&block, &mut budget, &mut placed));
+        }
+        *system = out;
+    }
+
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        for message in messages.iter_mut() {
+            let Some(content) = message.get_mut("content") else {
+                continue;
+            };
+            if let Value::String(text) = content {
+                if !text.contains(CACHE_SEPARATOR) {
+                    // No marker: leave the scalar content shape as it was.
+                    continue;
+                }
+                let block = serde_json::json!({ "type": "text", "text": text });
+                let pieces = split_text_block(&block, &mut budget, &mut placed);
+                *content = Value::Array(pieces);
+                continue;
+            }
+            let Some(blocks) = content.as_array_mut() else {
+                continue;
+            };
+            let mut out = Vec::with_capacity(blocks.len());
+            for block in blocks.drain(..) {
+                out.extend(split_text_block(&block, &mut budget, &mut placed));
+            }
+            *blocks = out;
+        }
+    }
+
+    placed
+}
+
+/// Split one block at any [`CACHE_SEPARATOR`] markers it contains.
+///
+/// A block with no marker comes back untouched as a single element. A marker
+/// with nothing but whitespace before it is dropped without a breakpoint:
+/// there is no text there to cache. `budget` is decremented per breakpoint
+/// placed; markers past it are still removed from the text.
+fn split_text_block(block: &Value, budget: &mut usize, placed: &mut usize) -> Vec<Value> {
+    let text = block.get("text").and_then(Value::as_str);
+    let is_text = block.get("type").and_then(Value::as_str) == Some("text");
+    let Some(original) = text.filter(|text| is_text && text.contains(CACHE_SEPARATOR)) else {
+        return vec![block.clone()];
+    };
+
+    let mut out = Vec::new();
+    let mut rest = original;
+    loop {
+        let Some((before, after)) = rest.split_once(CACHE_SEPARATOR) else {
+            let tail = rest.trim_end();
+            if !tail.is_empty() {
+                let mut piece = block.clone();
+                piece["text"] = Value::String(tail.to_owned());
+                if let Some(object) = piece.as_object_mut() {
+                    object.remove("cache_control");
+                }
+                out.push(piece);
+            }
+            break;
+        };
+        let before = before.trim_end();
+        if !before.is_empty() {
+            let mut piece = block.clone();
+            piece["text"] = Value::String(before.to_owned());
+            if let Some(object) = piece.as_object_mut() {
+                object.remove("cache_control");
+                if *budget > 0 {
+                    object.insert("cache_control".into(), marker());
+                    *budget -= 1;
+                    *placed += 1;
+                }
+            }
+            out.push(piece);
+        }
+        rest = after.trim_start();
+    }
+    if out.is_empty() {
+        // The block held nothing but separators (or whitespace around one):
+        // the marker is gone and the block with it, rather than an empty text
+        // block the API would refuse.
+        return Vec::new();
+    }
+    out
+}
+
+/// Remove every [`CACHE_SEPARATOR`] marker from plain text.
+///
+/// For the `OpenAI`-compatible wire, which has no `cache_control`: the marker
+/// is harness syntax, not something the model should read. Borrowed unchanged
+/// when the text holds no marker, so the common path allocates nothing.
+#[must_use]
+pub fn without_separators(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(CACHE_SEPARATOR) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(
+        text.split(CACHE_SEPARATOR)
+            .map(str::trim)
+            .filter(|piece| !piece.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// Give every message the same content shape, so a turn does not change form
@@ -342,27 +512,39 @@ fn is_env_turn(message: &Value) -> bool {
 
 /// Mark the cacheable prefixes on a request body, in place.
 ///
-/// Returns the number of breakpoints written, which is at most
-/// [`MAX_BREAKPOINTS`] and may be fewer on a short conversation.
+/// Automatic placement fills only what the author's separators
+/// ([`apply_cache_separators`]) left in the [`MAX_BREAKPOINTS`] budget, and
+/// skips blocks already marked, so a body never carries more breakpoints than
+/// the provider accepts.
+///
+/// Returns the number of breakpoints on the body after marking (separators
+/// included), which is at most [`MAX_BREAKPOINTS`] and may be fewer on a short
+/// conversation.
 pub fn mark_breakpoints(body: &mut Value) -> usize {
-    let mut marked = 0;
+    let already = count_marks(body);
+    let mut budget = MAX_BREAKPOINTS.saturating_sub(already);
 
     // The last two system blocks — the captured placement. Two rather than one
     // because the first is the identity prefix and the second the instructions:
     // marking both means a change to either cannot discard the cached other.
     let system_len = body.get("system").and_then(Value::as_array).map_or(0, Vec::len);
     for index in (0..system_len).rev().take(2) {
+        if budget == 0 {
+            break;
+        }
         if body
             .get_mut("system")
             .and_then(Value::as_array_mut)
             .and_then(|a| a.get_mut(index))
             .is_some_and(mark)
         {
-            marked += 1;
+            budget -= 1;
         }
     }
 
-    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+    if budget > 0
+        && let Some(messages) = body.get("messages").and_then(Value::as_array)
+    {
         // The last real turn, skipping the env tail this module appends. If
         // the last message is not an env turn, it is the real one.
         let last = messages.len().saturating_sub(1);
@@ -371,17 +553,15 @@ pub fn mark_breakpoints(body: &mut Value) -> usize {
         } else {
             Some(last)
         };
-        if let Some(index) = target
-            && last_block_of(body, index).is_some_and(mark)
-        {
-            marked += 1;
+        if let Some(index) = target {
+            let _ = last_block_of(body, index).is_some_and(mark);
         }
     }
 
-    // Two system marks and one message mark, which is what the captured
-    // requests use. The budget is checked rather than assumed: going over is an
-    // API error rather than a truncation, so a future change that adds a fourth
-    // position should fail here rather than in production.
+    let marked = count_marks(body);
+    // The budget is checked rather than assumed: going over is an API error
+    // rather than a truncation, so a future change that adds another position
+    // should fail here rather than in production.
     debug_assert!(
         marked <= MAX_BREAKPOINTS,
         "marked {marked} breakpoints, and the provider accepts only {MAX_BREAKPOINTS}"
@@ -832,5 +1012,101 @@ mod tests {
     fn a_body_without_messages_is_untouched() {
         let mut b = json!({ "system": [{ "type": "text", "text": "s" }] });
         assert_eq!(prune_empty_content(&mut b), 0);
+    }
+
+    /// A `<!-- cache -->` marker in a system block splits it and marks the text
+    /// before the marker, so the author decides where the cached prefix ends.
+    #[test]
+    fn a_separator_splits_a_system_block_and_marks_what_precedes_it() {
+        let mut b = json!({
+            "system": [{ "type": "text", "text": "stable rules\n<!-- cache -->\nlive rules" }],
+            "tools": [],
+            "messages": [{ "role": "user", "content": [{ "type": "text", "text": "hi" }] }],
+        });
+        assert_eq!(apply_cache_separators(&mut b), 1);
+
+        let system = b["system"].as_array().expect("system");
+        assert_eq!(system.len(), 2, "the block split at the marker");
+        assert_eq!(system[0]["text"], "stable rules");
+        assert!(system[0]["cache_control"].is_object());
+        assert_eq!(system[1]["text"], "live rules");
+        assert!(system[1]["cache_control"].is_null());
+        assert!(!serde_json::to_string(&b).unwrap().contains("<!-- cache -->"));
+    }
+
+    /// The same marker in prompt text splits the message's text block and
+    /// marks the staged prefix.
+    #[test]
+    fn a_separator_in_prompt_text_marks_the_staged_prefix() {
+        let mut b = body(&json!([
+            { "role": "user", "content": [
+                { "type": "text", "text": "big fixed context\n<!-- cache -->\nthe question" }
+            ]},
+        ]));
+        assert_eq!(apply_cache_separators(&mut b), 1);
+        let content = b["messages"][0]["content"].as_array().expect("blocks");
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["text"], "big fixed context");
+        assert!(content[0]["cache_control"].is_object());
+        assert_eq!(content[1]["text"], "the question");
+        assert!(content[1]["cache_control"].is_null());
+    }
+
+    /// Separators spend the provider's four-breakpoint budget: the automatic
+    /// placement only fills what is left and the body never exceeds the limit.
+    #[test]
+    fn separators_and_automatic_marks_share_one_budget() {
+        let mut b = body(&json!([
+            { "role": "user", "content": "one <!-- cache --> two <!-- cache --> three" },
+        ]));
+        stabilise_shapes(&mut b);
+        assert_eq!(apply_cache_separators(&mut b), 2);
+        assert_eq!(mark_breakpoints(&mut b), MAX_BREAKPOINTS);
+        let (system, tools, messages) = marks(&b);
+        assert_eq!(system + tools + messages, MAX_BREAKPOINTS);
+
+        // Four separators leave nothing for the automatic places.
+        let mut b = json!({
+            "system": [{ "type": "text", "text": "a <!-- cache --> b <!-- cache --> c" }],
+            "tools": [],
+            "messages": [{ "role": "user", "content": [
+                { "type": "text", "text": "d <!-- cache --> e <!-- cache --> f <!-- cache --> g" }
+            ]}],
+        });
+        assert_eq!(apply_cache_separators(&mut b), 4);
+        assert_eq!(mark_breakpoints(&mut b), MAX_BREAKPOINTS);
+    }
+
+    /// A marker with nothing before it (or a block made only of markers) is
+    /// removed without placing a breakpoint or leaving an empty block.
+    #[test]
+    fn an_empty_separator_leaves_no_empty_block() {
+        let mut b = body(&json!([{ "role": "user", "content": "<!-- cache -->" }]));
+        assert_eq!(apply_cache_separators(&mut b), 0);
+        assert_eq!(b["messages"][0]["content"].as_array().map(Vec::len), Some(0));
+
+        // A lone marker in the system text drops the block entirely.
+        let mut b = json!({
+            "system": [{ "type": "text", "text": "<!-- cache -->" }],
+            "tools": [],
+            "messages": [],
+        });
+        assert_eq!(apply_cache_separators(&mut b), 0);
+        assert!(b["system"].as_array().is_some_and(Vec::is_empty));
+
+        // A marker at the very start is stripped and the text after it stays.
+        let mut b = body(&json!([{ "role": "user", "content": "<!-- cache -->\nhello" }]));
+        assert_eq!(apply_cache_separators(&mut b), 0);
+        assert_eq!(b["messages"][0]["content"][0]["text"], "hello");
+        assert!(!serde_json::to_string(&b).unwrap().contains("<!-- cache -->"));
+    }
+
+    /// The OpenAI-compatible wire has no `cache_control`: the marker is still
+    /// stripped so the model never reads harness syntax.
+    #[test]
+    fn separators_are_stripped_for_a_wire_without_markers() {
+        let plain = "no marker here";
+        assert!(matches!(without_separators(plain), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(without_separators("a\n<!-- cache -->\nb"), "a\nb");
     }
 }
