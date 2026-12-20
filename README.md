@@ -357,7 +357,7 @@ The connection is allowed through (Phase 2 uses `disable_verification` on the wi
 
 ## Anthropic API relay
 
-Run **Claude Code + tab-atelier locally**, but have every Claude → Anthropic API call travel through **another tab-atelier** (a remote `tab-atelier-headless`), where `tab-atelier-proxy` makes the real outbound call to its configured provider with its own key. The local machine never holds an upstream credential and doesn't need to reach the provider — only the proxy host does.
+Run **Claude Code + tab-atelier locally**, but have every Claude -> Anthropic API call travel through **another tab-atelier** (a remote `tab-atelier-headless`), where `tab-atelier-proxy` makes the real outbound call to its configured provider with its own key. The local machine never holds an upstream credential and doesn't need to reach the provider — only the proxy host does.
 
 When relay mode is on, `claude`, `catbus-agent` and `codex` are spawned with:
 

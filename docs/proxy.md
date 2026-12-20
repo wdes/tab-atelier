@@ -61,11 +61,11 @@ runs as a Debian service and everything (accounts, keys, providers) is
 configured in the web interface. Provider credentials are key files written from
 that UI; the process environment never determines provider wiring.
 
-The admin token is generated in `/var/lib/tab-atelier-proxy/admin.token` on
-first start and printed in the journal:
+The admin token is generated in the config directory's `admin.token` on first
+start and printed in the journal:
 
 ```sh
-sudo cat /var/lib/tab-atelier-proxy/admin.token
+sudo cat <config-dir>/admin.token
 ```
 
 ## Accounts
@@ -135,7 +135,7 @@ Providers live in `providers.json` beside the accounts, written on first run:
     {
       "id": "deepseek",
       "base_url": "https://api.deepseek.com/anthropic",
-      "auth": {"kind": "api_key_file", "path": "/var/lib/tab-atelier-proxy/provider-deepseek.key"},
+      "auth": {"kind": "api_key_file", "path": "<config-dir>/provider-deepseek.key"},
       "preference": 10,
       "models": [
         {"id": "deepseek-flash", "class": "fast", "relative_cost": 100}
@@ -280,7 +280,7 @@ shape in by hand:
 {
   "providers": [
     { "id": "deepseek", "base_url": "https://api.deepseek.com/anthropic",
-      "auth": {"kind": "api_key_file", "path": "/var/lib/tab-atelier-proxy/provider-deepseek.key"},
+      "auth": {"kind": "api_key_file", "path": "<config-dir>/provider-deepseek.key"},
       "preference": 10, "enabled": true, "user_id": "tchouk",
       "models": [
         {"id": "deepseek-flash", "class": "balanced", "relative_cost": 15,
@@ -651,7 +651,7 @@ it — and by then a reroute has already failed mid-turn.
 Browse to the proxy and paste the admin token:
 
 ```sh
-sudo cat /var/lib/tab-atelier-proxy/admin.token
+sudo cat <config-dir>/admin.token
 ```
 
 Vue and Bootstrap are served by the proxy itself, with no CDN: a credential
@@ -716,7 +716,7 @@ accepts it.
 
 ## Where state lives
 
-`/var/lib/tab-atelier-proxy` (0700), holding `users.json` and `admin.token`,
+the config directory (0700), holding `users.json` and `admin.token`,
 both 0600. Purging the package does **not** delete it: removing a package
 should not silently revoke everyone's access with no way back.
 
