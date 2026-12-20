@@ -20,6 +20,23 @@ An account per person with a key each answers all three, and provider switching
 belongs on the server rather than on every laptop. **The near end did not move.**
 Both tab-atelier editions still speak `relay on`, `relay off` and `relay via`.
 
+## Clients
+
+Three agents relay into the proxy:
+
+- `claude` and `catbus-agent` speak the Anthropic Messages API at
+  `/relay/anthropic/v1/messages`.
+- `codex` speaks OpenAI Chat Completions at `/relay/anthropic/v1/chat/completions`.
+  The proxy accepts that wire on the same route, translates the request into the
+  internal Anthropic body for routing/shaping/provider switching, and translates
+  the answer (including the SSE stream) back into chat-completion JSON/chunks.
+
+The tab-atelier relay mode injects the matching environment for each: 
+`ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` and
+`CATBUS_RELAY_URL`/`CATBUS_RELAY_TOKEN` for the Anthropic clients, and
+`OPENAI_BASE_URL`/`OPENAI_API_KEY` for codex — always the local relay's token,
+never the master token.
+
 ## Two credentials, and neither is the other
 
 | | what it opens | where it lives |

@@ -348,10 +348,11 @@ there is told, and `--list` shows which files matched and why.
 A tab can have its internet switched off. When it does, the agent is pointed at the app's own
 relay on loopback, so it keeps working while nothing else can be reached. That is done for
 you: `CATBUS_RELAY_URL` is injected into the tab's environment alongside the URL a `claude`
-tab gets.
+tab gets, and `codex` gets `OPENAI_BASE_URL` (`/relay/anthropic/v1`) and `OPENAI_API_KEY`
+(the relay token) — the proxy translates its Chat Completions traffic at the same route.
 
-If you move the relay, both `ANTHROPIC_BASE_URL` and `CATBUS_RELAY_URL` need the new
-address, or an internet-disabled tab's agent will not find it.
+If you move the relay, `ANTHROPIC_BASE_URL`, `CATBUS_RELAY_URL` and `OPENAI_BASE_URL` need
+the new address, or an internet-disabled tab's agent will not find it.
 
 ## Seeing what happened
 

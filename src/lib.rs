@@ -544,8 +544,13 @@ pub fn tab_env_extras(
         // the agent would fail with a connect error that says nothing about the
         // cause. Pointing it at the local relay is what lets a catbus agent work
         // in a tab that cannot reach the internet.
-        m.insert("CATBUS_RELAY_URL".into(), relay_base);
+        m.insert("CATBUS_RELAY_URL".into(), relay_base.clone());
         m.insert("CATBUS_RELAY_TOKEN".into(), relay_token());
+        // And `codex`, which speaks OpenAI Chat Completions. The proxy accepts
+        // that wire at the same relay route and translates it; the relay token
+        // is the bearer key so nothing upstream is ever reached from the tab.
+        m.insert("OPENAI_BASE_URL".into(), format!("{relay_base}/v1"));
+        m.insert("OPENAI_API_KEY".into(), relay_token());
     }
     m
 }
@@ -4854,6 +4859,21 @@ mod tests {
             Some("MASTER-TOKEN"),
             "the master token administers every tab and must not be handed to an agent"
         );
+
+        // codex speaks OpenAI Chat Completions, so it gets the OpenAI-named
+        // variables; the proxy accepts that wire at the same relay route and
+        // translates it, and the key is the relay token, never the master.
+        assert_eq!(
+            env.get("OPENAI_BASE_URL").map(String::as_str),
+            Some("http://127.0.0.1:7890/relay/anthropic/v1"),
+            "codex must be pointed at the local relay's OpenAI-compatible route"
+        );
+        assert_eq!(
+            env.get("OPENAI_API_KEY").map(String::as_str),
+            Some(relay_token().as_str()),
+            "and it authenticates with the relay token, never the master one"
+        );
+        assert_ne!(env.get("OPENAI_API_KEY").map(String::as_str), Some("MASTER-TOKEN"));
 
         set_relay_mode(was);
     }

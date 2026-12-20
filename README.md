@@ -359,14 +359,23 @@ The connection is allowed through (Phase 2 uses `disable_verification` on the wi
 
 Run **Claude Code + tab-atelier locally**, but have every Claude → Anthropic API call travel through **another tab-atelier** (a remote `tab-atelier-headless`), where `tab-atelier-proxy` makes the real outbound call to its configured provider with its own key. The local machine never holds an upstream credential and doesn't need to reach the provider — only the proxy host does.
 
-When relay mode is on, every claude tab is spawned with:
+When relay mode is on, `claude`, `catbus-agent` and `codex` are spawned with:
 
 ```
-ANTHROPIC_BASE_URL = http://127.0.0.1:7890/relay/anthropic   # the local relay route
+ANTHROPIC_BASE_URL = http://127.0.0.1:7890/relay/anthropic   # claude + pi
 ANTHROPIC_API_KEY  = <the local instance's RELAY token>      # a stand-in, validates the loopback
+CATBUS_RELAY_URL   = http://127.0.0.1:7890/relay/anthropic   # catbus-agent
+CATBUS_RELAY_TOKEN = <the local instance's RELAY token>
+OPENAI_BASE_URL    = http://127.0.0.1:7890/relay/anthropic/v1 # codex (OpenAI chat completions)
+OPENAI_API_KEY     = <the local instance's RELAY token>
 ```
 
-Claude POSTs to the loopback relay, which forwards to the remote's `/relay/anthropic/*` (bearer + optional CF-Access headers); the remote **egress** swaps the stand-in for its live Claude OAuth token (`Authorization: Bearer …` + `anthropic-version`/`anthropic-beta`) and streams the SSE response back end-to-end.
+Every client POSTs to the loopback relay, which forwards to the remote's
+`/relay/anthropic/*` (bearer + optional CF-Access headers); `tab-atelier-proxy`
+switches providers and injects the provider's own key. `codex` speaks OpenAI
+Chat Completions rather than Anthropic Messages, so the proxy accepts that wire
+at the same route, translates it to the internal Anthropic body, and translates
+the streamed answer back into chat-completion chunks.
 
 The stand-in is a **relay-only token** (`<state>/relay.token`, minted on first use, `0600`), and it is the *only* credential the relay route accepts — the master token is refused there. An API key is a value tools copy into debug output, crash reports and shared transcripts; the master token administers every tab, so it must not be the thing sitting in a claude tab's environment. The relay token authenticates `/relay/anthropic/*` and nothing else — it cannot list tabs, read output, inject input or rotate anything. Print it with `tab-atelier relay token`.
 

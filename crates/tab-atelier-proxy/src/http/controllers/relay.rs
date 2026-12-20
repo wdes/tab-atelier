@@ -114,11 +114,6 @@ pub(crate) async fn anthropic(state: &Arc<State>, r: Relay<'_>) -> Reply {
         store.touch(key_id, None, Some(&client));
     }
     let headers = &arrival.headers;
-    let sub_pq = if query.is_empty() {
-        sub.clone()
-    } else {
-        format!("{sub}?{query}")
-    };
     let peer = arrival.peer;
     let ip = arrival.ip.clone();
     // Built here, where the raw headers and the socket peer are both in hand.
@@ -153,9 +148,18 @@ pub(crate) async fn anthropic(state: &Arc<State>, r: Relay<'_>) -> Reply {
     // the capture path still needs the original below.
     let body = body.clone();
 
-    // Only /v1/messages spends tokens; a metadata call should not be routed by
-    // work class.
-    let metered = is_post && sub.contains("/messages");
+    // `codex` speaks OpenAI Chat Completions; the rest of the proxy (routing,
+    // shaping, providers, capture) speaks the Anthropic Messages API.
+    let (body, chat_in, chat_stream, route_path) = inbound_wire(is_post, &sub, &body);
+    let sub_pq = if query.is_empty() {
+        route_path
+    } else {
+        format!("{route_path}?{query}")
+    };
+
+    // Only messages (Anthropic or the OpenAI translation of them) spend
+    // tokens; a metadata call should not be routed by work class.
+    let metered = is_post && (sub.contains("/messages") || chat_in);
     let (body, route, compaction, local_tools) = match shape_and_admit(state, account, body, metered) {
         Ok(quad) => quad,
         Err(resp) => return resp,
@@ -188,15 +192,87 @@ pub(crate) async fn anthropic(state: &Arc<State>, r: Relay<'_>) -> Reply {
     let (body_tx, body_rx) = tokio::sync::mpsc::channel::<Bytes>(16);
     tokio::task::spawn_blocking(move || forward(&fwd, meta_tx, &body_tx));
 
-    let meta = match meta_rx.await {
+    let mut meta = match meta_rx.await {
         Ok(Ok(m)) => m,
         Ok(Err(e)) => return text(502, &format!("tab-atelier-proxy: {e}")),
         Err(_) => return text(502, "tab-atelier-proxy: forward task died"),
     };
+    let mut body_rx = body_rx;
+    if chat_in {
+        (body_rx, meta) = adapt_chat_answer(meta, chat_stream, body_rx).await;
+    }
     let stream = futures_util::stream::unfold(body_rx, |mut rx| async move {
         rx.recv().await.map(|b| (Ok::<_, Infallible>(Frame::data(b)), rx))
     });
     streamed(meta, stream, &route)
+}
+
+/// Turn an inbound request into the proxy's internal Anthropic shape.
+///
+/// Returns the possibly-rewritten body, whether the caller spoke `OpenAI` Chat
+/// Completions, whether it asked for a stream, and the path the upstream
+/// should see.
+fn inbound_wire(is_post: bool, sub: &str, body: &Bytes) -> (Bytes, bool, bool, String) {
+    if !(is_post && sub.ends_with("/chat/completions")) {
+        return (body.clone(), false, false, sub.to_owned());
+    }
+    serde_json::from_slice::<serde_json::Value>(body).map_or_else(
+        |_| (body.clone(), true, false, "/v1/messages".to_owned()),
+        |parsed| {
+            let stream = parsed
+                .get("stream")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let anthropic = crate::openai_in::request_to_anthropic(&parsed);
+            let bytes = Bytes::from(serde_json::to_vec(&anthropic).unwrap_or_default());
+            (bytes, true, stream, "/v1/messages".to_owned())
+        },
+    )
+}
+
+/// Translate an Anthropic answer back into the `OpenAI` chat shape for `codex`.
+///
+/// Streaming answers are translated chunk by chunk on a task so tokens stay
+/// live; non-streaming (and error) bodies are buffered and converted whole.
+async fn adapt_chat_answer(
+    mut meta: (u16, Option<String>),
+    chat_stream: bool,
+    mut body_rx: tokio::sync::mpsc::Receiver<Bytes>,
+) -> (tokio::sync::mpsc::Receiver<Bytes>, (u16, Option<String>)) {
+    if chat_stream && meta.0 < 400 {
+        let (chat_tx, chat_rx) = tokio::sync::mpsc::channel::<Bytes>(16);
+        tokio::spawn(async move {
+            let mut translator = crate::openai_in::ToChat::new();
+            while let Some(chunk) = body_rx.recv().await {
+                for frame in translator.feed(&chunk) {
+                    if chat_tx.send(frame).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            for frame in translator.finish() {
+                let _ = chat_tx.send(frame).await;
+            }
+        });
+        return (chat_rx, meta);
+    }
+    let mut whole = Vec::new();
+    while let Some(chunk) = body_rx.recv().await {
+        whole.extend_from_slice(&chunk);
+    }
+    let json = if meta.0 < 400 {
+        serde_json::from_slice::<serde_json::Value>(&whole).map_or_else(
+            |_| crate::openai_in::error_to_chat(502, &whole),
+            |v| crate::openai_in::response_to_chat(&v),
+        )
+    } else {
+        crate::openai_in::error_to_chat(meta.0, &whole)
+    };
+    let bytes = Bytes::from(serde_json::to_vec(&json).unwrap_or_default());
+    let (chat_tx, chat_rx) = tokio::sync::mpsc::channel::<Bytes>(1);
+    let _ = chat_tx.send(bytes).await;
+    meta.1 = Some("application/json".to_owned());
+    (chat_rx, meta)
 }
 
 pub(crate) fn streamed<S>(meta: (u16, Option<String>), stream: S, route: &routing::Route) -> Reply

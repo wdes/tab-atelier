@@ -25,6 +25,9 @@ StateDirectory=tab-atelier-proxy
 StateDirectoryMode=0700
 Environment=TAB_ATELIER_PROXY_STATE=/var/lib/tab-atelier-proxy
 Environment=TAB_ATELIER_PROXY_CONFIG=/var/lib/tab-atelier-proxy
+# The service account's own home: it can be used for data (state, caches,
+# provider files kept outside the config directory).
+Environment=HOME=/var/lib/tab-atelier-proxy
 Environment=RUST_LOG=tab_atelier_proxy=info
 
 # ── Sandbox ─────────────────────────────────────────────────────────

@@ -972,3 +972,79 @@ fn an_openai_upstream_receives_a_user_agent() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `codex` speaks `OpenAI` Chat Completions, and its traffic reaches the same
+/// providers through the same route.
+///
+/// The proxy converts the request to the internal Anthropic body (so routing,
+/// shaping and the upstream provider need no second implementation) and the
+/// answer back into a Chat Completion; the provider sees a normal
+/// `/v1/messages` call.
+#[test]
+fn codex_chat_completions_reaches_the_provider_as_messages() {
+    let _serial = EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (upstream, seen) = mock_status(
+        200,
+        "{\"id\":\"msg_1\",\"model\":\"codex-balanced\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}",
+    );
+
+    let dir = scratch("codex-chat");
+    let stub_key = dir.join("stub.key");
+    std::fs::write(&stub_key, "sk-stub-provider").expect("write stub key");
+    let registry = Registry {
+        providers: vec![stub_provider("codex", upstream, 0, &stub_key)],
+    };
+    let mut store = Store::load(dir.join("users.json")).expect("store");
+    let a = store.add("Ada", "Lovelace", "ada@example.org").expect("add");
+    let (_k, key) = store.add_key(&a.email, "laptop").expect("key");
+    let state = Arc::new(State {
+        store: Mutex::new(store),
+        usage: Mutex::new(usage::Store::load(dir.join("usage"))),
+        sched: Mutex::new(qos::Sched::new()),
+        inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
+        wake: tokio::sync::Notify::new(),
+        registry: Mutex::new(registry),
+        registry_path: dir.join("providers.json"),
+        provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        admin_token: "tap_admin".to_owned(),
+        web_root: None,
+    });
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let port = boot(&rt, state);
+
+    let payload = r#"{"model":"codex-balanced","max_tokens":64,"messages":[{"role":"system","content":"be brief"},{"role":"user","content":"ping"}],"tools":[{"type":"function","function":{"name":"shell","parameters":{"type":"object","properties":{"cmd":{"type":"string"}}}}}]}"#;
+    let response = request(
+        port,
+        &format!(
+            "POST /relay/anthropic/v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+            payload.len()
+        ),
+    );
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("\"object\":\"chat.completion\""), "{response}");
+    assert!(response.contains("\"content\":\"done\""), "{response}");
+
+    let sent = seen
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .expect("upstream request");
+    assert!(sent.contains("POST /v1/messages"), "upstream saw: {sent}");
+    assert!(
+        sent.contains("\"system\""),
+        "the OpenAI system turn became Anthropic system: {sent}"
+    );
+    assert!(
+        sent.contains("\"input_schema\""),
+        "the function tool was translated: {sent}"
+    );
+    assert!(
+        sent.contains("sk-stub-provider"),
+        "the provider's own key is used: {sent}"
+    );
+    assert!(!sent.contains(&key), "the caller's key must not travel: {sent}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

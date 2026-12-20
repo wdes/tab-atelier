@@ -39,6 +39,7 @@ pub mod inspect;
 pub mod localtool;
 pub mod media;
 pub mod openai;
+pub mod openai_in;
 pub mod provider;
 pub mod qos;
 pub mod routing;
