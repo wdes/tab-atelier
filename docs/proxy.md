@@ -60,26 +60,18 @@ account keeps its name attached to past usage, removing it forgets it.
 
 ## One key per place, not one per person
 
-```sh
-tab-atelier-proxy add-key    ada@example.org laptop   # prints the key once
-tab-atelier-proxy add-key    ada@example.org ci
-tab-atelier-proxy keys       ada@example.org
-tab-atelier-proxy remove-key ada@example.org laptop   # the rest keep working
-```
+Keys are minted and named from the web interface, one per place they will be
+used — laptop, CI, desktop. Each row shows when that key was first and last used
+and from which address.
 
-```
-  ci               active    first 3 min ago      last from 203.0.113.7
-  laptop           active    first just now       last from 198.51.100.4
-```
-
-Adding someone mints **no** key — `add-key` does, and it needs a place to name
-it after. There used to be one called `default` created at signup, which was
-reliably the key that got deployed everywhere, unnamed: the accounts that most
-needed a key per machine were the ones that never got one.
+An account gets **no** key at creation; a key needs a name. There used to be one
+called `default` created at signup, which was reliably the key that got deployed
+everywhere, unnamed: the accounts that most needed a key per machine were the
+ones that never got one.
 
 A person holds several keys because that is what makes revocation usable: with
-one key each, losing a laptop means re-keying everything that person runs;
-with a key per place, it means deleting one row.
+one key each, losing a laptop means re-keying everything that person runs; with
+a key per place, it means deleting one row.
 
 **The dates and the address belong to the KEY, not the person** — "last used
 from 203.0.113.7" says nothing when three keys share an account. *Issued and
@@ -91,7 +83,7 @@ rotation revoked the only credential and issued another, so there was a moment
 when everything using it was broken at once.
 
 **A key is shown once.** The proxy stores a SHA-256 of it and cannot show it to
-you again — lost key, `add-key` a replacement and `remove-key` the old one.
+you again — lost key, mint a replacement and delete the old one.
 (A fast hash is right here: the key is 32 bytes
 of CSPRNG output, so there is no dictionary to run against it, and a slow KDF
 would only add latency to every proxied request.)
@@ -100,16 +92,14 @@ would only add latency to every proxied request.)
 
 Nobody using this chooses a model. A client asks for one, and that name says
 what KIND of work it is — quick, ordinary, or hard — not which endpoint should
-bill it. Only the proxy knows that the five-hour window is 97% spent, or that
-one provider is refusing while another is answering.
+bill it. Only the proxy knows that one provider is refusing while another is answering.
 
 So it does three things, in order:
 
 1. **Map.** A name the operator has rewritten is honoured verbatim, when
    something usable serves it. See *Model mapping* below.
-2. **Reroute.** Same class of model, different provider. Bedrock and Vertex
-   serve the *same* models from *different* quota pools, so a saturated
-   subscription is a reason to move the work, not to make it worse.
+2. **Reroute.** Same class of model, different provider. One provider being
+   strained is a reason to move the work to another, not to make it worse.
 3. **Degrade**, only when nothing is left that can serve the class — a cheaper
    class, trading quality for getting an answer at all.
 
@@ -126,14 +116,12 @@ Providers live in `providers.json` beside the accounts, written on first run:
 {
   "providers": [
     {
-      "id": "anthropic",
-      "base_url": "https://api.anthropic.com",
-      "auth": {"kind": "claude_oauth"},
-      "preference": 0,
+      "id": "deepseek",
+      "base_url": "https://api.deepseek.com/anthropic",
+      "auth": {"kind": "api_key_file", "path": "/var/lib/tab-atelier-proxy/provider-deepseek.key"},
+      "preference": 10,
       "models": [
-        {"id": "claude-haiku-4-5-20251001", "class": "fast",     "relative_cost": 100},
-        {"id": "claude-sonnet-5",           "class": "balanced", "relative_cost": 300},
-        {"id": "claude-opus-5",             "class": "heavy",    "relative_cost": 1500}
+        {"id": "deepseek-flash", "class": "fast", "relative_cost": 100}
       ]
     }
   ]
@@ -142,11 +130,10 @@ Providers live in `providers.json` beside the accounts, written on first run:
 
 `relative_cost` is only ever compared with other entries, so these are the
 cache-miss input figures per 1M tokens — the number that actually decides a
-reroute. Add a second provider with `"auth": {"kind": "api_key_env", "var":
-"SOME_KEY"}` and a higher `preference`. The key is named, not inlined — a
-credential in a config file is a credential in a backup. A provider whose
-credential does not resolve is never offered, because routing to it would
-produce a 401 from somewhere nobody was looking.
+reroute. Providers are added and edited in the web interface; the key is written
+to its own file, never inlined in `providers.json` and never read from the
+service environment. A provider whose key file does not exist is never offered,
+because routing to it would produce a 401 from somewhere nobody was looking.
 
 **Every provider must speak the Anthropic Messages API.** Claude Code speaks
 it, so that is the contract on the way in, and providers that share it — the
@@ -269,8 +256,8 @@ kind of session that gets inspected.
 
 ## A second provider
 
-`providers.json` takes more than the subscription. Add one from the UI, or
-paste this shape in by hand:
+`providers.json` takes several providers. Add one from the UI, or paste this
+shape in by hand:
 
 ```json
 {
@@ -304,8 +291,8 @@ intact. A true OpenAI-wire adapter is still separate work, and the reason is in
 `api_key_file` rather than a key inline, because `providers.json` is the file an
 operator copies around and pastes into a bug report. The key gets its own
 `0600` file, written by the UI, read per request — so rotating it is a file
-write, not a restart. `api_key_env` still works for a key already in the unit's
-environment.
+write, not a restart. It is the only way: provider wiring comes from the web
+interface, never from process environment variables.
 
 **`user_id` is an attribution, for the vendors that ask for one.** DeepSeek takes
 it on either wire — `metadata.user_id` on the Anthropic shape, a top-level
@@ -319,12 +306,12 @@ behind that entry, and the place to notice that is the file.
 Set it once per **deployment** — one id for this host, not one per session. The
 KVCache effect cuts both ways: distinct ids stop sharing cached prefixes, so a
 per-session value would isolate correctly and then bill every shared prefix at
-the miss rate, which is the traffic that benefits most from being cached. The
-subscription refuses the field outright, and that refusal is the interesting
-one: on the Anthropic wire `metadata.user_id` is where the *client* puts its own
-session identity, so a value there would replace the account and device
-identifiers a Claude Code session hands over. Sending an operator's id in their
-place is the point of the field for a third-party vendor and a small act of
+the miss rate, which is the traffic that benefits most from being cached. On the
+Anthropic wire `metadata.user_id` is where the *client* puts its own session
+identity, so a value there would replace the account and device identifiers a
+Claude Code session hands over. Sending an operator's id in their place is the
+point of the field for a third-party vendor and a small act of rewriting on a
+wire whose client owns that field; keep it to the deployments that ask for it.
 vandalism for the one this host has a plan with.
 
 **`deprecated` is not decoration.** `deepseek-v4-pro` is withdrawn on
@@ -373,9 +360,8 @@ rather than adding to it.
 
 **A model with no `price` records no money.** Not zero: nothing. `$0.00` is a
 claim that the tokens were free, and absence is the truth — the hop counts its
-tokens and its hours draw a gap. The subscription hop does this because a flat
-plan has no per-token cost to state, and the metered models the presets list
-without a rate do it too. `relative_cost` cannot stand in: it is one scalar the
+tokens and its hours draw a gap. The metered models the presets list without a
+rate do it too. `relative_cost` cannot stand in: it is one scalar the
 router orders providers by, and a real triple is needed to bill — `deepseek-v4-pro`'s
 shape across hit:miss:out is 1:30:90 against Flash's 1:50:200, so scaling one
 model's rates by another's ratio is wrong on two of the three.
@@ -451,12 +437,10 @@ filled, so a calendar set by hand is left alone.
 The **Routed to** column sets an account's provider. An empty value means
 normal routing; a value is enforced, not preferred:
 
-```sh
-sudo -u tab-atelier-proxy tab-atelier-proxy set-provider ada@example.org deepseek
-```
+The account's **Provider** column in the web interface pins it to one provider.
 
 An account pinned to a provider that is disabled or out of capacity gets a
-**503**, not a quiet fall back to the subscription the operator was keeping
+**503**, not a quiet fall back to another provider the operator was keeping
 them off. That is the point of a pin: it is a statement about where someone's
 work is allowed to go — a jurisdiction, an invoice, a quota.
 
@@ -637,57 +621,21 @@ when that provider is unreachable, normal routing applies instead. That is what
 stops a cost-control measure from turning into an outage the first time the far
 end rate-limits.
 
-## Is it the proxy, or is it Anthropic?
+## Is it the proxy, or is the upstream?
 
-```sh
-tab-atelier-proxy ping --count 3
-```
-
-```
-upstream: https://api.anthropic.com
-  credential      —         0 ms   read /var/lib/tab-atelier-proxy/.claude/.credentials.json
-  connect       200       288 ms   DNS + TCP + TLS to the API host
-  round trip    200       701 ms   claude-haiku-4-5-20251001 answered
-
-round trip over 3 probes: min 701 ms · mean 768 ms · max 826 ms
-
-providers (/var/lib/tab-atelier-proxy/providers.json)
-  deepseek       enabled
-    round trip    401       985 ms   {"error":{"message":"Authentication Fails, ...
-```
-
-Each configured provider is probed with its OWN credential. The stages above
-answer "is Anthropic reachable"; this answers "does the second provider work",
-which is the question an operator has just created by adding one — and the one
-that otherwise stays invisible until a reroute fails mid-turn.
-```
-
-Three stages because they fail for different reasons: a slow **credential**
-stage is the OAuth refresh endpoint, not the API; **connect** is DNS, TCP and
-TLS with no model work in it; **round trip** is a real one-token completion,
-which is the number people actually wait for. It exits non-zero if any stage
-fails, so it works as a monitoring probe and not only by eye.
-
-It costs a handful of tokens against the shared plan. That is the price of
-measuring the thing that matters — a HEAD to some unrelated path would time
-the CDN and tell you nothing.
+There is no CLI to probe with: every configured provider is probed with its own
+credential from the web interface (`/api/providers`), and the same round-trip
+result is shown in the provider list. A provider that is configured, enabled
+and unable to authenticate is otherwise invisible until real work is routed to
+it — and by then a reroute has already failed mid-turn.
 
 ## Web UI
 
 Browse to the proxy and paste the admin token:
 
 ```sh
-sudo -u tab-atelier-proxy tab-atelier-proxy admin-token
-# or, always correct and needing no binary:
 sudo cat /var/lib/tab-atelier-proxy/admin.token
 ```
-
-The first form works because the CLI finds a packaged install when the caller
-has no data of its own. That matters: the systemd unit sets
-`TAB_ATELIER_PROXY_CONFIG`, and a command run by hand inherits none of the
-unit's environment — without that fallback the CLI reads a different directory
-and mints a SECOND token, which authenticates nothing and looks exactly like a
-wrong password.
 
 Vue and Bootstrap are served by the proxy itself, with no CDN: a credential
 proxy is exactly the kind of thing that runs on a locked-down network, and an
@@ -720,14 +668,14 @@ with no flags it reads the relay endpoint out of the same
 already runs tab-atelier a plain `catbus-agent` is enough. `CATBUS_RELAY_URL`,
 `CATBUS_RELAY_TOKEN` and `CATBUS_PREFERENCES` are the environment equivalents.
 
-The login lives **only** here. `catbus-agent` no longer reads
+The upstream provider credential lives **only** on the proxy. `catbus-agent` no longer reads
 `~/.claude/.credentials.json`, no longer refreshes an OAuth token, and cannot
 be pointed straight at `api.anthropic.com`: with no relay configured it refuses
 to start rather than quietly going direct. Three consequences worth knowing:
 
 - **It works on a box with no `claude` login at all.** A CI runner or a
   container only needs the relay token. There is nothing to refresh and no
-  account to leak, because the client holds no subscription credential.
+  account to leak, because the client holds no provider credential.
 - **Compaction is the proxy's.** Reasoning models routed through the relay can
   emit `thinking` blocks; they are kept verbatim in the transcript and echoed
   back unchanged (the upstream requires its own reasoning blocks back), but
