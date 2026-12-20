@@ -1048,3 +1048,76 @@ fn codex_chat_completions_reaches_the_provider_as_messages() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Codex streams by default: the translated answer is an `OpenAI` SSE chunk
+/// stream, not Anthropic events leaking through.
+#[test]
+fn codex_streamed_chat_completions_are_translated() {
+    let _serial = EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock");
+    let upstream = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        if let Ok((mut sock, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf);
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n");
+            let _ = sock.write_all(concat!(
+                "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"codex-balanced\"}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hel\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n",
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n",
+                "data: {\"type\":\"message_stop\"}\n\n"
+            ).as_bytes());
+            let _ = sock.flush();
+        }
+    });
+
+    let dir = scratch("codex-stream");
+    let stub_key = dir.join("stub.key");
+    std::fs::write(&stub_key, "sk-stub-provider").expect("write stub key");
+    let registry = Registry {
+        providers: vec![stub_provider("codex", upstream, 0, &stub_key)],
+    };
+    let mut store = Store::load(dir.join("users.json")).expect("store");
+    let a = store.add("Ada", "Lovelace", "ada@example.org").expect("add");
+    let (_k, key) = store.add_key(&a.email, "laptop").expect("key");
+    let state = Arc::new(State {
+        store: Mutex::new(store),
+        usage: Mutex::new(usage::Store::load(dir.join("usage"))),
+        sched: Mutex::new(qos::Sched::new()),
+        inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
+        wake: tokio::sync::Notify::new(),
+        registry: Mutex::new(registry),
+        registry_path: dir.join("providers.json"),
+        provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        admin_token: "tap_admin".to_owned(),
+        web_root: None,
+    });
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let port = boot(&rt, state);
+
+    let payload = r#"{"model":"codex-balanced","stream":true,"messages":[{"role":"user","content":"ping"}]}"#;
+    let response = request(
+        port,
+        &format!(
+            "POST /relay/anthropic/v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+            payload.len()
+        ),
+    );
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("\"object\":\"chat.completion.chunk\""), "{response}");
+    assert!(response.contains("\"content\":\"hel\""), "{response}");
+    assert!(response.contains("\"content\":\"lo\""), "{response}");
+    assert!(response.contains("data: [DONE]"), "{response}");
+    assert!(
+        !response.contains("message_start"),
+        "Anthropic events must not leak: {response}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
