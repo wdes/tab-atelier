@@ -235,9 +235,8 @@ A client that sends none of those headers — a `curl` smoke test, a different
 SDK — still reaches Anthropic looking like Claude Code: the proxy fills in what
 is missing instead of either overriding a real client or sending nothing.
 
-Every endpoint, header and credential the proxy uses lives in one crate,
-`crates/claude-api`, shared with the desktop package and `catbus-agent`. There
-were three copies of that list once and they had drifted apart.
+Every endpoint, header and credential the proxy uses lives in
+`crates/claude-api`, shared with the desktop package.
 
 ## Inspecting what was actually sent
 

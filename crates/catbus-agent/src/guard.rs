@@ -382,7 +382,7 @@ impl<'a> Judge<'a> {
             .http
             .post(self.relay.messages_url())
             .header("x-api-key", self.relay.token())
-            .header("anthropic-version", claude_api::ANTHROPIC_VERSION);
+            .header("anthropic-version", crate::relay::ANTHROPIC_VERSION);
         if let Some((client_id, client_secret)) = self.relay.cloudflare_access() {
             request = request
                 .header("CF-Access-Client-Id", client_id)

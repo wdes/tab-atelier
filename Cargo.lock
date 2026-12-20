@@ -1018,7 +1018,6 @@ version = "0.7.0-dev"
 dependencies = [
  "base64 0.23.1",
  "clap",
- "claude-api",
  "env_logger",
  "globset",
  "ignore",

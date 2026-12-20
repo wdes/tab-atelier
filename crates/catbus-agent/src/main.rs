@@ -8,10 +8,7 @@
 //! talks to a tab-atelier relay, which holds the Claude subscription
 //! login and forwards to Anthropic — so a Max subscription works
 //! without an API key, and without the login ever reaching this
-//! process. It can also talk to any OpenAI-compatible service instead
-//! (`--openai-url`, `--openai-token` and `--openai-model` for
-//! `x.ai`/Grok, `OpenAI`, a local server, etc., or the
-//! `--infomaniak-*` shortcut for Infomaniak AI Tools).
+//! process.
 //! It persists the conversation in the same JSONL shape Claude Code
 //! uses (so the existing `/tabs/N/catbus/messages` endpoint Just
 //! Works), and runs a small Read / Write / Edit / Bash tool loop.
@@ -34,7 +31,6 @@ mod dryrun;
 mod guard;
 mod identity;
 mod logging;
-mod openai;
 mod proc;
 mod progress;
 mod relay;
@@ -255,85 +251,6 @@ struct Args {
     /// error rather than a silent fallback to the full set.
     #[arg(long, env = "CATBUS_TOOLS_CONFIG")]
     tools_config: Option<PathBuf>,
-
-    /// Base URL of any OpenAI-compatible service, e.g.
-    /// `https://api.x.ai/v1` (Grok) or `http://localhost:11434/v1`
-    /// (Ollama). `/chat/completions` is appended when missing. Routes
-    /// the session through that service instead of the relay.
-    ///
-    /// Deliberately *not* `conflicts_with` the relay flags: a machine
-    /// that relays by default exports `CATBUS_RELAY_URL`, and that must
-    /// not stop someone reaching for a different backend. An
-    /// OpenAI-compatible backend simply takes precedence when both are
-    /// configured.
-    #[arg(
-        long,
-        env = "CATBUS_OPENAI_URL",
-        requires = "openai_token",
-        requires = "openai_model",
-        conflicts_with = "infomaniak_product_id"
-    )]
-    openai_url: Option<String>,
-
-    /// API token for --openai-url (sent as a Bearer header). Prefer
-    /// the env var over the flag so the secret stays out of `ps`
-    /// output and shell history.
-    #[arg(long, env = "CATBUS_OPENAI_TOKEN", hide_env_values = true, requires = "openai_url")]
-    openai_token: Option<String>,
-
-    /// Model to request from --openai-url (e.g. grok-4). Pick a
-    /// function-calling-capable model or the tool loop degrades to
-    /// text-only answers.
-    #[arg(long, env = "CATBUS_OPENAI_MODEL", requires = "openai_url")]
-    openai_model: Option<String>,
-
-    /// `reasoning_effort` to send to --openai-url, for a model that needs one.
-    ///
-    /// Left unset by default, and that default is deliberate: there is no value
-    /// that suits every model, so guessing would break the ones that work today.
-    /// Both directions are measured:
-    ///
-    /// * A **reasoning** model of the gpt-5/gpt-6 or o-series generation refuses
-    ///   a request that carries function tools unless this is sent as `none` —
-    ///   `400 Function tools with reasoning_effort are not supported for
-    ///   <model> in /v1/chat/completions`. The tool loop cannot run without it.
-    /// * A **classic** model (`gpt-4.1`, `gpt-4o`, `gpt-3.5-turbo`) refuses the
-    ///   field outright — `400 Unrecognized request argument supplied:
-    ///   reasoning_effort` — so sending it unconditionally would break the models
-    ///   that work today.
-    ///
-    /// Because the two families disagree, the value has to come from the operator
-    /// who knows which model they pointed at. `none` is the value a tool-using
-    /// agent wants from a reasoning model: the reasoning trace is not rendered on
-    /// this wire (see `openai.rs`), so paying for it and losing it buys nothing.
-    /// A provider that ignores the field entirely (a local Ollama server does)
-    /// is unaffected either way.
-    #[arg(long, env = "CATBUS_OPENAI_REASONING_EFFORT", requires = "openai_url")]
-    openai_reasoning_effort: Option<String>,
-
-    /// Infomaniak AI Tools product id — a shortcut for --openai-url
-    /// that builds the product-scoped Infomaniak endpoint. Together
-    /// with --infomaniak-token this routes the session through
-    /// Infomaniak's OpenAI-compatible API instead of the relay.
-    #[arg(long, env = "INFOMANIAK_PRODUCT_ID", requires = "infomaniak_token")]
-    infomaniak_product_id: Option<String>,
-
-    /// Infomaniak API token (sent as a Bearer header). Prefer the env
-    /// var over the flag so the secret stays out of `ps` output and
-    /// shell history.
-    #[arg(
-        long,
-        env = "INFOMANIAK_API_TOKEN",
-        hide_env_values = true,
-        requires = "infomaniak_product_id"
-    )]
-    infomaniak_token: Option<String>,
-
-    /// Model to request from Infomaniak. Only used with the two flags
-    /// above; pick a function-calling-capable model or the tool loop
-    /// degrades to text-only answers.
-    #[arg(long, env = "INFOMANIAK_MODEL", default_value = openai::INFOMANIAK_DEFAULT_MODEL)]
-    infomaniak_model: String,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -498,7 +415,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // After the cwd, because a project's `.catbus/identity.md` is found *at* it.
     let (tool_set, identity) = resolve_tools(&args, &cwd)?;
 
-    let provider = resolve_provider(&args)?;
+    let relay = resolve_relay(args.relay_url.as_deref(), args.relay_token.as_deref())?;
 
     // Before the session opens, because that is the only moment the choice can be
     // honoured: a transcript written to the default location cannot be moved
@@ -590,7 +507,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("NO_COLOR").ok()
     );
     let agent = Arc::new(
-        agent::Agent::new(provider, session)
+        agent::Agent::new(relay, session)
             .with_judge(judge_model, monitor_prompt)
             // The identity file's `AllowedHosts`, enforced by the SSH tool itself: the tool needs it
             // mid-call, and the dispatcher is where a tool is reached.
@@ -706,50 +623,16 @@ fn gate_command(input: &str) -> Option<tools::Gate> {
     }
 }
 
-/// Which endpoint this run talks to, from the flags that name one.
+/// Resolve the relay this run talks to, from its URL and token.
 ///
 /// Resolved before the socket opens: there is no point accepting prompts that
 /// cannot be serviced. Only this machine's own preferences and token are read; the
 /// subscription login stays on the proxy, so catbus works on a box with no Claude
 /// Code credentials at all.
-///
-/// Extracted from `run`, which is the caller's process setup rather than a place
-/// to pick a transport.
-fn resolve_provider(args: &Args) -> Result<agent::Provider, Box<dyn std::error::Error>> {
-    // Only this machine's own preferences and token are read here. The subscription
-    // login stays on the proxy, so catbus works on a box with no Claude Code
-    // credentials at all.
-    //
-    // Borrowed rather than moved: this takes `&Args` so the caller keeps its
-    // arguments, and the names are cloned only where a `Config` needs to own them.
-    let provider = if let (Some(url), Some(token), Some(model)) = (
-        args.openai_url.as_deref(),
-        args.openai_token.as_deref(),
-        args.openai_model.as_deref(),
-    ) {
-        agent::Provider::OpenAiCompat(openai::Config {
-            chat_url: openai::chat_url_from_base(url),
-            token: token.to_owned(),
-            model: model.to_owned(),
-            reasoning_effort: args.openai_reasoning_effort.clone(),
-        })
-    } else if let (Some(product_id), Some(token)) =
-        (args.infomaniak_product_id.as_deref(), args.infomaniak_token.as_deref())
-    {
-        agent::Provider::OpenAiCompat(openai::Config {
-            chat_url: openai::infomaniak_chat_url(product_id),
-            token: token.to_owned(),
-            model: args.infomaniak_model.clone(),
-            // Infomaniak's models are not the reasoning family, and the field is
-            // refused by models that do not know it.
-            reasoning_effort: None,
-        })
-    } else {
-        let relay = relay::Relay::resolve(args.relay_url.as_deref(), args.relay_token.as_deref())?;
-        log::info!("relaying to {}", relay.base_url());
-        agent::Provider::Relay(relay)
-    };
-    Ok(provider)
+fn resolve_relay(url: Option<&str>, token: Option<&str>) -> Result<relay::Relay, Box<dyn std::error::Error>> {
+    let relay = relay::Relay::resolve(url, token)?;
+    log::info!("relaying to {}", relay.base_url());
+    Ok(relay)
 }
 
 /// Send this process's session transcripts to a chosen directory.

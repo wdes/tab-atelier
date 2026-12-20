@@ -159,12 +159,11 @@ impl Drop for KillOnDrop {
     }
 }
 
-/// Spawn the agent against the stalling model, reporting status to the mock app.
+/// Spawn the agent against the stalling relay, reporting status to the mock app.
 ///
 /// `$HOME` is the tempdir (sessions never touch the real one), proxies are
-/// cleared so the agent talks to the mocks directly, and `CATBUS_RELAY_URL` is
-/// removed so the status report goes to `TAB_ATELIER_API_URL` — the direct path,
-/// which is the one under test.
+/// cleared so the agent talks to the mocks directly, and the status report goes
+/// to `TAB_ATELIER_API_URL` — the direct path, which is the one under test.
 fn spawn_agent(dir: &Path, socket: &Path, model_port: u16, app_port: u16) -> KillOnDrop {
     // On a terminal, as a tab's own process always is. Only a session holding the tab's terminal
     // speaks for the tab (`applink::owns_the_tab`), so one started with whatever stdin the test
@@ -179,27 +178,21 @@ fn spawn_agent(dir: &Path, socket: &Path, model_port: u16, app_port: u16) -> Kil
             dir.to_str().unwrap(),
             "--socket",
             socket.to_str().unwrap(),
-            "--openai-url",
-            &format!("http://127.0.0.1:{model_port}/v1"),
-            "--openai-token",
-            "test-token",
-            "--openai-model",
-            "test-model",
         ])
         .env("HOME", dir)
         .env("_TAB_ID", "tab-from-test")
         .env("TAB_ATELIER_API_URL", format!("http://127.0.0.1:{app_port}"))
         .env("TAB_ATELIER_API_TOKEN", "test-token")
+        .env(
+            "CATBUS_RELAY_URL",
+            format!("http://127.0.0.1:{model_port}/relay/anthropic"),
+        )
+        .env("CATBUS_RELAY_TOKEN", "test-token")
         .env_remove("HTTP_PROXY")
         .env_remove("HTTPS_PROXY")
         .env_remove("http_proxy")
         .env_remove("https_proxy")
         .env("NO_PROXY", "127.0.0.1,localhost")
-        .env_remove("CATBUS_RELAY_URL")
-        .env_remove("CATBUS_RELAY_TOKEN")
-        .env_remove("CATBUS_OPENAI_URL")
-        .env_remove("CATBUS_OPENAI_TOKEN")
-        .env_remove("CATBUS_OPENAI_MODEL")
         .env_remove("CATBUS_PREFERENCES")
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("CATBUS_ANSI")

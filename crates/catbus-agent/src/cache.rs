@@ -223,25 +223,6 @@ fn split_text_block(block: &Value, budget: &mut usize, placed: &mut usize) -> Ve
     out
 }
 
-/// Remove every [`CACHE_SEPARATOR`] marker from plain text.
-///
-/// For the `OpenAI`-compatible wire, which has no `cache_control`: the marker
-/// is harness syntax, not something the model should read. Borrowed unchanged
-/// when the text holds no marker, so the common path allocates nothing.
-#[must_use]
-pub fn without_separators(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains(CACHE_SEPARATOR) {
-        return std::borrow::Cow::Borrowed(text);
-    }
-    std::borrow::Cow::Owned(
-        text.split(CACHE_SEPARATOR)
-            .map(str::trim)
-            .filter(|piece| !piece.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
-}
-
 /// Give every message the same content shape, so a turn does not change form
 /// between requests.
 ///
@@ -1099,14 +1080,5 @@ mod tests {
         assert_eq!(apply_cache_separators(&mut b), 0);
         assert_eq!(b["messages"][0]["content"][0]["text"], "hello");
         assert!(!serde_json::to_string(&b).unwrap().contains("<!-- cache -->"));
-    }
-
-    /// The OpenAI-compatible wire has no `cache_control`: the marker is still
-    /// stripped so the model never reads harness syntax.
-    #[test]
-    fn separators_are_stripped_for_a_wire_without_markers() {
-        let plain = "no marker here";
-        assert!(matches!(without_separators(plain), std::borrow::Cow::Borrowed(_)));
-        assert_eq!(without_separators("a\n<!-- cache -->\nb"), "a\nb");
     }
 }

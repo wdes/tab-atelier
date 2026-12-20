@@ -8,8 +8,7 @@
 //! drive a prompt through the UNIX socket, and assert on what reached
 //! the relay.
 //!
-//! The distinction from `openai_mock.rs` matters. These tests pin the
-//! whole point of moving the login onto the proxy:
+//! These tests pin the whole point of moving the login onto the proxy:
 //!
 //! * the request goes to `/relay/anthropic/v1/messages`, so the client
 //!   is talking to a relay and not to `api.anthropic.com`;
@@ -277,7 +276,7 @@ impl Drop for KillOnDrop {
 }
 
 /// The agent binary with a hermetic environment: an empty HOME (so no
-/// stray `preferences.json` is picked up) and no relay/OpenAI/XDG vars
+/// stray `preferences.json` is picked up) and no relay/XDG vars
 /// inherited from whoever ran the tests.
 ///
 /// `NO_COLOR` and `CLICOLOR` are cleared for the same reason as the rest: they
@@ -295,11 +294,6 @@ fn agent_command(home: &Path) -> Command {
         .env_remove("CATBUS_RELAY_URL")
         .env_remove("CATBUS_RELAY_TOKEN")
         .env_remove("CATBUS_PREFERENCES")
-        .env_remove("CATBUS_OPENAI_URL")
-        .env_remove("CATBUS_OPENAI_TOKEN")
-        .env_remove("CATBUS_OPENAI_MODEL")
-        .env_remove("INFOMANIAK_PRODUCT_ID")
-        .env_remove("INFOMANIAK_API_TOKEN")
         .env_remove("CATBUS_ANSI")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR");

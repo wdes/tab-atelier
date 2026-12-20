@@ -119,11 +119,6 @@ fire; when it does, it costs what the tables above say.
 
 ## What this does not fix
 
-- **The OpenAI-format path still asks for 8192**, hardcoded with no knob
-  (`crates/catbus-agent/src/openai.rs`, already noted in `docs/audit-findings.md`). It is not
-  simply raised, because on that path a large `max_tokens` is refused by models with a lower cap
-  — it wants a per-model setting, not a bigger constant. The Anthropic path is now 65536 but
-  likewise has no flag, only the constant.
 - **Nothing here contains process execution.** A test that spawns is still stopped by the
   `PHPUnit` function block, which is a different guard for a different problem.
 

@@ -34,6 +34,9 @@ pub const RELAY_PATH: &str = "/relay/anthropic";
 /// Path appended to the base URL to reach the Messages API.
 pub const MESSAGES_PATH: &str = "/v1/messages";
 
+/// `anthropic-version` header value for Messages API requests.
+pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+
 /// Where the relay serves what it charges, one entry per model it can serve. Imitates the
 /// provider's own models endpoint so a relay needs no new convention.
 pub const MODELS_PATH: &str = "/v1/models";

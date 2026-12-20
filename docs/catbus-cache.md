@@ -22,9 +22,7 @@ Before a request leaves, `mark_breakpoints` puts a
   the agent appends after it, so a gate or cwd change does not invalidate the
   cached history.
 
-That is up to three breakpoints; the provider allows four per request. The
-OpenAI-compatible wire has no breakpoint field, so nothing is marked there
-and caching is left to the endpoint's own prefix cache.
+That is up to three breakpoints; the provider allows four per request.
 
 ## Placing a separator yourself
 
@@ -67,12 +65,6 @@ A marker with nothing but whitespace before it is removed without placing a
 breakpoint: there is no text there to cache. A text block that held nothing
 else disappears, and a message left empty is dropped by the same pass that
 cleans up empty content.
-
-### On an OpenAI-compatible endpoint
-
-The OpenAI-compatible wire has no `cache_control`. The marker is stripped so
-the model never reads the syntax; caching there is the endpoint's own prefix
-cache.
 
 ## Checking what will be sent
 

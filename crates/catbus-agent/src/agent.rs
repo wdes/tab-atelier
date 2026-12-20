@@ -116,17 +116,6 @@ const INSTRUCTIONS_MARKDOWN: &str = "Your text replies are rendered in a termina
     sequences or colour codes: they are shown literally, they cannot be copied, \
     and they are stripped before your answer is displayed.";
 
-/// Which API backend answers this session's prompts. Chosen once at
-/// startup from the CLI; the tool loop is backend-agnostic.
-pub enum Provider {
-    /// Anthropic Messages API through a tab-atelier relay, which holds
-    /// the subscription login.
-    Relay(Relay),
-    /// Any `OpenAI`-compatible chat-completions endpoint (`x.ai`/Grok,
-    /// Infomaniak AI Tools, `OpenAI`, a local server, ...).
-    OpenAiCompat(crate::openai::Config),
-}
-
 /// Turn a provider's error response into a sentence.
 ///
 /// What this replaces, from a live session:
@@ -227,7 +216,7 @@ struct BuiltRequest {
 }
 
 pub struct Agent {
-    provider: Provider,
+    relay: Relay,
     http: reqwest::Client,
     active: tokio::sync::RwLock<ActiveSession>,
     /// What the agent may do. Three states rather than the boolean this was —
@@ -500,7 +489,7 @@ impl Drop for TurnStatus<'_> {
 
 impl Agent {
     #[must_use]
-    pub fn new(provider: Provider, session: Session) -> Self {
+    pub fn new(relay: Relay, session: Session) -> Self {
         // A session that is opened rather than created already has a transcript:
         // `--resume <id>` names one, and the default "resume the newest session
         // in this cwd" path picks one. The history is rebuilt from it here, the
@@ -545,18 +534,10 @@ impl Agent {
         // The session's own model, so reopening continues with it. Read once and
         // used for both the request and the identity decision below.
         let from_transcript = session.last_model();
-        // The provider's own config names a model explicitly on the
-        // OpenAI-compatible path, so it is a better default there than ours.
-        let provider_model = match &provider {
-            Provider::OpenAiCompat(config) => Some(config.model.clone()),
-            Provider::Relay(_) => None,
-        };
-        let model = session
-            .saved_model()
-            .or_else(|| provider_model.clone())
-            .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+        // The session's own model, so reopening continues with it.
+        let model = session.saved_model().unwrap_or_else(|| DEFAULT_MODEL.to_owned());
         Self {
-            provider,
+            relay,
             http: reqwest::Client::builder()
                 .user_agent("catbus-agent/0.1 (tab-atelier)")
                 .build()
@@ -594,14 +575,10 @@ impl Agent {
             // the first request of a resumed session behave like the last request
             // of the session it is continuing, instead of like a brand-new one.
             model: std::sync::Mutex::new(model),
-            // What actually answered, when the transcript says. Failing that, the
-            // model the provider was configured with — on the OpenAI-compatible
-            // path there is no relay to answer with something else, so the
-            // configured name is not a guess and the first turn can already know
-            // whether the Claude identity line is a lie. The relay path keeps
-            // `None` until a reply names a model, which is the only honest answer
-            // there: the client does not decide what serves it.
-            served_model: std::sync::Mutex::new(from_transcript.or(provider_model)),
+            // What actually answered, when the transcript says; otherwise
+            // unknown until a reply names a model — the client does not decide
+            // what serves it.
+            served_model: std::sync::Mutex::new(from_transcript),
             status: std::sync::Mutex::new(None),
             reasoning: std::sync::Mutex::new(String::new()),
             answer: std::sync::Mutex::new(String::new()),
@@ -616,15 +593,9 @@ impl Agent {
 
     /// The identity text to send, or `None` to send none.
     ///
-    /// One answer for both wires. They call different APIs and need different
-    /// bodies, but "who is this agent" is not part of that difference, and when
-    /// each decided for itself the OpenAI-compatible path simply never asked —
-    /// see its call site.
-    ///
-    /// The rule itself is the one the relay always had: the operator's file
-    /// replaces the prompt outright, and failing that, the Claude line goes out
-    /// only for an Anthropic model, or before any reply has named one (a first
-    /// turn cannot know, so it keeps the old behaviour).
+    /// The operator's file replaces the prompt outright, and failing that, the
+    /// Claude line goes out only for an Anthropic model, or before any reply has
+    /// named one (a first turn cannot know, so it keeps the old behaviour).
     fn identity_text(&self) -> Option<std::borrow::Cow<'_, str>> {
         match &self.identity {
             crate::identity::Identity::Text { text, .. } => Some(std::borrow::Cow::Owned(text.clone())),
@@ -809,11 +780,7 @@ impl Agent {
     /// cost a session, and an unknown price is not a price of zero — so a caller logs the
     /// failure and the totals report `unpriced` instead of inventing a figure.
     pub async fn fetch_prices(&self) -> Result<(), String> {
-        let Provider::Relay(relay) = &self.provider else {
-            // A hand-configured OpenAI-compatible endpoint has no relay to ask and no convention
-            // for what it charges. Counting tokens is all that is honest there.
-            return Err("prices come from a relay; this session runs against a direct endpoint".to_owned());
-        };
+        let relay = &self.relay;
         let url = relay.models_url();
         let response = Self::with_relay_auth(relay, self.http.get(&url))
             .header("accept", "application/json")
@@ -853,7 +820,7 @@ impl Agent {
     fn with_relay_auth(relay: &Relay, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let mut request = request
             .header("x-api-key", relay.token())
-            .header("anthropic-version", claude_api::ANTHROPIC_VERSION);
+            .header("anthropic-version", crate::relay::ANTHROPIC_VERSION);
         if let Some((client_id, client_secret)) = relay.cloudflare_access() {
             request = request
                 .header("CF-Access-Client-Id", client_id)
@@ -1017,15 +984,6 @@ impl Agent {
     /// still something to grade, and the judge's own fail-closed rule covers
     /// the rest.
     async fn judge_action(&self, name: &str, input: &serde_json::Value, history: &[ApiMessage]) -> guard::Verdict {
-        let Some((http_client, relay)) = self.relay_config() else {
-            // Auto mode on a non-relay provider. There is no judge to consult,
-            // and inventing one would mean a second endpoint this agent has no
-            // credential for, so the action is refused rather than waved
-            // through. Refusing is recoverable; allowing is not.
-            return guard::Verdict::Unusable(
-                "auto mode needs a relay to grade actions against, and this session is not using one".into(),
-            );
-        };
         let mut transcript = guard::Judge::render_transcript(history);
         // The action itself, appended as the last thing the judge sees. The
         // transcript ends at the assistant's proposal; naming the exact call
@@ -1036,17 +994,8 @@ impl Agent {
         // whole temporary string to copy into one that already has room.
         let _ = write!(transcript, "\n=== proposed action ===\n{name} {input}\n");
 
-        let judge = guard::Judge::new(http_client, relay, &self.judge_model, &self.monitor_prompt);
+        let judge = guard::Judge::new(&self.http, &self.relay, &self.judge_model, &self.monitor_prompt);
         judge.grade(&transcript).await
-    }
-
-    /// The relay and HTTP client, when this session is on the relay provider.
-    #[must_use]
-    const fn relay_config(&self) -> Option<(&reqwest::Client, &Relay)> {
-        match &self.provider {
-            Provider::Relay(relay) => Some((&self.http, relay)),
-            Provider::OpenAiCompat(_) => None,
-        }
     }
 
     /// Current session id — cheap to read, no lock held.
@@ -1244,7 +1193,7 @@ impl Agent {
             }
             *self.status.lock().expect("status mutex") = Some(crate::statusline::THINKING_MARKER.to_owned());
             let resp = tokio::select! {
-                res = self.call_messages() => res?,
+                res = self.call_relay(&self.relay) => res?,
                 () = cancel.cancelled() => return Err(AgentError::Cancelled),
             };
             // Accumulate token usage immediately so the sidecar file
@@ -1590,13 +1539,6 @@ impl Agent {
         }
     }
 
-    async fn call_messages(&self) -> Result<MessagesResp, AgentError> {
-        match &self.provider {
-            Provider::Relay(relay) => self.call_relay(relay).await,
-            Provider::OpenAiCompat(cfg) => self.call_openai_compat(cfg).await,
-        }
-    }
-
     /// Build the Anthropic Messages request body for the current history.
     ///
     /// Shared by [`Self::call_relay`] and [`Self::dry_run_request`], so every
@@ -1617,12 +1559,6 @@ impl Agent {
         // know, so it keeps the old behaviour, and from the second on the served
         // model decides.
         //
-        // The rule lives in `identity_text` because both wires need it, and the
-        // OpenAI-compatible one did not ask for it: it built its system string
-        // from the brief and the rendering rules alone, dropping the identity
-        // silently. An operator's `identity.md` was read, resolved, and then
-        // never sent — which is why the two wires disagreed about who the agent
-        // was rather than about how to reach it.
         // Held across the body construction: `MessagesReq` borrows it, so the
         // guard has to outlive the request value.
         let session_model = self.model.lock().expect("model mutex").clone();
@@ -1709,7 +1645,7 @@ impl Agent {
         // twice, which for a long session is the largest object the process
         // handles.
         let payload = serde_json::to_vec(&encoded).map_err(|e| AgentError::Api(format!("encode: {e}")))?;
-        let summary = crate::dryrun::RequestSummary::from_body("relay", &encoded, payload.len(), pruned);
+        let summary = crate::dryrun::RequestSummary::from_body(&encoded, payload.len(), pruned);
         Ok(BuiltRequest { payload, summary })
     }
 
@@ -1756,7 +1692,7 @@ impl Agent {
                     // what the proxy forwards upstream.
                     .header("content-type", "application/json")
                     .header("accept", "text/event-stream")
-                    .header("anthropic-version", claude_api::ANTHROPIC_VERSION);
+                    .header("anthropic-version", crate::relay::ANTHROPIC_VERSION);
                 if let Some((client_id, client_secret)) = relay.cloudflare_access() {
                     attempt = attempt
                         .header("CF-Access-Client-Id", client_id)
@@ -1773,85 +1709,6 @@ impl Agent {
         .await
     }
 
-    /// Build the `OpenAI` chat-completions body for the current history.
-    ///
-    /// Shared by [`Self::call_openai_compat`] and [`Self::dry_run_request`].
-    async fn build_openai_request(&self, cfg: &crate::openai::Config) -> Result<BuiltRequest, AgentError> {
-        let active = self.active.read().await;
-        // Static only. The live state is *not* appended here: this wire has one
-        // system string rather than a list, so putting the state in it would
-        // put mutable bytes at the very front — the defect this change exists
-        // to remove. `build_request` appends it after the history instead, for
-        // the same reason it goes last on the relay wire.
-        // The identity first, then the project's brief, then the terminal's rules
-        // — the same order and the same three parts as the relay wire.
-        //
-        // The identity used to be missing here, and that is not a matter of style:
-        // this path built its system string from the brief and the instructions
-        // alone, so an operator's `identity.md` was read, resolved, and dropped.
-        // An agent pointed at any OpenAI-compatible endpoint therefore answered
-        // "who are you" from its own training data — it had never been told.
-        let mut parts: Vec<String> = Vec::new();
-        if let Some(identity) = self.identity_text() {
-            parts.push(identity.into_owned());
-        }
-        if !self.brief.is_empty() {
-            parts.push(self.brief.clone());
-        }
-        parts.push(INSTRUCTIONS_MARKDOWN.to_owned());
-        let system = parts.join("\n\n");
-        let tool_specs = self.tools.specs().to_vec();
-        let state = cache::env_text(&active.session.cwd.display().to_string(), self.gate().as_str());
-        let body = crate::openai::build_request(
-            &cfg.model,
-            &system,
-            &state,
-            &tool_specs,
-            &active.history,
-            cfg.reasoning_effort.as_deref(),
-        );
-        drop(active);
-        let payload = serde_json::to_vec(&body).map_err(|e| AgentError::Api(format!("encode: {e}")))?;
-        let summary = crate::dryrun::RequestSummary::from_body(
-            "openai",
-            &body,
-            payload.len(),
-            // This wire has no anti-400 pruning pass; the history goes out as
-            // the relay builder left it.
-            cache::PruneReport::default(),
-        );
-        Ok(BuiltRequest { payload, summary })
-    }
-
-    /// Same turn, different wire: translate our Anthropic-shaped
-    /// history into an `OpenAI` chat-completions request against the
-    /// configured endpoint, and fold the response back into
-    /// `MessagesResp`. No OAuth dance — the API token is static.
-    async fn call_openai_compat(&self, cfg: &crate::openai::Config) -> Result<MessagesResp, AgentError> {
-        let built = self.build_openai_request(cfg).await?;
-        let resp = self
-            .http
-            .post(&cfg.chat_url)
-            .bearer_auth(&cfg.token)
-            // `.body()` rather than `.json()` because the bytes are already
-            // serialised; the header matches what `.json()` would set.
-            .header("content-type", "application/json")
-            .body(built.payload)
-            .send()
-            .await
-            .map_err(|e| AgentError::Http(e.to_string()))?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(AgentError::Api(api_error(status, &body)));
-        }
-        let raw = resp
-            .json::<crate::openai::ChatResp>()
-            .await
-            .map_err(|e| AgentError::Http(format!("decode: {e}")))?;
-        Ok(crate::openai::into_messages_resp(raw))
-    }
-
     /// Build the request the next turn would send and describe its shape,
     /// without recording the prompt or touching the network.
     ///
@@ -1865,10 +1722,7 @@ impl Agent {
                 content: ApiContent::Plain(text.to_owned()),
             });
         }
-        let built = match &self.provider {
-            Provider::Relay(_) => self.build_relay_request().await?,
-            Provider::OpenAiCompat(cfg) => self.build_openai_request(cfg).await?,
-        };
+        let built = self.build_relay_request().await?;
         Ok(built.summary)
     }
 }
@@ -3044,7 +2898,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("catbus-dry-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let session = crate::session::open_read_only(&dir, None, true).expect("read-only session");
-        let agent = Agent::new(Provider::Relay(Relay::new("http://127.0.0.1:9", "test-token")), session);
+        let agent = Agent::new(Relay::new("http://127.0.0.1:9", "test-token"), session);
 
         let summary = agent
             .dry_run_request(Some("hello there"))
