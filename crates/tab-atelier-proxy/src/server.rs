@@ -17,7 +17,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use crate::users::Store;
-use crate::{account, inspect, provider, qos, usage};
+use crate::{inspect, provider, qos, usage};
 
 /// Everything a request handler needs.
 pub struct State {
@@ -27,9 +27,6 @@ pub struct State {
     pub usage: Mutex<usage::Store>,
     /// Who goes next when the shared quota is tight.
     pub sched: Mutex<qos::Sched>,
-    /// How much of the shared plan has been USED, polled from upstream.
-    /// Consumed, not remaining: 1.0 means exhausted.
-    pub account: Mutex<account::Monitor>,
     /// Everywhere a request can go.
     ///
     /// Behind a lock because it is editable at runtime: an operator adds a
@@ -89,7 +86,6 @@ impl State {
             store: Mutex::new(Store::load(dir.join("users.json")).expect("fresh store")),
             usage: Mutex::new(usage::Store::load(&dir)),
             sched: Mutex::new(qos::Sched::new()),
-            account: Mutex::new(account::Monitor::load(&dir)),
             registry: Mutex::new(provider::Registry::default()),
             registry_path: dir.join("providers.json"),
             provider_backoff: Mutex::new(std::collections::BTreeMap::new()),

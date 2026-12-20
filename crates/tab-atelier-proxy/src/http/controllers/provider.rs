@@ -197,12 +197,6 @@ pub(crate) fn rotate_key(
     let Some(auth) = auth else {
         return Err(Failure::problem(404, "no such provider"));
     };
-    // Refused BEFORE anything is written, and refused on the server as well as
-    // in the UI: a disabled button is a hint, and the API is reachable without
-    // one.
-    if let Some(reason) = auth.no_key_reason(id) {
-        return Err(Failure::problem(400, reason));
-    }
     // **Write where the entry READS, not where we would put a new file.**
     //
     // `credential_ready` checks the path stored in `auth`, so writing the
@@ -214,7 +208,7 @@ pub(crate) fn rotate_key(
     let canonical = provider::provider_key_path(&registry_dir(state), id);
     let path = match &auth {
         provider::Auth::ApiKeyFile { path } if !path.is_empty() => std::path::PathBuf::from(path),
-        _ => canonical.clone(),
+        provider::Auth::ApiKeyFile { .. } => canonical.clone(),
     };
     if path != canonical {
         // Worth saying out loud, because it is invisible otherwise: the entry is
@@ -332,9 +326,9 @@ pub(crate) fn rename(id: &str, request: &RenameProvider, state: &Arc<State>) -> 
         let reg = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.get(id).map_or_else(
             || crate::provider::provider_key_path(&config_dir, id),
-            |p| match &p.auth {
-                crate::provider::Auth::ApiKeyFile { path } => std::path::PathBuf::from(path),
-                _ => crate::provider::provider_key_path(&config_dir, id),
+            |p| {
+                let crate::provider::Auth::ApiKeyFile { path } = &p.auth;
+                std::path::PathBuf::from(path)
             },
         )
     };
@@ -441,12 +435,10 @@ mod tests {
             .upsert(provider);
     }
 
-    /// A provider of the kind only the registry can hold: no key file, the
-    /// host's own login.
-    fn host_login(state: &Arc<State>, id: &str, weight: i32) -> crate::provider::Provider {
+    /// A provider whose credential the form does not carry: an env-backed one.
+    fn file_login(state: &Arc<State>, id: &str, weight: i32) -> crate::provider::Provider {
         let mut p = Preset::Deepseek.provider(&registry_dir(state));
         p.id = id.to_owned();
-        p.auth = Auth::ClaudeOauth;
         p.preference = weight;
         p
     }
@@ -572,7 +564,7 @@ mod tests {
         let state = state_for("preserve-auth");
         assert_eq!(answered(save(&custom("shared"), &state)), 200);
 
-        seed(&state, host_login(&state, "shared", 10));
+        seed(&state, file_login(&state, "shared", 10));
 
         // A second save through the form, carrying a key the way the UI would.
         let mut again = custom("shared");
@@ -588,7 +580,7 @@ mod tests {
             .auth
             .clone();
         assert!(
-            matches!(kept, Auth::ClaudeOauth),
+            matches!(kept, Auth::ApiKeyFile { .. }),
             "the auth kind was overwritten by a form that has no field for it: {kept:?}"
         );
     }
@@ -599,7 +591,7 @@ mod tests {
         // silently resetting it to the default would change how traffic is
         // distributed across providers by editing something else.
         let state = state_for("preserve-weight");
-        seed(&state, host_login(&state, "weighted", 42));
+        seed(&state, file_login(&state, "weighted", 42));
         assert_eq!(answered(save(&custom("weighted"), &state)), 200);
 
         let weight = state
@@ -632,7 +624,7 @@ mod tests {
     #[test]
     fn a_save_keeps_the_price_the_form_cannot_express() {
         let state = state_for("preserve-price");
-        let mut mine = host_login(&state, "mine", 10);
+        let mut mine = file_login(&state, "mine", 10);
         mine.models = vec![Model::new("bespoke-model", Class::Balanced, 7).priced(1, 2, 3)];
         let by_hand = mine.models[0].price;
         assert!(by_hand.is_some(), "the fixture has a rate to lose");
@@ -1061,31 +1053,6 @@ mod tests {
         let state = state_for("rotate-missing");
         let reply = rotate_key("nobody", &RotateProviderKey { key: "k".to_owned() }, &state);
         assert_eq!(answered(reply), 404);
-    }
-
-    #[test]
-    fn rotating_a_key_on_a_provider_that_cannot_hold_one_is_refused() {
-        // Writing a key for a `claude_oauth` provider used to succeed and do
-        // nothing — the file is never read, because the egress uses the host's
-        // own login. It left a live credential on disk that no code path
-        // consults, and an operator who later changed the auth kind would find
-        // a key they had forgotten they pasted, suddenly in use.
-        let state = state_for("rotate-oauth");
-        seed(&state, host_login(&state, "host-login", 10));
-
-        let reply = rotate_key(
-            "host-login",
-            &RotateProviderKey {
-                key: "sk-never-read".to_owned(),
-            },
-            &state,
-        );
-        assert_eq!(answered(reply), 400, "refused rather than silently ignored");
-
-        // And nothing was written: the point of refusing is that no credential
-        // is left on disk.
-        let path = provider::provider_key_path(&registry_dir(&state), "host-login");
-        assert!(!path.exists(), "a key was written anyway: {}", path.display());
     }
 
     // ── removing ────────────────────────────────────────────────────────────

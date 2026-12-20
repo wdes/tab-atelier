@@ -138,7 +138,7 @@ Both app packages depend on it and neither ships the binary. It declares `Replac
 - `tab-atelier set-status` CLI for in-tab tools (agents, hooks, scripts) to publish thinking/waiting/error state to the desktop LED
 - `tab-atelier logs [--lines N] [--json]` — tail the **running** daemon's recent log records (`GET /logs`). Loopback callers only: the route refuses anything that isn't 127.0.0.1, because the API binds `0.0.0.0` by default and the records name tabs, working directories and errors. Distinct from `tab-atelier log <filter>`, which sets what the *next* start writes to a file.
 - `tab-atelier remote …` — mirror tabs from another instance, attach a sidecar terminal, transfer files (sandboxed). See [Remote tabs](#remote-tabs)
-- **Anthropic API relay** — run Claude locally but route its API calls through a remote tab-atelier that reuses the remote's Claude login (no API key on the local box). See [Anthropic API relay](#anthropic-api-relay)
+- **Anthropic API relay** — run Claude locally but route its API calls through `tab-atelier-proxy`, which switches between configured providers (no provider key on the local box). See [Anthropic API relay](#anthropic-api-relay)
 - **Per-tab / global env vars** — inject env into tabs from the CLI (`tab-atelier env set …`). See [Environment variables](#environment-variables)
 - **Headless variant** ships as a separate `tab-atelier-headless.deb` (no gpui / x11rb / qrcode deps, 7.9 MB vs 12 MB) for servers — same HTTP API, no display required
 - Wakatime time tracking (reads API key from Zed settings)
@@ -357,7 +357,7 @@ The connection is allowed through (Phase 2 uses `disable_verification` on the wi
 
 ## Anthropic API relay
 
-Run **Claude Code + tab-atelier locally**, but have every Claude → Anthropic API call travel through **another tab-atelier** (a remote `tab-atelier-headless`), which makes the real outbound call **reusing the remote's own `claude` login** (OAuth in `~/.claude`). The local machine never holds an Anthropic credential and doesn't need to reach `api.anthropic.com` — only the remote does.
+Run **Claude Code + tab-atelier locally**, but have every Claude → Anthropic API call travel through **another tab-atelier** (a remote `tab-atelier-headless`), where `tab-atelier-proxy` makes the real outbound call to its configured provider with its own key. The local machine never holds an upstream credential and doesn't need to reach the provider — only the proxy host does.
 
 When relay mode is on, every claude tab is spawned with:
 
@@ -430,7 +430,7 @@ catbus-agent --relay-url https://proxy.example.org --relay-token tap_…
 
 With no flags it reads the relay endpoint from the same `preferences.json`, so on a machine that already runs tab-atelier a plain `catbus-agent` works. `CATBUS_RELAY_URL`, `CATBUS_RELAY_TOKEN` and `CATBUS_PREFERENCES` are the env equivalents.
 
-The Claude login lives **only** on the relay. `catbus-agent` no longer reads `~/.claude/.credentials.json`, no longer refreshes an OAuth token, and cannot be pointed at `api.anthropic.com` — with no relay configured it refuses to start rather than silently going direct. So an agent tab works on a box with no `claude` login at all (a CI runner, a container): it needs only a relay token, and there is no subscription credential in its environment or its crash reports. Reasoning blocks from a model the relay routes to are kept verbatim in the transcript the upstream requires back, but are never shown as the answer.
+The upstream provider key lives **only** on the relay. `catbus-agent` no longer reads `~/.claude/.credentials.json`, no longer refreshes an OAuth token, and cannot be pointed at `api.anthropic.com` — with no relay configured it refuses to start rather than silently going direct. So an agent tab works on a box with no `claude` login at all (a CI runner, a container): it needs only a relay token, and there is no subscription credential in its environment or its crash reports. Reasoning blocks from a model the relay routes to are kept verbatim in the transcript the upstream requires back, but are never shown as the answer.
 
 #### Reply formatting
 
@@ -813,7 +813,7 @@ tab-atelier gossip                     # converge boards with configured remotes
 | [`docs/config-guide.md`](docs/config-guide.md) | configuring it: where its files live, the identity file, choosing the tool set, and how an internet-disabled tab still reaches the relay |
 | [`docs/self-organization.md`](docs/self-organization.md) | the model: leases, contract net, gossip, the federation-vs-confederation distinction, and why this is CRDTs rather than Raft |
 | [`docs/fleet-playbook.md`](docs/fleet-playbook.md) | the operational side, written to be handed to an agent: fill a board, spawn workers, and — the part that matters — verify what they report |
-| [`docs/proxy.md`](docs/proxy.md) | `tab-atelier-proxy`: one Claude login shared by a team, with an account and a key per person instead of one token for everybody |
+| [`docs/proxy.md`](docs/proxy.md) | `tab-atelier-proxy`: the Anthropic Messages API gateway that switches between configured providers, with an account and a key per person |
 | [`docs/pi.md`](docs/pi.md) | the pi coding agent in a tab: the bridge extension behind `tab-atelier pi`, and how it reaches the relay |
 
 `scripts/self-org-sandbox.sh` runs the whole thing across two sandboxed daemons without touching anything of yours.

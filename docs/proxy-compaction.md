@@ -279,15 +279,13 @@ already in the file:
 key loads as `none` rather than failing. A file that does not parse costs every
 key in it, which is every login in the file.
 
-**`none` is the default, and it is the right value on the Anthropic provider.**
-The whole point is that the operator sets it per hop, with the reasoning above
-visible in the same file the routing already reads.
+**`none` is the default**, and the operator chooses per account with the
+reasoning above visible in the same file the routing already reads.
 
 Worth saying plainly: a global `compact: "all"` on every provider would be a
-configuration that quietly costs its owner money. If a global control is ever
-added it should refuse to apply to a provider whose `auth.kind` is
-`claude_oauth` — a setting that cannot be correct is a setting that should not
-be offerable.
+configuration that quietly costs its owner money on providers with prompt
+caching. A setting that cannot be correct is a setting that should not be
+offerable.
 
 That rule is enforced on the four levels that exist, not merely in the UI:
 `Provider::compact_refusal` is checked on the save path, so `POST

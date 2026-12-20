@@ -16,14 +16,34 @@
 //! proxy's copy (no 0600-from-creation write, no `sync_all`, no OAuth error
 //! decoding). Deleted rather than left to rot.
 //!
-//! What remains of the wire protocol lives in [`claude_api`], shared with the
-//! proxy and `catbus-agent`.
+//! The relay speaks the Anthropic Messages API; the proxy owns upstream
+//! provider switching and the Anthropic-wire beta flags stay standard.
 
 use std::time::Duration;
 
-/// Beta flags and API version, re-exported so callers have one import for the
-/// relay rather than two. The definitions are [`claude_api`]'s.
-pub use claude_api::{ANTHROPIC_BETA, ANTHROPIC_VERSION, BASE_API_URL as ANTHROPIC_BASE, merge_beta};
+/// The Anthropic Messages API version this client sends.
+pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+/// Beta flags the Anthropic wire expects from a Claude Code client.
+pub const ANTHROPIC_BETA: &str = "claude-code-20250219";
+
+/// Union the client's `anthropic-beta` with flags the hop needs, keeping the
+/// client's order and deduplicating case-insensitively.
+#[must_use]
+pub fn merge_beta(client: Option<&str>, required: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for flag in client
+        .unwrap_or("")
+        .split(',')
+        .chain(required.split(','))
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+    {
+        if !out.iter().any(|k| k.eq_ignore_ascii_case(flag)) {
+            out.push(flag);
+        }
+    }
+    out.join(",")
+}
 
 /// A ureq agent for relay calls.
 ///
@@ -70,7 +90,6 @@ mod tests {
     #[test]
     fn relay_header_constants_match_claude_code() {
         assert_eq!(ANTHROPIC_VERSION, "2023-06-01");
-        assert!(ANTHROPIC_BETA.contains("oauth-2025-04-20"));
         assert!(ANTHROPIC_BETA.contains("claude-code-20250219"));
     }
 }

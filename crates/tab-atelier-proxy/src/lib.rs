@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! `tab-atelier-proxy` — a multi-user Anthropic API proxy for a tab-atelier
-//! fleet.
+//! `tab-atelier-proxy` — a multi-user Anthropic Messages API gateway with
+//! provider switching.
 //!
 //! # What moved here, and why
 //!
@@ -26,11 +26,9 @@
 //!   administer anything.
 //! * the **admin token** opens the account API and the web UI. It stays put.
 //!
-//! Neither is the Claude credential: that is the proxy host's own OAuth login,
-//! it never leaves the machine, and a leaked user key cannot be replayed
-//! against Anthropic directly.
+//! The proxy holds no Claude credential: every upstream is a configured
+//! provider with its own API key.
 
-pub mod account;
 pub mod budget;
 pub mod classifier;
 pub mod compact;
@@ -64,10 +62,8 @@ pub fn now_rfc3339() -> String {
 /// dates instead of whatever the clock says.
 ///
 /// jiff rather than a hand-rolled civil-from-days: it is already compiled into
-/// this binary via `env_logger`, and the inverse of this function
-/// ([`account::epoch_of`]) has to agree with it exactly —
-/// two independent implementations of the same calendar is the kind of pair
-/// that stays correct until a leap year says otherwise.
+/// this binary via `env_logger`, and one implementation of the calendar is
+/// one implementation of its bugs.
 #[must_use]
 pub fn now_rfc3339_at(secs: u64) -> String {
     let ts = i64::try_from(secs)

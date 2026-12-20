@@ -17,13 +17,11 @@
 
 use std::sync::Arc;
 
-use crate::http::guards::Arrival;
-use crate::http::raw::Raw;
 use crate::http::resources;
 use crate::server::State;
-use crate::transport::{Doc, Failure};
+use crate::transport::Doc;
+use crate::usage;
 use crate::users::Account;
-use crate::{egress, usage};
 
 /// What this account has spent, by window and by model.
 ///
@@ -59,68 +57,9 @@ pub(crate) fn me_usage(state: &Arc<State>, who: &Account, window: Option<&str>) 
     })
 }
 
-/// Install a repaired credential, on behalf of the caller.
-///
-/// The credential is repaired rather than replaced: the tab's own login is
-/// re-pointed at this proxy, so the secret the user already has keeps working
-/// and nothing has to be handed around. It is a blocking call — it may make up
-/// to two requests to Anthropic — and it is off the async runtime for that
-/// reason, because a slow upstream must not stall every other tab.
-///
-/// A body that is not JSON, or not a credential, is refused before anything is
-/// written. 409 is for the state not permitting it (a working proxy, somebody
-/// else's account) as distinct from 400, "you sent rubbish" — a client can then
-/// tell "nothing to fix" from "try again properly".
-pub(crate) async fn me_credentials(
-    state: &Arc<State>,
-    who: &Account,
-    arrival: &Arrival,
-    body: Raw,
-) -> Result<Doc<resources::CredentialsResource>, Failure> {
-    let _ = state;
-    let Ok(raw) = String::from_utf8(body.bytes().to_vec()) else {
-        return Err(Failure::problem(400, "body is not UTF-8"));
-    };
-    let ip = arrival.ip.clone();
-    let outcome = tokio::task::spawn_blocking(move || egress::repair_credentials(&raw)).await;
-    match outcome {
-        Ok(Ok(imported)) => {
-            log::warn!(
-                "claude credential replaced via /me/credentials by {} <{}> from {ip}",
-                who.display_name(),
-                who.email,
-            );
-            let installed_for = imported.identity.map(|i| i.email).unwrap_or_default();
-            Ok(Doc::ok(resources::CredentialsResource::installed(installed_for)))
-        }
-        Ok(Err(e)) => {
-            log::warn!(
-                "credential repair refused for {} <{}> from {ip}: {e}",
-                who.display_name(),
-                who.email,
-            );
-            Err(Failure::problem(409, e))
-        }
-        Err(_) => Err(Failure::problem(500, "credential repair panicked")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The seeded account, made if it is not there.
-    ///
-    /// The status a `Result`-returning handler answered, whichever side it is.
-    ///
-    /// An installed credential is a `Doc` now and a refusal still a `Reply`, so
-    /// the two arrive through one type and a test reads the status.
-    fn answered<T, const CODE: u16>(reply: Result<Doc<T, CODE>, Failure>) -> u16 {
-        match reply {
-            Ok(doc) => doc.status,
-            Err(refusal) => refusal.status,
-        }
-    }
 
     /// The store the tests share is persisted to disk and never cleared, so a
     /// helper that always added would start failing on the second run. Finding
@@ -161,27 +100,5 @@ mod tests {
         // numbers, not an error page.
         let (state, who) = state_with_account();
         assert_eq!(me_usage(&state, &who, Some("nonsense")).status, 200);
-    }
-
-    #[test]
-    fn a_body_that_is_not_utf8_is_a_400_not_a_panic() {
-        let (state, who) = state_with_account();
-        let arrival = Arrival {
-            peer: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            ip: "127.0.0.1".to_owned(),
-            presented: String::new(),
-            method: http::Method::POST,
-            target: "/me/credentials".to_owned(),
-            headers: http::HeaderMap::new(),
-        };
-        let reply = tokio::runtime::Runtime::new()
-            .expect("runtime")
-            .block_on(me_credentials(
-                &state,
-                &who,
-                &arrival,
-                Raw(bytes::Bytes::from_static(&[0xff, 0xfe])),
-            ));
-        assert_eq!(answered(reply), 400);
     }
 }

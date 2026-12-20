@@ -19,10 +19,13 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 
-/// The binary under test, built by cargo for this integration target.
-const BIN: &str = env!("CARGO_BIN_EXE_tab-atelier-proxy");
+use tab_atelier_proxy::inspect;
+use tab_atelier_proxy::qos;
+use tab_atelier_proxy::server::{State, serve_on};
+use tab_atelier_proxy::usage;
+use tab_atelier_proxy::users::Store;
 
 /// A directory that cleans itself up.
 struct Scratch(PathBuf);
@@ -31,14 +34,7 @@ impl Scratch {
     fn new(name: &str) -> Self {
         let p = std::env::temp_dir().join(format!("ta-bearer-auth-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(p.join("home/.claude")).expect("mkdir");
-        // A far-future expiry so the egress never reaches the real OAuth
-        // endpoint while these tests run.
-        std::fs::write(
-            p.join("home/.claude/.credentials.json"),
-            r#"{"claudeAiOauth":{"accessToken":"oat","refreshToken":"r","expiresAt":9999999999999,"scopes":[]}}"#,
-        )
-        .expect("write creds");
+        std::fs::create_dir_all(&p).expect("mkdir");
         Self(p)
     }
 
@@ -53,106 +49,14 @@ impl Drop for Scratch {
     }
 }
 
-/// A child killed when the test ends, however it ends.
-///
-/// `stderr` stays here rather than on the [`Child`] so that the drain thread
-/// outlives `wait_until_listening` and keeps the buffer available for a
-/// failure message later in the test.
-struct Serving {
-    child: Child,
-    stderr: Option<Stderr>,
-}
-
-impl Drop for Serving {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// A child's stderr, drained continuously on a thread.
-///
-/// Reading it only when the child has already died (the previous shape) looks
-/// harmless and is not: the proxy logs about a kilobyte per refused request at
-/// `RUST_LOG=warn`, the pipe buffer holds 64 KiB, and nothing empties it while
-/// the test runs. Past that the child blocks in `write` and stops answering.
-/// [`a_malformed_authorization_header_is_refused_rather_than_fatal`] sends 33
-/// bad headers, so it was the first to stall: the connection was accepted and
-/// then went silent, the 10s read timeout expired, and the test failed on an
-/// empty response — intermittently, because whether the ceiling is reached
-/// depends on how much else the binary is doing.
-///
-/// The thread reads to end of output, so the buffer also still holds whatever
-/// the child said before it died, which is what the failure messages want.
-struct Stderr(std::sync::Arc<std::sync::Mutex<String>>);
-
-impl Stderr {
-    fn drain(mut pipe: std::process::ChildStderr) -> Self {
-        let buffer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let sink = std::sync::Arc::clone(&buffer);
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 4096];
-            loop {
-                match pipe.read(&mut chunk) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        // Lock poisoning would mean a previous panic while
-                        // formatting; the text is diagnostic only, so recover.
-                        let mut sink = match sink.lock() {
-                            Ok(guard) => guard,
-                            Err(poisoned) => poisoned.into_inner(),
-                        };
-                        sink.push_str(&String::from_utf8_lossy(&chunk[..n]));
-                    }
-                }
-            }
-        });
-        Self(buffer)
-    }
-
-    fn text(&self) -> String {
-        match self.0.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
-    }
-}
-
-/// Run the CLI the way an operator would, on the same directories the server
-/// will get — the two disagreeing is the bug this harness exists to catch.
-fn cli(scratch: &Path, args: &[&str]) -> String {
-    let out = Command::new(BIN)
-        .args(args)
-        .env("TAB_ATELIER_PROXY_CONFIG", scratch.join("config"))
-        .env("TAB_ATELIER_PROXY_STATE", scratch.join("state"))
-        .env("HOME", scratch.join("home"))
-        .output()
-        .expect("run the CLI");
-    assert!(
-        out.status.success(),
-        "`{}` failed: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn free_port() -> u16 {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    l.local_addr().expect("addr").port()
-}
-
 /// A running proxy, owning everything it needs to keep running.
 ///
 /// One struct rather than a tuple because the scratch directory has to outlive
 /// the server: dropping it deletes the state the server is still writing to.
-/// Returning them detached from the child is how the first version of this file
-/// removed its own working directory mid-test.
 struct Proxy {
     #[allow(dead_code, reason = "held for its Drop: it deletes the directory")]
     scratch: Scratch,
-    #[allow(dead_code, reason = "held for its Drop: it kills the server")]
-    child: Serving,
+    state: Arc<State>,
     port: u16,
     token: String,
 }
@@ -164,102 +68,55 @@ impl Proxy {
     }
 
     /// Start against a directory the caller has already prepared.
-    ///
-    /// This is how a test gets an installation with accounts or keys in it
-    /// before the server comes up — the CLI writes the same files the server
-    /// reads, so arranging state means running the CLI first.
     fn start_with(scratch: Scratch) -> Self {
-        let token = cli(scratch.path(), &["admin-token"]).trim().to_owned();
+        let dir = scratch.path();
+        let token = tab_atelier_proxy::admin_token(dir).expect("admin token");
         assert!(token.starts_with("tap_"), "unexpected token: {token}");
+        let state = Arc::new(State {
+            store: Mutex::new(Store::load(dir.join("users.json")).expect("store")),
+            usage: Mutex::new(usage::Store::load(dir.join("usage"))),
+            sched: Mutex::new(qos::Sched::new()),
+            inspect: Mutex::new(inspect::Store::load(dir)),
+            wake: tokio::sync::Notify::new(),
+            registry: Mutex::new(tab_atelier_proxy::provider::Registry::default()),
+            registry_path: dir.join("providers.json"),
+            provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+            admin_token: token.clone(),
+            // The repository's own assets, so `/` serves a real page rather than
+            // whatever the installed package happens to hold.
+            web_root: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")),
+        });
 
-        // A port is picked, then released, then handed to the child — and any
-        // test running in parallel can take it in that window, which is a
-        // `free_port` race and not a defect in the proxy. Three attempts: a port
-        // lost three times in a row means something other than scheduling, and
-        // the real diagnostics are more useful than a fourth try.
-        //
-        // Two ways to lose it, and the louder one is `wait_until_listening`
-        // seeing our child die before it binds. The quiet one is worse: another
-        // test binary's proxy — a `--workspace` run has several at once — binds
-        // the port first and answers, so the connect succeeds and every request
-        // in this test then goes to a server holding a *different* admin token.
-        // The wrong tokens are still refused, so the loop below passes, and the
-        // real one is refused too: `a_wrong_token_is_refused` failed exactly
-        // that way, on the one assertion that expects 200. Proving the server is
-        // ours is therefore part of starting it, and the token is the proof:
-        // only a proxy reading this scratch directory accepts it.
-        let mut attempt = 0;
-        let (port, child) = loop {
-            attempt += 1;
-            let port = free_port();
-            let mut child = Command::new(BIN)
-                .args(["serve", "--listen", &format!("127.0.0.1:{port}")])
-                .env("TAB_ATELIER_PROXY_CONFIG", scratch.path().join("config"))
-                .env("TAB_ATELIER_PROXY_STATE", scratch.path().join("state"))
-                .env("HOME", scratch.path().join("home"))
-                // The repository's own assets, so `/` serves a real page rather than
-                // whatever the installed package happens to hold.
-                .env(
-                    "TAB_ATELIER_PROXY_WEB",
-                    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
-                )
-                .env("RUST_LOG", "warn")
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("spawn the proxy");
-
-            let mut child = Serving {
-                // Drained from the moment it starts; see [`Stderr`] for why
-                // reading it only after death is not enough.
-                stderr: child.stderr.take().map(Stderr::drain),
-                child,
-            };
-            match wait_until_listening(port, &mut child.child, child.stderr.as_ref()) {
-                Ok(()) if answers_with(port, &token) => break (port, child),
-                Ok(()) if attempt < 3 => {
-                    eprintln!("attempt {attempt} on port {port} lost: it answers, but not with our token");
-                }
-                Ok(()) => panic!(
-                    "three ports running answered with a credential that is not this installation's; \
-                     something other than a lost port is going on"
-                ),
-                Err(why) if attempt < 3 => {
-                    eprintln!("attempt {attempt} on port {port} lost: {why}; retrying");
-                }
-                Err(why) => panic!("the proxy never came up in {attempt} attempts: {why}"),
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("probe a free port")
+            .local_addr()
+            .expect("addr")
+            .port();
+        let serving = Arc::clone(&state);
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            rt.block_on(async move {
+                let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                let _ = serve_on(addr, serving).await;
+            });
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                return Self {
+                    scratch,
+                    state,
+                    port,
+                    token,
+                };
             }
-        };
-
-        Self {
-            scratch,
-            child,
-            port,
-            token,
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        panic!("the proxy never started on port {port}");
     }
-}
-
-/// Block until the port answers.
-///
-/// Returns the reason it did not, rather than panicking, so a caller can pick
-/// another port and try again — see [`Proxy::start_with`] for why it must.
-fn wait_until_listening(port: u16, child: &mut Child, stderr: Option<&Stderr>) -> Result<(), String> {
-    for _ in 0..200 {
-        // The child's death is checked first, and the order matters: `connect`
-        // succeeds against any socket bound to the port, including one belonging
-        // to another test. Asking whether our child is alive is the only question
-        // whose answer is unambiguous.
-        if let Ok(Some(status)) = child.try_wait() {
-            let err = stderr.map(Stderr::text).unwrap_or_default();
-            return Err(format!("exited ({status}) before listening: {err}"));
-        }
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return Ok(());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    Err(format!("never listened on {port}"))
 }
 
 /// One request, as raw bytes, with an explicit `Connection: close`.
@@ -321,16 +178,6 @@ fn body(response: &str) -> String {
         .split_once("\r\n\r\n")
         .map(|(_, b)| b.to_owned())
         .unwrap_or_default()
-}
-
-/// Whether the server on `port` accepts `token`.
-///
-/// Lenient on purpose, unlike [`status`]: this runs against a socket that may
-/// belong to something other than our proxy, and a harness asking "is this
-/// mine?" must answer no rather than panic when the answer is a truncated or
-/// unparseable response.
-fn answers_with(port: u16, token: &str) -> bool {
-    get_authed(port, "/api/users", token).split_whitespace().nth(1) == Some("200")
 }
 
 // ── the decision this file pins ──────────────────────────────────────────────
@@ -430,18 +277,17 @@ fn the_operator_token_opens_the_api() {
 /// relay key opened `/api/*`, every tab could rewrite every account.
 #[test]
 fn a_relay_key_does_not_open_the_operator_surface() {
-    let scratch = Scratch::new("relay-key");
-    cli(scratch.path(), &["add", "Ada", "Lovelace", "ada@example.com"]);
-    let minted = cli(scratch.path(), &["add-key", "ada@example.com", "laptop"]);
-    let proxy = Proxy::start_with(scratch);
+    let proxy = Proxy::start("relay-key");
     let port = proxy.port;
-
-    let key = minted
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("key: "))
-        .unwrap_or_else(|| panic!("no key in the CLI output: {minted}"))
-        .trim()
-        .to_owned();
+    let key = {
+        let mut store = proxy
+            .state
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ada = store.add("Ada", "Lovelace", "ada@example.com").expect("add");
+        store.add_key(&ada.email, "laptop").expect("key").1
+    };
     assert!(key.starts_with("tap_"), "unexpected key: {key}");
     assert_ne!(key, proxy.token, "the fixture must use two different secrets");
 

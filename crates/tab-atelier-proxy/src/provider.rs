@@ -109,84 +109,31 @@ pub enum Wire {
 }
 
 /// How to authenticate to a provider.
+///
+/// The only way is a key file written from the web interface: the proxy runs
+/// as a service and its provider wiring comes from the UI alone, never from
+/// process environment variables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Auth {
-    /// The proxy host's own Claude login, refreshed as needed. No API key
-    /// anywhere, which is why the subscription can be shared at all.
-    ClaudeOauth,
-    /// A key read from the environment at startup. Named rather than inlined:
-    /// a credential in a config file is a credential in a backup.
-    ApiKeyEnv { var: String },
-    /// A key in its own file, `0600`.
+    /// A key in its own file, `0600`, written and rotated from the web UI.
     ///
-    /// This is what makes a provider addable from the web UI. `ApiKeyEnv`
-    /// cannot be: the service has already started, its environment is fixed,
-    /// and `set_var` is unsafe. The alternative — inlining the key in
-    /// `providers.json` — would put a live credential in the file an operator
-    /// is most likely to copy around or paste into a bug report, which is the
-    /// exact thing `ApiKeyEnv`'s comment above refuses to do.
-    ///
-    /// So the key gets its own file, written by the UI, readable only by the
-    /// service account. `providers.json` records where, and never what.
+    /// The key gets its own file rather than living in `providers.json`, which
+    /// is the file an operator is most likely to copy around or paste into a
+    /// bug report. `providers.json` records where, and never what.
     ApiKeyFile { path: String },
 }
 
 impl Auth {
     /// The credential, masked for display: `sk-0cb68*****31ff`.
     ///
-    /// The operators of the frontends this imitates show exactly this, and for a
-    /// good reason: it is enough to tell *which* key is installed — the one ending
-    /// `31ff` that you pasted last week, or the one ending `0a1c` from the
-    /// account you are closing — without putting the credential on screen, in a
-    /// screenshot, or in a browser's history.
-    ///
-    /// Returns `None` when there is nothing to show, so the caller can say "not
-    /// set" rather than render an empty mask. It never returns the key itself:
-    /// see [`mask_secret`].
-    #[must_use]
-    pub fn masked_with(&self, get: impl Fn(&str) -> Option<String>) -> Option<String> {
-        self.secret_with(get).ok().map(|k| mask_secret(&k))
-    }
-
-    /// The same, read from the environment the way the proxy itself reads it.
-    ///
-    /// The shorthand for callers that have no injected lookup — the key dialog —
-    /// so a provider configured from `$DEEPSEEK_KEY` shows its fingerprint
-    /// instead of an empty box that reads as "not set".
+    /// Enough to tell *which* key is installed without putting the credential
+    /// on screen, in a screenshot, or in a browser's history. Returns `None`
+    /// when there is nothing to show, so the caller can say "not set" rather
+    /// than render an empty mask.
     #[must_use]
     pub fn masked(&self) -> Option<String> {
-        self.masked_with(|v| std::env::var(v).ok())
-    }
-
-    /// Whether a key can be set for this provider from the UI or the API.
-    ///
-    /// Only a file-backed credential can. The other two have a credential
-    /// already, and it does not live here: writing a key file for a
-    /// `claude_oauth` provider would be a write no code path reads, leaving a
-    /// live Anthropic key on disk that nothing consults — and that an operator
-    /// who later changed the auth kind would find suddenly in use.
-    #[must_use]
-    pub const fn accepts_a_key(&self) -> bool {
-        matches!(self, Self::ApiKeyFile { .. })
-    }
-
-    /// Why a key cannot be set, phrased so the reader knows what to do instead.
-    ///
-    /// `None` when it can be.
-    #[must_use]
-    pub fn no_key_reason(&self, id: &str) -> Option<String> {
-        // Single lines each: a `\`-continued Rust literal is tempting here and
-        // the indentation of the next line ends up inside the message.
-        match self {
-            Self::ApiKeyFile { .. } => None,
-            Self::ClaudeOauth => Some(format!(
-                "provider {id} uses the proxy host's own Claude login — there is no key to set. Re-import it with `tab-atelier-proxy import-credentials`."
-            )),
-            Self::ApiKeyEnv { var } => Some(format!(
-                "provider {id} reads its key from ${var} — set that in the service's environment and restart it. Writing a file here would be ignored."
-            )),
-        }
+        self.secret().ok().map(|k| mask_secret(&k))
     }
 
     /// The credential, or a message saying what is missing.
@@ -195,14 +142,9 @@ impl Auth {
     /// a file write and not a restart.
     ///
     /// # Errors
-    /// The environment variable is unset or empty, or the file cannot be read
-    /// or is empty.
-    pub fn secret_with(&self, get: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    /// The file cannot be read or is empty.
+    pub fn secret(&self) -> Result<String, String> {
         match self {
-            Self::ClaudeOauth => Err("claude_oauth is resolved by the egress, not here".to_owned()),
-            Self::ApiKeyEnv { var } => get(var)
-                .filter(|k| !k.trim().is_empty())
-                .ok_or_else(|| format!("no credential in ${var}")),
             Self::ApiKeyFile { path } => {
                 let raw = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
                 let key = raw.trim().to_owned();
@@ -858,34 +800,11 @@ impl Provider {
         self.peak.as_ref().and_then(|p| p.active_until(now))
     }
 
-    /// Whether sending to this provider spends the shared Claude subscription.
-    ///
-    /// True exactly when the credential is the host's own Claude login, which
-    /// is also what [`Provider::unusable_reason`] ties to Anthropic's host —
-    /// so "spends the plan" and "is the subscription" cannot drift apart.
-    ///
-    /// This is the line the `QoS` scheduler is drawn along. Its budget is read
-    /// from `anthropic-ratelimit-*` headers and from the plan monitor, so it
-    /// measures ONE quota; a request bound for a provider that bills
-    /// separately is not spending it and must not be gated by it. Getting this
-    /// wrong is not subtle in effect — a saturated subscription stops traffic
-    /// it has nothing to do with, and the far end that could have served it
-    /// sits idle.
-    #[must_use]
-    pub const fn uses_the_subscription(&self) -> bool {
-        matches!(self.auth, Auth::ClaudeOauth)
-    }
-
     /// Why compaction must not be enabled on this provider, if it must not be.
     ///
-    /// `claude_oauth` means the subscription hop, and compaction there is
-    /// self-defeating rather than merely useless. `cache_control` breakpoints
-    /// make everything before the last one a cache read at roughly a tenth of
-    /// list price; a body rewritten in the middle of `messages` invalidates
-    /// every breakpoint after the edit, so the next turn is a full-price miss.
-    /// A shorter body and a bigger bill is a configuration that cannot be
-    /// correct, and a setting that cannot be correct should not be offerable —
-    /// enforced here so the API refuses it as well as the button.
+    /// A level that drops thinking blocks cannot be served by a hop that
+    /// requires them back. Refused per level rather than wholesale, because
+    /// `tools` alone is fine there: it only rewrites tool results.
     ///
     /// `None` when the level is acceptable, including `none` on any provider.
     #[must_use]
@@ -893,9 +812,6 @@ impl Provider {
         if wanted.is_none() {
             return None;
         }
-        // A level that drops thinking blocks cannot be served by a hop that
-        // requires them back. Refused per level rather than wholesale, because
-        // `tools` alone is fine there: it only rewrites tool results.
         if wanted.does_thinking() && crate::identity::Vendor::of(self).keeps_thinking() {
             return Some(format!(
                 "provider {} refuses a request whose earlier assistant turns no longer carry their `thinking` \
@@ -904,59 +820,17 @@ impl Provider {
                 self.id
             ));
         }
-        if !matches!(self.auth, Auth::ClaudeOauth) {
-            return None;
-        }
-        Some(format!(
-            "provider {} authenticates with the host's own Claude login, so compaction there only costs money: \
-             rewriting the body invalidates every cache breakpoint after the edit and turns the next turn into a \
-             full-price miss. Leave it on `none`, or use Anthropic's own context_management on a provider that \
-             honours it.",
-            self.id
-        ))
+        None
     }
 
     /// Why this provider must never be used, if there is such a reason.
     ///
-    /// A coherence check rather than a credential check, and it guards the one
-    /// combination that leaks:
-    ///
-    /// `auth: claude_oauth` means "send the PROXY HOST'S OWN Claude access
-    /// token". Point that at anything but Anthropic and the proxy hands its
-    /// subscription credential to a third party on every request — silently,
-    /// because the request succeeds and the far end is delighted. Nothing in
-    /// the type system connects the auth kind to the URL, so the connection is
-    /// made here and enforced wherever a provider is considered.
+    /// A malformed attribution breaks every request through this provider, and
+    /// naming it here means the config is refused once at load rather than
+    /// 400ing from the vendor on each call.
     #[must_use]
     pub fn unusable_reason(&self) -> Option<String> {
-        // Before the credential: a malformed attribution breaks every request
-        // through this provider, and naming it here means the config is refused
-        // once at load rather than 400ing from the vendor on each call.
-        if let Some(why) = self.user_id_refusal() {
-            return Some(why);
-        }
-        match &self.auth {
-            // The subscription is the one provider where this field would do
-            // harm rather than good: it terminates Anthropic traffic, whose
-            // `metadata.user_id` is the client's *own* session identity, so
-            // stamping a deployment id there would replace the account and
-            // device identifiers with one Anthropic has no use for. The field
-            // exists for third-party providers that ask to be told which
-            // deployment is calling.
-            Auth::ClaudeOauth if self.user_id.is_some() => Some(format!(
-                "provider {} spends this host's Claude plan and also sets a user_id. On the Anthropic wire \
-                 that field is where the client puts its own session identity, so this would replace it. \
-                 Remove the user_id: the field is for third-party providers that ask for one.",
-                self.id
-            )),
-            Auth::ClaudeOauth if host_of(&self.base_url) != host_of(crate::egress::ANTHROPIC_BASE) => Some(format!(
-                "provider {} has auth claude_oauth but points at {}, not Anthropic — that would send this \
-                 host's own Claude token to a third party. Use an api_key_file credential instead.",
-                self.id,
-                host_of(&self.base_url)
-            )),
-            _ => None,
-        }
+        self.user_id_refusal()
     }
 
     /// Why a configured `user_id` could not be sent, if it could not be.
@@ -1000,32 +874,13 @@ impl Provider {
     ///
     /// A provider configured but unusable must be visibly unusable — routing
     /// to one whose key is missing produces a 401 from somewhere the operator
-    /// was not looking. For the subscription the credential is this host's
-    /// Claude file rather than a key, so that too is looked for here; it is the
-    /// same question, asked of the only kind whose answer is a path.
+    /// was not looking.
     #[must_use]
     pub fn credential_ready(&self) -> bool {
-        self.credential_ready_with(|v| std::env::var(v).ok(), crate::egress::credential_present())
-    }
-
-    /// The same question with the environment supplied.
-    ///
-    /// Tests use this rather than setting variables: `set_var` is `unsafe`
-    /// (forbidden in this crate) and races every other test in the binary.
-    ///
-    /// `subscription_present` is injected for the same reason: whether the Claude
-    /// credential file exists is host state, and reading it from the real `HOME`
-    /// would make every routing test depend on the machine it happens to run on.
-    #[must_use]
-    pub fn credential_ready_with(&self, get: impl Fn(&str) -> Option<String>, subscription_present: bool) -> bool {
         if self.unusable_reason().is_some() {
             return false;
         }
         match &self.auth {
-            // The subscription has no key to look up: its credential is the Claude
-            // file, and a missing one is exactly as unusable as a missing key.
-            Auth::ClaudeOauth => subscription_present,
-            Auth::ApiKeyEnv { var } => get(var).is_some_and(|v| !v.trim().is_empty()),
             // A file is checked for existence, not read: this runs on every
             // routing decision and the contents are fetched per request.
             Auth::ApiKeyFile { path } => std::fs::metadata(path).is_ok_and(|m| m.len() > 0),
@@ -1041,14 +896,7 @@ impl Provider {
     /// only sense a caller cares about, disabled.
     #[must_use]
     pub fn usable(&self) -> bool {
-        self.usable_with(|v| std::env::var(v).ok(), crate::egress::credential_present())
-    }
-
-    /// [`Provider::usable`] with the host state supplied, for the same reason as
-    /// [`Provider::credential_ready_with`].
-    #[must_use]
-    pub fn usable_with(&self, get: impl Fn(&str) -> Option<String>, subscription_present: bool) -> bool {
-        self.enabled && self.credential_ready_with(get, subscription_present)
+        self.enabled && self.credential_ready()
     }
 
     /// Why it may not serve a request right now, or `None` if it may.
@@ -1060,40 +908,23 @@ impl Provider {
     /// a provider that was a candidate, or the reverse.
     #[must_use]
     pub fn refusal(&self) -> Option<String> {
-        self.refusal_with(|v| std::env::var(v).ok(), crate::egress::credential_present())
-    }
-
-    /// [`Provider::refusal`] with the host state supplied, for the same reason as
-    /// [`Provider::credential_ready_with`]: the words a refusal produces are
-    /// user-facing and worth asserting on, and that cannot be done against
-    /// whatever `HOME` the test happens to run under.
-    #[must_use]
-    pub fn refusal_with(&self, get: impl Fn(&str) -> Option<String>, subscription_present: bool) -> Option<String> {
         if !self.enabled {
             return Some(format!("provider {} is switched off", self.id));
         }
         if let Some(why) = self.unusable_reason() {
             return Some(why);
         }
-        (!self.credential_ready_with(get, subscription_present)).then(|| self.missing_credential())
+        (!self.credential_ready()).then(|| self.missing_credential())
     }
 
     /// What a caller needs to fix a provider whose credential is not present.
     ///
     /// Names the exact place looked, because "no credential" is not actionable
     /// on its own — the file it wants is a path the operator set up once and
-    /// has to recognise now. The subscription's is the host's own Claude login,
-    /// which is where the read error a bare `true` used to produce came from.
+    /// has to recognise now.
     #[must_use]
     fn missing_credential(&self) -> String {
         match &self.auth {
-            Auth::ClaudeOauth => format!(
-                "provider {} spends this host's Claude plan, and its credential file is not there: {}",
-                self.id,
-                crate::egress::credentials_file()
-                    .map_or_else(|_| "no home directory".to_owned(), |p| p.display().to_string())
-            ),
-            Auth::ApiKeyEnv { var } => format!("provider {} needs ${var}, which is not set", self.id),
             Auth::ApiKeyFile { path } => format!(
                 "provider {} needs its key file {path}, which is missing or empty",
                 self.id
@@ -1776,47 +1607,11 @@ pub struct Registry {
 }
 
 impl Default for Registry {
-    /// Anthropic alone, on the host's own subscription — what the proxy did
-    /// before any of this existed, expressed as configuration.
+    /// No built-in provider: every upstream is configured in `providers.json`
+    /// with its own credential. The `DeepSeek` and `OpenAI` presets in the UI carry
+    /// their model catalogue; the proxy only switches between what is configured.
     fn default() -> Self {
-        Self {
-            providers: vec![Provider {
-                user_id: None,
-                id: "anthropic".to_owned(),
-                wire: Wire::Anthropic,
-                base_url: crate::egress::ANTHROPIC_BASE.to_owned(),
-                auth: Auth::ClaudeOauth,
-                preference: 0,
-                enabled: true,
-                peak: None,
-                server_tools: None,
-                models: vec![
-                    // Anthropic's current line-up, newest generation. `relative_cost`
-                    // is input $/MTok × 100, the same scale every other preset here
-                    // uses (DeepSeek Flash at $0.15 is 15, Luna at $0.20 is 20), so
-                    // these orderings stay comparable across providers.
-                    //
-                    // Published rates per MTok, for the record — deliberately NOT in
-                    // `priced()`, because that needs a cache-read figure and the
-                    // published table quotes only input and output. A missing price
-                    // is not a zero price; see `Price`.
-                    //
-                    //   Haiku 5.5    from $0.10 in / $0.50 out
-                    //   Sonnet 5.5        $2    in / $10    out
-                    //   Opus 5.5          $4    in / $20    out
-                    //   Fable 5.1         $10   in / $50    out
-                    //
-                    // All four: 1M context, 128K max output, adaptive thinking.
-                    Model::new("claude-haiku-5-5", Class::Fast, 10),
-                    Model::new("claude-sonnet-5-5", Class::Balanced, 200),
-                    Model::new("claude-opus-5-5", Class::Heavy, 400),
-                    // Heavy alongside Opus, and dearer: the class is a capability
-                    // tier, not a unique slot, and `relative_cost` is what orders
-                    // two models inside one.
-                    Model::new("claude-fable-5-1", Class::Heavy, 1000),
-                ],
-            }],
-        }
+        Self { providers: Vec::new() }
     }
 }
 
@@ -1834,7 +1629,37 @@ impl Registry {
         let Ok(raw) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        match serde_json::from_str::<Self>(&raw) {
+        // Rows that still use the removed Claude OAuth login are dropped
+        // rather than making the whole file unreadable: the rest of the
+        // configuration keeps working, and the operator sees why the row went.
+        let mut value = match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!(
+                    "{}: {e} — no providers loaded; fix the file and restart",
+                    path.display()
+                );
+                return Self::default();
+            }
+        };
+        if let Some(providers) = value.get_mut("providers").and_then(serde_json::Value::as_array_mut) {
+            providers.retain(|p| {
+                let kind = p
+                    .get("auth")
+                    .and_then(|a| a.get("kind"))
+                    .and_then(serde_json::Value::as_str);
+                let legacy = matches!(kind, Some("claude_oauth" | "api_key_env"));
+                if legacy {
+                    log::warn!(
+                        "{}: dropping provider {:?} — provider credentials come only from the web UI now (key files); set the key there",
+                        path.display(),
+                        p.get("id").and_then(serde_json::Value::as_str).unwrap_or("?")
+                    );
+                }
+                !legacy
+            });
+        }
+        match serde_json::from_value::<Self>(value) {
             Ok(mut r) if !r.providers.is_empty() => {
                 // A row can be missing rates it ought to have: the form cannot
                 // express one, and a file older than the field deserialises
@@ -1896,12 +1721,12 @@ impl Registry {
                 r
             }
             Ok(_) => {
-                log::warn!("{}: no providers listed; using the built-in default", path.display());
+                log::error!("{}: no providers listed — add one before sending work", path.display());
                 Self::default()
             }
             Err(e) => {
                 log::error!(
-                    "{}: {e} — USING THE BUILT-IN DEFAULT, which may not be what you configured",
+                    "{}: {e} — no providers loaded; fix the file and restart",
                     path.display()
                 );
                 Self::default()
@@ -1995,34 +1820,6 @@ impl Registry {
         None
     }
 
-    /// Whether the shared plan is being spent by this proxy at all.
-    ///
-    /// The question the dashboard asks before it draws a plan at all: with no
-    /// usable subscription there is nothing to report, and a panel of empty
-    /// figures is worse than no panel. Deliberately the same [`Provider::usable`]
-    /// routing uses, so a provider switched off by hand and one left keyless both
-    /// take the graph away — otherwise the two would have to be kept in step by
-    /// hand, and the graph would eventually claim a plan the router was not
-    /// spending.
-    #[must_use]
-    pub fn subscription_usable(&self) -> bool {
-        self.subscription_usable_with(|v| std::env::var(v).ok(), crate::egress::credential_present())
-    }
-
-    /// [`Registry::subscription_usable`] with the host state supplied, so the
-    /// predicate the dashboard keys on can be tested without a credential file
-    /// on the machine running the test.
-    #[must_use]
-    pub fn subscription_usable_with(
-        &self,
-        get: impl Fn(&str) -> Option<String> + Copy,
-        subscription_present: bool,
-    ) -> bool {
-        self.providers
-            .iter()
-            .any(|p| p.uses_the_subscription() && p.usable_with(get, subscription_present))
-    }
-
     /// Every usable `(provider, model)` for a class, best first.
     ///
     /// Ordered by the operator's preference then by cost, so the intended
@@ -2031,24 +1828,7 @@ impl Registry {
     /// than tried and failed.
     #[must_use]
     pub fn candidates(&self, class: Class, now: u64) -> Vec<(&Provider, &Model)> {
-        self.candidates_with(
-            class,
-            |v| std::env::var(v).ok(),
-            crate::egress::credential_present(),
-            now,
-        )
-    }
-
-    /// [`Registry::candidates`] with the environment supplied, for tests.
-    #[must_use]
-    pub fn candidates_with(
-        &self,
-        class: Class,
-        get: impl Fn(&str) -> Option<String> + Copy,
-        subscription_present: bool,
-        now: u64,
-    ) -> Vec<(&Provider, &Model)> {
-        self.candidates_pinned(class, get, subscription_present, now, None)
+        self.candidates_pinned(class, now, None)
     }
 
     /// Candidates restricted to one provider, when an account is pinned.
@@ -2060,18 +1840,11 @@ impl Registry {
     /// operator can see, rather than a silent fall back to the subscription
     /// they were trying to keep this person off.
     #[must_use]
-    pub fn candidates_pinned(
-        &self,
-        class: Class,
-        get: impl Fn(&str) -> Option<String> + Copy,
-        subscription_present: bool,
-        now: u64,
-        pinned: Option<&str>,
-    ) -> Vec<(&Provider, &Model)> {
+    pub fn candidates_pinned(&self, class: Class, now: u64, pinned: Option<&str>) -> Vec<(&Provider, &Model)> {
         let mut out: Vec<(&Provider, &Model)> = self
             .providers
             .iter()
-            .filter(|p| p.enabled && p.credential_ready_with(get, subscription_present))
+            .filter(|p| p.enabled && p.credential_ready())
             .filter(|p| pinned.is_none_or(|id| p.id == id))
             .filter_map(|p| p.model_for(class, now).map(|m| (p, m)))
             .collect();
@@ -2102,18 +1875,11 @@ impl Registry {
     /// to `deepseek-flash` names a model only one provider has, so the request
     /// must go there regardless of preference order.
     #[must_use]
-    pub fn providers_serving(
-        &self,
-        model_id: &str,
-        get: impl Fn(&str) -> Option<String> + Copy,
-        subscription_present: bool,
-        now: u64,
-        pinned: Option<&str>,
-    ) -> Vec<(&Provider, &Model)> {
+    pub fn providers_serving(&self, model_id: &str, now: u64, pinned: Option<&str>) -> Vec<(&Provider, &Model)> {
         let mut out: Vec<(&Provider, &Model)> = self
             .providers
             .iter()
-            .filter(|p| p.enabled && p.credential_ready_with(get, subscription_present))
+            .filter(|p| p.enabled && p.credential_ready())
             .filter(|p| pinned.is_none_or(|id| p.id == id))
             .filter_map(|p| p.serves(model_id).map(|m| (p, m)))
             .collect();
@@ -2252,9 +2018,8 @@ impl Registry {
         // `provider-{old}.key` — and once the old file is cleaned up, a provider
         // that was working reports "missing". That is the bug this line fixes:
         // the id and the path it points at have to move together.
-        if let Auth::ApiKeyFile { path } = &mut slot.auth {
-            path.clone_from(&new_key_path.display().to_string());
-        }
+        let Auth::ApiKeyFile { path } = &mut slot.auth;
+        path.clone_from(&new_key_path.display().to_string());
         Ok(())
     }
 
@@ -2577,7 +2342,7 @@ mod tests {
             "id": "some-vendor",
             "wire": "openai",
             "base_url": "https://example.invalid",
-            "auth": {"kind": "claude_oauth"},
+            "auth": {"kind": "api_key_file", "path": "/tmp/x.key"},
             "models": [],
         }))
         .expect("a minimal provider");
@@ -2607,7 +2372,7 @@ mod tests {
             "id": "some-vendor",
             "wire": "openai",
             "base_url": "https://example.invalid",
-            "auth": {"kind": "claude_oauth"},
+            "auth": {"kind": "api_key_file", "path": "/tmp/x.key"},
             "models": [],
         }))
         .expect("a minimal provider");
@@ -2615,8 +2380,59 @@ mod tests {
         assert_eq!(provider.server_tool_price(), None);
     }
 
+    /// A fixture provider carrying the Anthropic catalogue, for routing tests.
+    ///
+    /// The production default registry is empty (every upstream is configured),
+    /// but the routing tests need a provider serving all three classes, so this
+    /// one is built explicitly.
+    /// A key file that exists, so a provider is credential-ready.
+    ///
+    /// Written via rename so concurrent tests never observe the truncated
+    /// moment between open and write and read the provider as unready.
+    fn key_file(name: &str) -> String {
+        let path = std::env::temp_dir().join(format!("ta-provider-key-{name}"));
+        if !path.exists() {
+            let tmp = std::env::temp_dir().join(format!("ta-provider-key-{name}.{}.tmp", std::process::id()));
+            std::fs::write(&tmp, "a-key").expect("write test key");
+            let _ = std::fs::rename(&tmp, &path);
+        }
+        path.display().to_string()
+    }
+
+    /// A key path that does NOT exist: the provider has no credential.
+    fn missing_key() -> String {
+        std::env::temp_dir()
+            .join("ta-provider-key-does-not-exist")
+            .display()
+            .to_string()
+    }
+
+    fn fixture_registry() -> Registry {
+        Registry {
+            providers: vec![Provider {
+                user_id: None,
+                id: "anthropic".to_owned(),
+                wire: Wire::Anthropic,
+                base_url: "https://api.anthropic.com".to_owned(),
+                auth: Auth::ApiKeyFile {
+                    path: key_file("anthropic"),
+                },
+                preference: 0,
+                enabled: true,
+                peak: None,
+                server_tools: None,
+                models: vec![
+                    Model::new("claude-haiku-5-5", Class::Fast, 10),
+                    Model::new("claude-sonnet-5-5", Class::Balanced, 200),
+                    Model::new("claude-opus-5-5", Class::Heavy, 400),
+                    Model::new("claude-fable-5-1", Class::Heavy, 1000),
+                ],
+            }],
+        }
+    }
+
     fn two_provider_registry() -> Registry {
-        let mut r = Registry::default();
+        let mut r = fixture_registry();
         // The same models from a different quota pool — the case the whole
         // reroute story exists for.
         r.providers.push(Provider {
@@ -2626,8 +2442,8 @@ mod tests {
             id: "bedrock".to_owned(),
             wire: Wire::Anthropic,
             base_url: "https://bedrock.example".to_owned(),
-            auth: Auth::ApiKeyEnv {
-                var: "TA_TEST_BEDROCK_KEY".to_owned(),
+            auth: Auth::ApiKeyFile {
+                path: key_file("bedrock"),
             },
             preference: 1,
             enabled: true,
@@ -2669,25 +2485,40 @@ mod tests {
         assert_eq!(r.class_of("some-other-vendors-model"), None);
     }
 
-    /// A stand-in environment, so no test mutates the process's own.
-    fn with_key(v: &str) -> Option<String> {
-        (v == "TA_TEST_BEDROCK_KEY").then(|| "a-key".to_owned())
+    #[test]
+    fn usable_is_false_for_a_switch_off_and_for_a_missing_credential() {
+        let mut on = fixture_registry().providers.remove(0);
+        assert!(on.usable(), "enabled, and its key file is there");
+        on.auth = Auth::ApiKeyFile { path: missing_key() };
+        assert!(
+            !on.usable(),
+            "the same provider with no key file has nothing to authenticate with"
+        );
+        on.enabled = false;
+        assert!(!on.usable(), "switched off, key and all");
     }
-    fn without_key(_: &str) -> Option<String> {
-        None
+
+    /// The refusal a caller is shown must name the thing to fix.
+    #[test]
+    fn a_keyless_refusal_names_the_file_that_would_fix_it() {
+        let mut p = fixture_registry().providers.remove(0);
+        p.auth = Auth::ApiKeyFile { path: missing_key() };
+        let why = p.refusal().expect("a provider with no key file cannot serve");
+        assert!(why.contains("anthropic"), "the provider is not named: {why}");
+        assert!(why.contains("key file"), "what would fix it is not named: {why}");
     }
 
     #[test]
     fn candidates_are_ordered_by_preference_then_cost() {
         let r = two_provider_registry();
 
-        let heavy = r.candidates_with(Class::Heavy, with_key, true, 0);
+        let heavy = r.candidates(Class::Heavy, 0);
         assert_eq!(heavy.len(), 2, "both providers serve heavy work");
         assert_eq!(heavy[0].0.id, "anthropic", "the subscription is preference 0");
         assert_eq!(heavy[1].0.id, "bedrock");
 
         // Nobody serves balanced except anthropic.
-        let balanced = r.candidates_with(Class::Balanced, with_key, true, 0);
+        let balanced = r.candidates(Class::Balanced, 0);
         assert_eq!(balanced.len(), 1);
         assert_eq!(balanced[0].1.id, "claude-sonnet-5-5");
     }
@@ -2696,94 +2527,19 @@ mod tests {
     /// produces a 401 from somewhere nobody was looking.
     #[test]
     fn a_provider_without_its_credential_is_not_a_candidate() {
-        let r = two_provider_registry();
-        let heavy = r.candidates_with(Class::Heavy, without_key, true, 0);
+        let mut r = two_provider_registry();
+        for p in &mut r.providers {
+            if p.id == "bedrock" {
+                p.auth = Auth::ApiKeyFile { path: missing_key() };
+            }
+        }
+        let heavy = r.candidates(Class::Heavy, 0);
         assert_eq!(heavy.len(), 1, "bedrock has no key, so it is not offered");
         assert_eq!(heavy[0].0.id, "anthropic");
     }
 
-    /// The subscription's credential is a file on this host rather than a key,
-    /// so it is a second way to have nothing to authenticate with. A bare `true`
-    /// here is what routed requests into an egress that then failed to read
-    /// `.credentials.json`, once per poll.
-    #[test]
-    fn the_subscription_is_not_a_candidate_without_its_credential_file() {
-        let r = Registry::default();
-        assert!(
-            r.candidates_with(Class::Balanced, with_key, false, 0).is_empty(),
-            "a subscription with no credential file has nothing to authenticate with"
-        );
-        assert_eq!(
-            r.candidates_with(Class::Balanced, with_key, true, 0).len(),
-            1,
-            "and is a candidate again the moment the file is there"
-        );
-    }
-
-    /// Both ways of being disabled land in the same place, which is what lets
-    /// the dashboard key the plan panel on this one question.
-    #[test]
-    fn usable_is_false_for_a_switch_off_and_for_a_missing_credential() {
-        let mut on = Registry::default().providers.remove(0);
-        assert!(
-            on.usable_with(without_key, true),
-            "enabled, and its credential file is there"
-        );
-        assert!(
-            !on.usable_with(without_key, false),
-            "the same provider with no credential file has nothing to spend the plan with"
-        );
-        assert_eq!(
-            on.credential_ready_with(with_key, false),
-            on.credential_ready_with(without_key, false),
-            "the subscription reads its file, not the env: a key in it must not stand in"
-        );
-        assert!(
-            on.credential_ready_with(with_key, true),
-            "and a key being present must not be what makes it ready either"
-        );
-        on.enabled = false;
-        assert!(!on.usable_with(without_key, true), "switched off, file and all");
-    }
-
-    /// The dashboard asks this rather than the credential directly, so that a
-    /// provider switched off by hand hides the graph exactly as a missing
-    /// credential file does.
-    #[test]
-    fn the_plan_is_reported_on_only_while_the_subscription_is_usable() {
-        let mut r = Registry::default();
-        assert!(r.subscription_usable_with(without_key, true), "on and ready");
-        assert!(
-            !r.subscription_usable_with(without_key, false),
-            "on, but with no credential file to authenticate with"
-        );
-        r.providers[0].enabled = false;
-        assert!(
-            !r.subscription_usable_with(without_key, true),
-            "switched off by hand takes the graph with it"
-        );
-    }
-
-    /// The refusal a caller is shown must name the thing to fix. "no provider
-    /// available" is true but sends the operator hunting for a routing fault
-    /// when the answer is a file that is not there.
-    #[test]
-    fn a_keyless_subscription_refusal_names_the_file_that_would_fix_it() {
-        let p = Registry::default().providers.remove(0);
-        let why = p
-            .refusal_with(without_key, false)
-            .expect("a subscription with no credential file cannot serve");
-        assert!(why.contains("anthropic"), "the provider is not named: {why}");
-        assert!(
-            why.contains(".credentials.json"),
-            "the file that would fix it is not named: {why}"
-        );
-        assert!(
-            p.refusal_with(without_key, true).is_none(),
-            "and there is nothing to refuse once it is there"
-        );
-    }
-
+    /// Both ways of being disabled land in the same place: switched off, or
+    /// no credential to authenticate with.
     #[test]
     fn a_disabled_provider_is_not_a_candidate() {
         let mut r = two_provider_registry();
@@ -2792,21 +2548,17 @@ mod tests {
                 p.enabled = false;
             }
         }
-        assert_eq!(r.candidates_with(Class::Heavy, with_key, true, 0).len(), 1);
+        assert_eq!(r.candidates(Class::Heavy, 0).len(), 1);
     }
 
+    /// Nothing is built in any more: every upstream is configured with its own
+    /// key, so a fresh install routes nothing until an operator adds a provider.
     #[test]
-    fn the_default_registry_is_the_subscription_alone() {
+    fn the_default_registry_has_no_providers() {
         let r = Registry::default();
-        assert_eq!(r.providers.len(), 1);
-        assert_eq!(r.providers[0].auth, Auth::ClaudeOauth);
-        // Every class is served, or a request could arrive with nowhere to go.
+        assert!(r.providers.is_empty());
         for class in Class::LADDER {
-            assert_eq!(
-                r.candidates_with(class, without_key, true, 0).len(),
-                1,
-                "no candidate for {class:?}"
-            );
+            assert!(r.candidates(class, 0).is_empty());
         }
     }
 
@@ -2821,7 +2573,6 @@ mod tests {
     fn key_path(p: &Provider) -> String {
         match &p.auth {
             Auth::ApiKeyFile { path } => path.clone(),
-            _ => panic!("every preset authenticates from a key file"),
         }
     }
 
@@ -2835,7 +2586,6 @@ mod tests {
     fn a_second_preset_key_gets_its_own_id_and_key_file() {
         let dir = Path::new("/var/lib/tab-atelier-proxy");
         let mut registry = Registry::default();
-
         let first = Preset::Deepseek.provider(dir);
         let first_key = key_path(&first);
         registry.upsert(first);
@@ -3155,18 +2905,14 @@ mod tests {
         assert_eq!(ds.base_url, "https://api.deepseek.com/anthropic");
         assert!(ds.enabled);
         // The key lives in its own file — never in providers.json.
-        match &ds.auth {
-            Auth::ApiKeyFile { path } => {
-                assert!(
-                    path.starts_with('/'),
-                    "an absolute path: a relative one resolves to / under systemd"
-                );
-                assert!(path.ends_with("provider-deepseek.key"), "{path}");
-            }
-            other => panic!("expected a file credential, got {other:?}"),
-        }
+        let Auth::ApiKeyFile { path } = &ds.auth;
+        assert!(
+            path.starts_with('/'),
+            "an absolute path: a relative one resolves to / under systemd"
+        );
+        assert!(path.ends_with("provider-deepseek.key"), "{path}");
         // After the subscription, which is already paid for.
-        assert!(ds.preference > Registry::default().providers[0].preference);
+        assert!(ds.preference > fixture_registry().providers[0].preference);
     }
 
     #[test]
@@ -3466,38 +3212,6 @@ mod tests {
         assert_eq!(provider.user_id_refusal(), None);
     }
 
-    /// The subscription refuses one, because on that wire the field is the
-    /// client's identity rather than an attribution.
-    #[test]
-    fn the_subscription_refuses_a_user_id() {
-        let mut provider = Provider {
-            id: "claude-plan".to_owned(),
-            wire: Wire::Anthropic,
-            base_url: crate::egress::ANTHROPIC_BASE.to_owned(),
-            auth: Auth::ClaudeOauth,
-            preference: 0,
-            enabled: true,
-            peak: None,
-            server_tools: None,
-            user_id: Some("tchouk".to_owned()),
-            models: vec![],
-        };
-
-        let why = provider
-            .unusable_reason()
-            .expect("a user_id on the subscription is refused");
-        assert!(why.contains("session identity"), "the refusal explains why: {why}");
-
-        // Cleared, nothing about the field is left to complain about. Asserted
-        // on the message rather than on `unusable_reason` being `None`, so this
-        // does not start failing for the unrelated reason of a missing plan
-        // credential on the machine running it.
-        provider.user_id = None;
-        if let Some(why) = provider.unusable_reason() {
-            assert!(!why.contains("user_id"), "the conflict is gone: {why}");
-        }
-    }
-
     #[test]
     fn a_file_credential_is_read_per_request_and_missing_is_not_ready() {
         let dir = std::env::temp_dir().join(format!("ta-prov-key-{}", uuid::Uuid::new_v4()));
@@ -3507,87 +3221,20 @@ mod tests {
             path: path.display().to_string(),
         };
 
-        assert!(auth.secret_with(|_| None).is_err(), "no file yet");
+        assert!(auth.secret().is_err(), "no file yet");
         std::fs::write(&path, "sk-live\n").expect("write");
         // Trimmed: a key pasted into a file brings a newline, and a credential
         // with a trailing \n in it fails as "invalid key" from the far end.
-        assert_eq!(auth.secret_with(|_| None).expect("read"), "sk-live");
+        assert_eq!(auth.secret().expect("read"), "sk-live");
 
         // Rotating is a file write, not a restart — which is the whole reason
         // the secret is not captured at startup.
         std::fs::write(&path, "sk-rotated").expect("write");
-        assert_eq!(auth.secret_with(|_| None).expect("read"), "sk-rotated");
+        assert_eq!(auth.secret().expect("read"), "sk-rotated");
 
         std::fs::write(&path, "   ").expect("write");
-        assert!(auth.secret_with(|_| None).is_err(), "whitespace is not a key");
+        assert!(auth.secret().is_err(), "whitespace is not a key");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A provider whose credential is not a file must refuse a key write
-    /// rather than accept one into a file nothing reads.
-    /// The one combination that leaks a credential, refused wherever a
-    /// provider is considered.
-    #[test]
-    fn claude_oauth_is_only_ever_pointed_at_anthropic() {
-        // `claude_oauth` means "send the proxy host's own Claude access token".
-        // Pointed anywhere else, every request hands the subscription
-        // credential to a third party — and succeeds, so nothing looks wrong.
-        let mut p = Provider {
-            user_id: None,
-            id: "not-anthropic".to_owned(),
-            wire: Wire::Anthropic,
-            base_url: "https://evil.example/v1".to_owned(),
-            auth: Auth::ClaudeOauth,
-            models: vec![Model::new("m", Class::Balanced, 1)],
-            preference: 0,
-            enabled: true,
-            peak: None,
-            server_tools: None,
-        };
-        let why = p
-            .unusable_reason()
-            .expect("a non-Anthropic host with an OAuth credential");
-        assert!(why.contains("evil.example"), "the message names the destination: {why}");
-        // Not merely reported — excluded, or it would still be chosen.
-        assert!(!p.credential_ready_with(|_| Some("k".to_owned()), true));
-        let r = Registry {
-            providers: vec![p.clone()],
-        };
-        assert!(
-            r.candidates_with(Class::Balanced, |_| Some("k".to_owned()), true, 0)
-                .is_empty(),
-            "an unusable provider must not be a candidate, whatever else is configured"
-        );
-
-        // The same provider pointing at Anthropic is fine.
-        p.base_url = "https://api.anthropic.com".to_owned();
-        assert!(p.unusable_reason().is_none());
-        assert!(
-            p.credential_ready_with(|_| None, true),
-            "and needs no key, but does need its credential file"
-        );
-        assert!(
-            !p.credential_ready_with(|_| None, false),
-            "without which it cannot spend the plan at all"
-        );
-
-        // A trailing slash or a different case is the same host, not a
-        // different one — a check that refused these would be a bug of its own.
-        for ok in [
-            "https://api.anthropic.com/",
-            "https://API.ANTHROPIC.COM",
-            "https://api.anthropic.com",
-        ] {
-            p.base_url = ok.to_owned();
-            assert!(p.unusable_reason().is_none(), "{ok} is Anthropic");
-        }
-
-        // A file-backed provider may point anywhere: its credential is its own.
-        p.auth = Auth::ApiKeyFile {
-            path: "/tmp/k".to_owned(),
-        };
-        p.base_url = "https://api.deepseek.com/anthropic".to_owned();
-        assert!(p.unusable_reason().is_none());
     }
 
     #[test]
@@ -3601,49 +3248,17 @@ mod tests {
         assert_eq!(host_of(""), "");
     }
 
-    #[test]
-    fn only_a_file_backed_provider_can_be_given_a_key() {
-        // The predicate the ROUTE calls, not a reimplementation of it — a test
-        // that restates the rule passes happily while the route does something
-        // else, which is the whole failure mode worth avoiding here.
-        let file = Auth::ApiKeyFile {
-            path: "/tmp/x.key".to_owned(),
-        };
-        assert!(file.accepts_a_key());
-        assert!(file.no_key_reason("x").is_none());
-
-        // The subscription's credential is the host's Claude login. A key file
-        // would never be read, and would sit on disk as a live secret nothing
-        // consults.
-        assert!(!Auth::ClaudeOauth.accepts_a_key());
-        let why = Auth::ClaudeOauth.no_key_reason("anthropic").expect("a reason");
-        assert!(
-            why.contains("import-credentials"),
-            "the refusal says what to do instead: {why}"
-        );
-
-        // An env-backed provider reads the environment; a file would be ignored.
-        let env = Auth::ApiKeyEnv {
-            var: "BEDROCK_KEY".to_owned(),
-        };
-        assert!(!env.accepts_a_key());
-        let why = env.no_key_reason("bedrock").expect("a reason");
-        assert!(why.contains("BEDROCK_KEY"), "it names the variable: {why}");
-    }
-
     /// The form is a partial view, and a partial view must save partially.
     #[test]
     fn updating_a_provider_keeps_what_the_form_cannot_express() {
-        let r = Registry::default();
+        let r = fixture_registry();
         let original = r.providers[0].clone();
-        assert_eq!(original.auth, Auth::ClaudeOauth);
+        assert!(matches!(original.auth, Auth::ApiKeyFile { .. }));
 
-        // What the form would rebuild: a base URL, models and a file
-        // credential, because that is all it has fields for.
+        // What the form would rebuild: a base URL, models and a credential,
+        // because that is all it has fields for.
         let from_form = Provider {
-            auth: Auth::ApiKeyFile {
-                path: "/tmp/whatever.key".to_owned(),
-            },
+            auth: Auth::ApiKeyFile { path: missing_key() },
             peak: None,
             server_tools: None,
             preference: 99,
@@ -3659,69 +3274,11 @@ mod tests {
         merged.auth = old.auth.clone();
         merged.peak.clone_from(&old.peak);
 
-        // Without this, saving the subscription's own row turned it into a
-        // keyless file-backed provider: not ready, not a candidate, and the
-        // whole proxy with nothing to serve from.
-        assert_eq!(merged.auth, Auth::ClaudeOauth, "auth must survive a form save");
-        assert!(merged.credential_ready_with(|_| None, true), "and it is still ready");
+        assert_eq!(merged.auth, original.auth, "auth must survive a form save");
         assert_eq!(merged.preference, 0);
         assert!(merged.enabled);
         // What the form DOES express still takes effect.
         assert_eq!(merged.base_url, original.base_url);
-    }
-
-    /// The `QoS` scheduler measures ONE quota, and this is the line it is drawn
-    /// along.
-    ///
-    /// Regression: `on_429` set a GLOBAL backoff and `admit` gated every
-    /// request, so a saturated subscription returned "the shared quota is
-    /// saturated; retry in 172s" for traffic bound somewhere else entirely —
-    /// and disabling the subscription was the only way to get that traffic
-    /// moving again. The reverse also held: a far end refusing traffic put the
-    /// subscription's own requests on hold.
-    #[test]
-    fn only_the_subscription_provider_spends_the_subscription() {
-        assert!(
-            Registry::default().providers[0].uses_the_subscription(),
-            "the host's own Claude login IS the plan"
-        );
-
-        // A provider with its own credential bills separately, whatever its
-        // base URL or what it is called.
-        for auth in [
-            Auth::ApiKeyFile {
-                path: "/tmp/k".to_owned(),
-            },
-            Auth::ApiKeyEnv { var: "K".to_owned() },
-        ] {
-            let p = Provider {
-                user_id: None,
-                id: "somewhere-else".to_owned(),
-                wire: Wire::Anthropic,
-                base_url: "https://api.deepseek.com/anthropic".to_owned(),
-                auth,
-                models: vec![Model::new("m", Class::Balanced, 1)],
-                preference: 10,
-                enabled: true,
-                peak: None,
-                server_tools: None,
-            };
-            assert!(
-                !p.uses_the_subscription(),
-                "a keyed provider must not be gated by the plan"
-            );
-        }
-
-        // "Spends the plan" and "is the subscription" cannot drift apart: the
-        // first is literally the credential the second is tied to.
-        for p in &Registry::default().providers {
-            assert_eq!(
-                p.uses_the_subscription(),
-                p.auth == Auth::ClaudeOauth,
-                "{} disagrees with its own credential",
-                p.id
-            );
-        }
     }
 
     /// Compaction is a PER-PERSON setting, not a per-provider one, with a
@@ -3777,37 +3334,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The combination the spec calls out as impossible to be correct.
+    /// A hop that requires thinking blocks back refuses a level that drops them.
     #[test]
-    fn compaction_is_refused_on_the_anthropic_login() {
-        let mut r = Registry::default();
-        let anthropic = &r.providers[0];
-        assert_eq!(anthropic.auth, Auth::ClaudeOauth);
-
-        // `none` is always fine.
-        assert!(anthropic.compact_refusal(crate::compact::Compact::None).is_none());
-
-        // Anything else is not, and the message says why in the terms that
-        // matter: a rewritten body invalidates the cache breakpoints that make
-        // the subscription affordable.
-        for level in [
-            crate::compact::Compact::Tools,
-            crate::compact::Compact::ToolsThinking,
-            crate::compact::Compact::All,
-        ] {
-            let why = anthropic
-                .compact_refusal(level)
-                .unwrap_or_else(|| panic!("{level:?} must be refused on claude_oauth"));
-            assert!(why.contains("cache"), "{why}");
-            assert!(why.contains("none"), "the refusal says what to use instead: {why}");
-        }
-
-        // A provider with its own credential is free to compact: the cache it
-        // would invalidate is not Anthropic's to have kept.
-        let mut deepseek = crate::provider::Preset::Deepseek.provider(Path::new("/tmp"));
-        deepseek.auth = Auth::ApiKeyFile {
-            path: "/tmp/k".to_owned(),
-        };
+    fn compaction_that_drops_thinking_is_refused_on_deepseek() {
+        let deepseek = crate::provider::Preset::Deepseek.provider(Path::new("/tmp"));
         // `tools` alone only rewrites tool results, so it is served there.
         assert!(deepseek.compact_refusal(crate::compact::Compact::None).is_none());
         assert!(deepseek.compact_refusal(crate::compact::Compact::Tools).is_none());
@@ -3822,7 +3352,6 @@ mod tests {
             assert!(why.contains("thinking"), "{why}");
             assert!(why.contains("tools"), "the refusal names the level that works: {why}");
         }
-        r.providers.push(deepseek);
     }
 
     #[test]
@@ -3841,7 +3370,7 @@ mod tests {
         // start — but it is loud about it, because the default is not what the
         // operator configured.
         std::fs::write(&path, "{ not json").expect("write");
-        assert_eq!(Registry::load(&path).providers.len(), 1);
+        assert!(Registry::load(&path).providers.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3905,7 +3434,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("providers.json");
 
-        let mut r = Registry::default();
+        let mut r = fixture_registry();
         let mut deepseek = Preset::Deepseek.provider(&dir);
         let published = deepseek
             .models
@@ -3987,7 +3516,7 @@ mod tests {
             id: "elsewhere".to_owned(),
             wire: Wire::Openai,
             base_url: "https://llm.internal.example/v1".to_owned(),
-            auth: Auth::ApiKeyEnv { var: "K".to_owned() },
+            auth: Auth::ApiKeyFile { path: key_file("k") },
             models: vec![Model::new("house-model", Class::Balanced, 5)],
             preference: 10,
             enabled: true,
@@ -4048,7 +3577,7 @@ mod tests {
             id: "by-hand".to_owned(),
             wire: Wire::Anthropic,
             base_url: "https://api.deepseek.com/anthropic".to_owned(),
-            auth: Auth::ApiKeyEnv { var: "K".to_owned() },
+            auth: Auth::ApiKeyFile { path: key_file("k") },
             models: vec![Model::new("deepseek-flash", Class::Balanced, 15).priced(1, 3, 4)],
             preference: 10,
             enabled: true,

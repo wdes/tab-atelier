@@ -18,7 +18,7 @@ static EGRESS: Mutex<()> = Mutex::new(());
 
 use tab_atelier_proxy::provider::{Auth, Class, Model, Provider, Registry, Wire};
 use tab_atelier_proxy::server::{State, serve_on};
-use tab_atelier_proxy::{account, egress, qos, tools, usage, users::Store};
+use tab_atelier_proxy::{qos, tools, usage, users::Store};
 
 /// A mock Anthropic that records what it was sent, then streams two SSE frames
 /// with a gap between them and closes.
@@ -105,21 +105,13 @@ fn request(port: u16, req: &str) -> String {
 }
 
 #[test]
-fn a_users_key_is_exchanged_for_the_proxys_claude_token() {
+fn a_users_key_is_exchanged_for_the_providers_key() {
     let _serial = EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (upstream_port, seen_rx) = mock_upstream();
 
-    // A far-future expiry, so the egress uses the token as-is and the test
-    // makes no network call of its own.
     let dir = scratch("creds");
-    let creds = dir.join("creds.json");
-    std::fs::write(
-        &creds,
-        r#"{"claudeAiOauth":{"accessToken":"oat-fixture-xyz","refreshToken":"ort-x","expiresAt":9999999999999,"scopes":["user:inference"]}}"#,
-    )
-    .expect("write creds");
-    egress::set_credentials_path(Some(creds));
-    egress::set_upstream(Some(format!("http://127.0.0.1:{upstream_port}")));
+    let stub_key = dir.join("stub.key");
+    std::fs::write(&stub_key, "sk-provider-xyz").expect("write stub key");
 
     let mut store = Store::load(dir.join("users.json")).expect("store");
     let ada = store.add("Ada", "Lovelace", "ada@example.org").expect("add");
@@ -130,11 +122,12 @@ fn a_users_key_is_exchanged_for_the_proxys_claude_token() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
-        registry: Mutex::new(tab_atelier_proxy::provider::Registry::default()),
-        registry_path: std::env::temp_dir().join("ta-proxy-providers-test.json"),
+        registry: Mutex::new(Registry {
+            providers: vec![stub_provider("primary", upstream_port, 0, &stub_key)],
+        }),
+        registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
         admin_token: "tap_admin_not_valid_here".to_owned(),
         web_root: None,
@@ -146,7 +139,7 @@ fn a_users_key_is_exchanged_for_the_proxys_claude_token() {
         .expect("runtime");
     let port = boot(&rt, Arc::clone(&state));
 
-    let payload = "{}";
+    let payload = r#"{"model":"primary-balanced","max_tokens":1,"messages":[]}"#;
     let resp = request(
         port,
         &format!(
@@ -169,8 +162,8 @@ fn a_users_key_is_exchanged_for_the_proxys_claude_token() {
         .recv_timeout(std::time::Duration::from_secs(3))
         .expect("upstream saw a request");
     assert!(
-        seen.contains("oat-fixture-xyz"),
-        "the proxy must present its own Claude token upstream; upstream saw: {seen}"
+        seen.contains("sk-provider-xyz"),
+        "the proxy must present the provider's own key upstream; upstream saw: {seen}"
     );
     // The whole reason a user key is not an Anthropic key: it stops at the
     // proxy. If it were forwarded, revoking an account would not stop anything
@@ -184,10 +177,6 @@ fn a_users_key_is_exchanged_for_the_proxys_claude_token() {
     assert!(
         seen.contains("context-management-2025-06-27"),
         "the client's anthropic-beta must be merged, not replaced; upstream saw: {seen}"
-    );
-    assert!(
-        seen.contains("oauth-2025-04-20"),
-        "the OAuth beta flags are mandatory upstream; upstream saw: {seen}"
     );
     // The client on the far side IS Claude Code, and Anthropic's OAuth path is
     // for Claude Code. The proxy used to rebuild the request from scratch,
@@ -219,17 +208,14 @@ fn a_users_key_is_exchanged_for_the_proxys_claude_token() {
         "a cookie is for another hop and must never be forwarded; upstream saw: {seen}"
     );
 
-    egress::set_upstream(None);
-    egress::set_credentials_path(None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_revoked_key_stops_working_without_reaching_upstream() {
     let _serial = EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (upstream_port, seen_rx) = mock_upstream();
+    let (_upstream_port, seen_rx) = mock_upstream();
     let dir = scratch("revoked");
-    egress::set_upstream(Some(format!("http://127.0.0.1:{upstream_port}")));
 
     let mut store = Store::load(dir.join("users.json")).expect("store");
     let a = store.add("Ada", "Lovelace", "ada@example.org").expect("add");
@@ -241,7 +227,6 @@ fn a_revoked_key_stops_working_without_reaching_upstream() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(tab_atelier_proxy::provider::Registry::default()),
@@ -270,7 +255,6 @@ fn a_revoked_key_stops_working_without_reaching_upstream() {
         "a refused request must never reach upstream"
     );
 
-    egress::set_upstream(None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -323,7 +307,6 @@ fn a_429_moves_the_next_request_to_another_provider() {
         r#"{"claudeAiOauth":{"accessToken":"oat-fixture","refreshToken":"r","expiresAt":9999999999999,"scopes":[]}}"#,
     )
     .expect("write creds");
-    egress::set_credentials_path(Some(creds));
 
     let stub_key = dir.join("stub.key");
     std::fs::write(&stub_key, "sk-stub-provider").expect("write stub key");
@@ -342,7 +325,6 @@ fn a_429_moves_the_next_request_to_another_provider() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(registry),
@@ -393,7 +375,6 @@ fn a_429_moves_the_next_request_to_another_provider() {
         "the backup should have served it"
     );
 
-    egress::set_credentials_path(None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -494,7 +475,6 @@ fn compaction_reaches_upstream_and_only_where_it_is_configured() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
@@ -618,7 +598,6 @@ fn the_attribution_replaces_the_clients_identity_upstream() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
@@ -734,7 +713,6 @@ fn the_auto_mode_classifier_is_not_retargeted_by_a_mapping() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
@@ -793,182 +771,6 @@ fn the_auto_mode_classifier_is_not_retargeted_by_a_mapping() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The regression this pins: `admit` gated EVERY request on the
-/// subscription's budget, so a plan that was maxed out returned "the shared
-/// quota is saturated; retry in Ns" for traffic bound somewhere else. The only
-/// way to get that traffic moving was to disable the subscription, which is
-/// the opposite of the point — the plan was not what the request was spending.
-#[test]
-fn a_saturated_subscription_does_not_gate_a_provider_that_bills_separately() {
-    let _serial = EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (upstream, seen) = mock_status(200, "{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}");
-    let dir = scratch("sched-scope");
-    let stub_key = dir.join("stub.key");
-    std::fs::write(&stub_key, "sk-stub").expect("write stub key");
-
-    // DeepSeek only: the subscription is not configured at all, which is the
-    // shape of a deployment that has moved a profile off it.
-    let state = state_with(
-        vec![stub_provider("deepseek", upstream, 10, &stub_key)],
-        &dir,
-        sched_spent(),
-    );
-
-    let key = first_key(&state);
-    let rt = serve(&state);
-    let port = rt.port;
-
-    let payload = r#"{"model":"claude-sonnet-5-5","max_tokens":1,"messages":[{"role":"user","content":"x"}]}"#;
-    let resp = request(
-        port,
-        &format!(
-            "POST /relay/anthropic/v1/messages HTTP/1.1\r\nHost: x\r\nx-api-key: {key}\r\n\
-             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
-            payload.len()
-        ),
-    );
-
-    assert!(
-        !resp.contains("429"),
-        "a provider that bills separately must not inherit the subscription's backoff: {resp}"
-    );
-    assert!(resp.starts_with("HTTP/1.1 200"), "resp: {resp}");
-    let seen = seen
-        .recv_timeout(std::time::Duration::from_secs(3))
-        .expect("upstream saw it");
-    assert!(!seen.contains("retry-after"), "a borrowed Retry-After leaked: {seen}");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A scheduler that has been told the plan is exhausted and is backing off —
-/// the exact state the reported 429 came from.
-fn sched_spent() -> qos::Sched {
-    // The REAL clock. An earlier version passed 0, which proved nothing: a
-    // 172-second backoff established at the unix epoch is long expired, so the
-    // request sailed through an open gate and the assertion passed against
-    // code that was still wrong.
-    let now = tab_atelier_proxy::server::now_ms();
-    let mut sched = qos::Sched::new();
-    sched.observe(Some(0), Some(3600), now);
-    sched.on_429(Some(172), now);
-    sched
-}
-
-/// The other direction: a far end's 429 must not put the SUBSCRIPTION on hold.
-///
-/// `observe_upstream` used to feed every provider's answers into the scheduler,
-/// so a provider refusing traffic paused requests bound for Anthropic — which
-/// had capacity, and was being billed for the privilege of waiting.
-///
-/// The upstream answers a long `retry-after` rather than the bare 429 the other
-/// mock sends: `on_429(None, …)` defaults to a five-second backoff, and this
-/// test's own request cycle takes about that long, so a default would expire
-/// before the assertion and the test would pass against broken code.
-#[test]
-fn a_providers_429_does_not_pause_the_subscription() {
-    let _serial = EGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (upstream, _seen) = mock_429(300);
-    let dir = scratch("sched-reverse");
-    let stub_key = dir.join("stub.key");
-    std::fs::write(&stub_key, "sk-stub").expect("write stub key");
-
-    let state = state_with(
-        vec![stub_provider("deepseek", upstream, 10, &stub_key)],
-        &dir,
-        qos::Sched::new(),
-    );
-
-    let key = first_key(&state);
-    let rt = serve(&state);
-
-    let payload = r#"{"model":"claude-sonnet-5-5","max_tokens":1,"messages":[{"role":"user","content":"x"}]}"#;
-    let resp = request(
-        rt.port,
-        &format!(
-            "POST /relay/anthropic/v1/messages HTTP/1.1\r\nHost: x\r\nx-api-key: {key}\r\n\
-             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
-            payload.len()
-        ),
-    );
-    // The provider's own 429 is passed through — that part is correct, and is
-    // the whole point of a transparent relay.
-    assert!(
-        resp.contains("429"),
-        "the far end's 429 should reach the client: {resp}"
-    );
-
-    // …and the scheduler, which measures the subscription, must be untouched.
-    let snap = {
-        let sched = state.sched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        sched.snapshot(tab_atelier_proxy::server::now_ms())
-    };
-    assert_eq!(
-        snap.backoff_for, 0,
-        "a provider's 429 must not set the SUBSCRIPTION's backoff: {snap:?}"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A mock upstream that refuses with a stated `retry-after`, so a backoff it
-/// causes cannot quietly expire while the test finishes.
-fn mock_429(retry_after_secs: u64) -> (u16, std::sync::mpsc::Receiver<String>) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock");
-    let port = listener.local_addr().expect("addr").port();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut sock) = stream else { break };
-            let mut buf = Vec::new();
-            let mut tmp = [0u8; 1024];
-            while let Ok(n) = sock.read(&mut tmp) {
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
-            let body = "{\"error\":{\"type\":\"rate_limit_error\",\"message\":\"slow down\"}}";
-            let _ = sock.write_all(
-                format!(
-                    "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\n\
-                     retry-after: {retry_after_secs}\r\nconnection: close\r\n\
-                     content-length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .as_bytes(),
-            );
-            let _ = sock.flush();
-        }
-    });
-    (port, rx)
-}
-
-/// A `State` with one account and the given providers, for the scheduler tests.
-fn state_with(providers: Vec<Provider>, dir: &std::path::Path, sched: qos::Sched) -> Arc<State> {
-    let mut store = Store::load(dir.join("users.json")).expect("store");
-    let a = store.add("Ada", "Lovelace", "ada@example.org").expect("add");
-    let (_k, key) = store.add_key(&a.email, "laptop").expect("key");
-    LEAKED_KEYS.with(|k| k.borrow_mut().insert(a.email.clone(), key));
-    Arc::new(State {
-        store: Mutex::new(store),
-        usage: Mutex::new(usage::Store::load(dir.join("usage"))),
-        sched: Mutex::new(sched),
-        account: Mutex::new(account::Monitor::load(dir)),
-        inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
-        wake: tokio::sync::Notify::new(),
-        registry: Mutex::new(Registry { providers }),
-        registry_path: dir.join("providers.json"),
-        provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
-        admin_token: "tap_admin".to_owned(),
-        web_root: None,
-    })
-}
-
 /// Serve `state` on an ephemeral port. The runtime is leaked deliberately: the
 /// server task must outlive the caller's scope for the request to be answered.
 fn serve(state: &Arc<State>) -> Leaked {
@@ -983,31 +785,6 @@ fn serve(state: &Arc<State>) -> Leaked {
 
 struct Leaked {
     port: u16,
-}
-
-/// The first account's only key, read back out of the store.
-fn first_key(state: &Arc<State>) -> String {
-    // Keys are stored hashed, so the test mints its own and hands the same
-    // string on — see `state_with`, which must therefore return it. Kept as a
-    // separate lookup so the tests read the same way.
-    let store = state.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let a = store.accounts().first().expect("an account").clone();
-    drop(store);
-    LEAKED_KEYS.with(|k| {
-        k.borrow_mut()
-            .remove(&a.email)
-            .unwrap_or_else(|| panic!("no key was recorded for {}", a.email))
-    })
-}
-
-thread_local! {
-    /// The plaintext of each account's key, keyed by email.
-    ///
-    /// A `Store` keeps only hashes, by design — a key is shown once and never
-    /// again. So a test that needs to present one has to keep its own copy,
-    /// which is what [`state_with`] does here.
-    static LEAKED_KEYS: std::cell::RefCell<std::collections::HashMap<String, String>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// A tool the proxy answers itself is resolved here, not asked of the far end.
@@ -1053,7 +830,6 @@ fn a_local_tool_is_resolved_by_the_proxy_and_never_asked_upstream() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
@@ -1139,7 +915,6 @@ fn an_openai_upstream_receives_a_user_agent() {
         r#"{"claudeAiOauth":{"accessToken":"oat-fixture","refreshToken":"r","expiresAt":9999999999999,"scopes":[]}}"#,
     )
     .expect("write creds");
-    egress::set_credentials_path(Some(creds));
 
     let stub_key = dir.join("stub.key");
     std::fs::write(&stub_key, "sk-stub-provider").expect("write stub key");
@@ -1157,7 +932,6 @@ fn an_openai_upstream_receives_a_user_agent() {
         store: Mutex::new(store),
         usage: Mutex::new(usage::Store::load(dir.join("usage"))),
         sched: Mutex::new(qos::Sched::new()),
-        account: Mutex::new(account::Monitor::load(&dir)),
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(registry),
@@ -1196,6 +970,5 @@ fn an_openai_upstream_receives_a_user_agent() {
     assert!(lower.contains("authorization: bearer sk-stub-provider"), "{sent}");
     assert!(!sent.contains(&key), "the caller's key must not travel: {sent}");
 
-    egress::set_credentials_path(None);
     let _ = std::fs::remove_dir_all(&dir);
 }

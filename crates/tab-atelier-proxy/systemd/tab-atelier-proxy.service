@@ -1,17 +1,16 @@
 [Unit]
 Description=tab-atelier multi-user Anthropic API proxy
 Documentation=https://github.com/wdes/tab-atelier
-# The egress needs working DNS and a route before it can refresh its OAuth
-# token, so wait for the network to be configured rather than merely present.
+# The egress needs working DNS and a route before it can reach providers,
+# so wait for the network to be configured rather than merely present.
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-# Loopback by default. This carries user keys AND the host's Claude
-# credential, so it expects a TLS terminator in front rather than facing the
-# network itself. Change --listen only alongside one.
-ExecStart=/usr/bin/tab-atelier-proxy serve --listen 127.0.0.1:7900
+# Loopback only. This carries user keys, so it expects a TLS terminator in
+# front of it rather than facing the network itself.
+ExecStart=/usr/bin/tab-atelier-proxy
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=10s
@@ -26,9 +25,6 @@ StateDirectory=tab-atelier-proxy
 StateDirectoryMode=0700
 Environment=TAB_ATELIER_PROXY_STATE=/var/lib/tab-atelier-proxy
 Environment=TAB_ATELIER_PROXY_CONFIG=/var/lib/tab-atelier-proxy
-# The service account's own ~/.claude/.credentials.json is the egress login,
-# and the OAuth refresh rewrites it, so HOME must be the writable state dir.
-Environment=HOME=/var/lib/tab-atelier-proxy
 Environment=RUST_LOG=tab_atelier_proxy=info
 
 # ── Sandbox ─────────────────────────────────────────────────────────

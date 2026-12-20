@@ -15,10 +15,10 @@ use http_body_util::{BodyExt, StreamBody};
 
 use crate::http::guards::Arrival;
 use crate::http::middleware::arrival::{header_of, is_trusted_hop};
-use crate::server::{State, now_ms};
+use crate::server::State;
 use crate::transport::{Reply, text};
 use crate::users::Account;
-use crate::{classifier, egress, inspect, openai, provider, qos, routing, usage};
+use crate::{classifier, egress, inspect, openai, provider, routing, usage};
 
 /// One relayed request, already authenticated.
 ///
@@ -153,24 +153,15 @@ pub(crate) async fn anthropic(state: &Arc<State>, r: Relay<'_>) -> Reply {
     // the capture path still needs the original below.
     let body = body.clone();
 
-    // Only /v1/messages spends tokens; a metadata call should not queue
-    // behind a fleet's generations.
+    // Only /v1/messages spends tokens; a metadata call should not be routed by
+    // work class.
     let metered = is_post && sub.contains("/messages");
-    let (body, route, compaction, local_tools) = match shape_and_admit(state, account, body, metered).await {
+    let (body, route, compaction, local_tools) = match shape_and_admit(state, account, body, metered) {
         Ok(quad) => quad,
         Err(resp) => return resp,
     };
 
     let fwd = Forward {
-        // Absent from the registry means `destination` falls back to the
-        // egress's own Claude login, so an unknown id DOES spend the plan —
-        // the same `is_none_or` the credential choice makes.
-        uses_the_subscription: state
-            .registry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&route.provider_id)
-            .is_none_or(provider::Provider::uses_the_subscription),
         sub_pq,
         is_post,
         content_type,
@@ -185,7 +176,6 @@ pub(crate) async fn anthropic(state: &Arc<State>, r: Relay<'_>) -> Reply {
         compaction,
         origin,
         weight: account.weight,
-        metered,
         local_tools,
         route: route.clone(),
         state: Arc::clone(state),
@@ -242,14 +232,6 @@ pub(crate) fn pick_route(
     server_tool: Option<&str>,
 ) -> Option<routing::Route> {
     let pin = account.model.as_deref();
-    // The host state the decision reads, gathered once: the environment, and
-    // whether the subscription has a credential file. Read here rather than
-    // inside routing, so the decision is a function of what was true at this
-    // moment rather than of what `HOME` happens to hold when a test runs.
-    let host = routing::Host {
-        get: |v: &str| std::env::var(v).ok(),
-        subscription_present: crate::egress::credential_present(),
-    };
     let now = usage::now_secs();
     // Scoped: the registry lock is a std Mutex, and holding one across an
     // await makes this future non-Send — which the compiler reports as a
@@ -264,18 +246,8 @@ pub(crate) fn pick_route(
     // Anthropic, except this", and there is nothing to compare until routing has
     // decided.
     let base = pin.map_or_else(
-        || {
-            routing::choose(
-                &registry,
-                requested,
-                account.provider.as_deref(),
-                kind,
-                health,
-                host,
-                now,
-            )
-        },
-        |pin| routing::choose_exact(&registry, pin, account.provider.as_deref(), kind, health, host, now),
+        || routing::choose(&registry, requested, account.provider.as_deref(), kind, health, now),
+        |pin| routing::choose_exact(&registry, pin, account.provider.as_deref(), kind, health, now),
     );
 
     // Phase two: at most one rewrite. Matched against what phase one chose, so a
@@ -304,7 +276,6 @@ pub(crate) fn pick_route(
             route.to_provider.as_deref(),
             kind,
             health,
-            host,
             now,
         )
         .map(|mut chosen| {
@@ -440,7 +411,7 @@ fn fit_completion(
     }
 }
 
-pub(crate) async fn shape_and_admit(
+pub(crate) fn shape_and_admit(
     state: &Arc<State>,
     account: &Account,
     body: Bytes,
@@ -452,7 +423,16 @@ pub(crate) async fn shape_and_admit(
         // provider does not get its metadata calls answered by a different
         // one, which would be a leak of exactly the thing the pin exists to
         // contain.
-        let provider_id = account.provider.clone().unwrap_or_else(|| "anthropic".to_owned());
+        let provider_id = account.provider.clone().unwrap_or_else(|| {
+            state
+                .registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .providers
+                .iter()
+                .find(|p| p.enabled)
+                .map_or_else(String::new, |p| p.id.clone())
+        });
         return Ok((
             body,
             routing::Route {
@@ -546,15 +526,12 @@ pub(crate) async fn shape_and_admit(
     // function is long enough already.
     let body = fit_completion(state, account, &route, &requested, parsed.as_ref(), body);
     // What the far end is. It decides whether the client's claim to be Claude
-    // Code is true — and so whether anything about it should be rewritten — and
-    // whether admission applies at all, since only a destination that spends the
-    // subscription is gated on it.
-    let (on_subscription, vendor) = {
+    // Code is true — and so whether anything about it should be rewritten.
+    let vendor = {
         let registry = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        registry.get(&route.provider_id).map_or_else(
-            || (true, crate::identity::Vendor::Anthropic),
-            |p| (p.uses_the_subscription(), crate::identity::Vendor::of(p)),
-        )
+        registry
+            .get(&route.provider_id)
+            .map_or(crate::identity::Vendor::Anthropic, crate::identity::Vendor::of)
     };
     let (body, compaction, local) = match shape_body(
         &body,
@@ -591,34 +568,6 @@ pub(crate) async fn shape_and_admit(
         }
     };
 
-    // Admission gates on the SUBSCRIPTION's budget, so it applies only to a
-    // destination that spends it.
-    //
-    // It used to gate everything. The scheduler's whole model of "how much is
-    // left" is `anthropic-ratelimit-*` headers and the plan monitor — one
-    // quota, Anthropic's — so a request bound for a provider that bills
-    // separately was being refused because an unrelated account was maxed out.
-    // The symptom is a 429 naming a saturation the caller is not causing, and
-    // the workaround is to disable the subscription entirely, which is exactly
-    // the wrong answer: the far end that could have served it sits idle while
-    // the plan it does not use is blamed.
-    let est = qos::estimate_cost(&body);
-    if on_subscription && let Err(retry_after) = admit(state, &account.id, account.weight, est).await {
-        log::warn!(
-            "proxy: 429 for {} after waiting — retry in {retry_after}s",
-            account.display_name()
-        );
-        let resp = text(
-            429,
-            &format!("tab-atelier-proxy: the shared quota is saturated; retry in {retry_after}s"),
-        )
-        .with_header("retry-after", retry_after.to_string());
-        // A refused call still happened, and an operator looking at a quiet
-        // graph should see the refusals. Nothing to capture: this returns before
-        // the response is read, so the round has no tokens and no price.
-        let _ = record(state, &account.id, None, None, usage::Tokens::default(), 429);
-        return Err(resp);
-    }
     Ok((body, route, compaction, local))
 }
 
@@ -819,38 +768,14 @@ pub fn shape_body(
 
 pub(crate) fn provider_health(state: &Arc<State>) -> impl Fn(&str) -> routing::Health + '_ {
     let now = usage::now_secs();
-    let plan = state
-        .account
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .utilization();
     let backoff = state
         .provider_backoff
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     move |id: &str| routing::Health {
-        utilization: if id == "anthropic" { plan } else { None },
+        utilization: None,
         backoff_secs: backoff.get(id).map_or(0, |until| until.saturating_sub(now)),
-    }
-}
-
-pub(crate) async fn admit(state: &Arc<State>, id: &str, weight: u32, est: u64) -> Result<(), u64> {
-    let started = std::time::Instant::now();
-    loop {
-        let decision = {
-            let mut sched = state.sched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            sched.try_admit(id, weight, est, now_ms(), started.elapsed())
-        };
-        match decision {
-            qos::Decision::Go { .. } => return Ok(()),
-            qos::Decision::Reject { retry_after } => return Err(retry_after),
-            qos::Decision::Wait(d) => {
-                // Woken early when a call settles and frees capacity, so a
-                // queued request does not sit out a full sleep for nothing.
-                let _ = tokio::time::timeout(d, state.wake.notified()).await;
-            }
-        }
     }
 }
 
@@ -867,18 +792,8 @@ pub(crate) struct Forward {
     client_headers: Vec<(String, String)>,
     body: Bytes,
     weight: u32,
-    /// Whether this call was admitted by the scheduler, and so has an estimate
-    /// outstanding that must be settled.
-    metered: bool,
     /// Where this is going, chosen by [`crate::routing`].
     route: routing::Route,
-    /// Whether this request spends the shared Claude subscription.
-    ///
-    /// Resolved once, at the same moment the destination is, so the scheduler
-    /// and the response feedback agree about which quota is in play. A request
-    /// bound for a provider that bills separately must be neither gated by the
-    /// subscription's budget nor able to spend it.
-    uses_the_subscription: bool,
     /// What compaction removed on the way out, if it ran. Attached to the
     /// inspection capture — see [`inspect::Compaction`].
     compaction: Option<inspect::Compaction>,
@@ -901,9 +816,9 @@ pub(crate) struct Forward {
 
 /// Headers the proxy sends on every hop, whatever the vendor.
 ///
-/// The client's Claude Code identity: it is the fingerprint Anthropic's OAuth
-/// path expects, and this proxy is not it, so a request that arrives without
-/// them is given the ones in [`claude_api::api_headers`] instead.
+/// The client's Claude Code identity: it is the fingerprint an Anthropic-wire
+/// upstream expects, and this proxy is not the client, so a request that
+/// arrives without them is given the ones in [`egress::api_headers`] instead.
 const CLIENT_IDENTITY_HEADERS: &[&str] = &[
     "user-agent",
     "x-app",
@@ -982,14 +897,11 @@ pub(crate) fn passthrough_headers(headers: &http::HeaderMap) -> Vec<(String, Str
 
 /// Narrow that set to the identity headers, for a hop that is not Anthropic.
 ///
-/// Only the Anthropic hop is given the unrecognised ones. The server-side checks
-/// this exists for are Anthropic's, so a vendor that is not Anthropic has none
-/// to reach, and a session id, an account id or a workspace id carried to a
-/// third party buys nothing while telling that party who is calling.
-pub(crate) fn headers_for_hop(client: &[(String, String)], subscription: bool) -> Vec<(String, String)> {
-    if subscription {
-        return client.to_vec();
-    }
+/// The server-side checks this exists for are Anthropic's, so a vendor that is
+/// not Anthropic has none to reach, and a session id, an account id or a
+/// workspace id carried to a third party buys nothing while telling that party
+/// who is calling.
+pub(crate) fn headers_for_hop(client: &[(String, String)]) -> Vec<(String, String)> {
     client
         .iter()
         .filter(|(n, _)| {
@@ -1265,17 +1177,15 @@ pub(crate) fn upstream_headers(
         egress::merge_beta(f.client_beta.as_deref(), egress::ANTHROPIC_BETA),
     ));
     // The client's Claude Code identity travels with the request — it is the
-    // fingerprint Anthropic's OAuth path expects, and we are not it.
-    // The client's Claude Code identity travels with the request — it is the
-    // fingerprint Anthropic's OAuth path expects, and this proxy is not it. On
-    // the subscription hop that means every header the client sent, so that a
-    // feature Anthropic gates on one this proxy has not heard of still sees it;
-    // elsewhere, only the identity set. See [`headers_for_hop`].
-    hdrs.extend(headers_for_hop(&f.client_headers, f.uses_the_subscription));
+    // fingerprint an Anthropic-wire upstream expects, and this proxy is not the
+    // client. Only the identity set is forwarded: a session id or an account id
+    // carried to a third party buys nothing while telling that party who is
+    // calling. See [`headers_for_hop`].
+    hdrs.extend(headers_for_hop(&f.client_headers));
     // A client that sent none of them (a curl smoke test, another SDK) still
     // has to look like Claude Code upstream, so fill in what is missing rather
     // than either overriding the real client or sending nothing.
-    for (k, v) in claude_api::api_headers(None) {
+    for (k, v) in egress::api_headers(None) {
         if !hdrs.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)) {
             hdrs.push((k.to_owned(), v));
         }
@@ -1425,20 +1335,6 @@ pub(crate) fn forward(
             model: model.as_deref(),
         },
     );
-    if f.metered {
-        // Replace the estimate with what it really cost. An underestimate is
-        // owed back out of the next turn; an overestimate is credited, or a
-        // cautious estimator would throttle its own account forever.
-        let est = qos::estimate_cost(&f.body);
-        let actual = tokens.total().max(1);
-        f.state
-            .sched
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .settle(&f.account_id, est, actual, now_ms());
-        // Capacity just freed up; let anyone queued try again immediately.
-        f.state.wake.notify_waiters();
-    }
     let _ = f.weight;
 }
 
@@ -1464,29 +1360,22 @@ pub(crate) fn destination(
     {
         return Err(why);
     }
-    // An explicit upstream override replaces the SUBSCRIPTION's base URL —
-    // that is what it exists for (a test's mock, or an ops redirect). It must
-    // not silently retarget a third-party provider, whose URL is its identity.
-    let uses_oauth = chosen.is_none_or(|p| matches!(p.auth, provider::Auth::ClaudeOauth));
-    let base = match (uses_oauth, egress::upstream_override()) {
-        (true, Some(o)) => o,
-        _ => chosen.map_or_else(egress::upstream, |p| p.base_url.trim_end_matches('/').to_owned()),
-    };
+    let base = chosen.map_or_else(
+        || Err("no provider configured — add one before sending work".to_owned()),
+        |p| Ok(p.base_url.trim_end_matches('/').to_owned()),
+    )?;
 
-    // Credentials are fetched per request, never held: a refreshed OAuth token
-    // is picked up without a restart, and nothing lands in a log.
+    // Credentials are fetched per request, never held: a rotated key is picked
+    // up without a restart, and nothing lands in a log.
     let wire = chosen.map_or(provider::Wire::Anthropic, |p| p.wire);
     let auth = match chosen.map(|p| &p.auth) {
-        None | Some(provider::Auth::ClaudeOauth) => {
-            let t = egress::oauth_access_token().map_err(|e| format!("egress oauth: {e}"))?;
-            ("Authorization", format!("Bearer {t}"))
-        }
-        // A third-party provider takes its key in the header its own API uses:
+        None => return Err(format!("provider {provider_id} is not configured")),
+        // A provider takes its key in the header its own API uses:
         // Anthropic-compatible services follow the Anthropic SDKs (`x-api-key`),
         // OpenAI follows the OpenAI SDKs (`Authorization: Bearer`). Env var or
         // file is the provider's choice; the route only cares that one resolved.
         Some(auth) => {
-            let key = auth.secret_with(|v| std::env::var(v).ok())?;
+            let key = auth.secret()?;
             match wire {
                 provider::Wire::Openai => ("Authorization", format!("Bearer {key}")),
                 provider::Wire::Anthropic => ("x-api-key", key),
@@ -1503,22 +1392,7 @@ pub(crate) fn observe_upstream(
     reset_in: Option<u64>,
     retry_after: Option<u64>,
 ) {
-    // The scheduler measures ONE quota — the subscription's. Feeding it a
-    // second provider's answers merges two limits that have nothing to do with
-    // each other: a 429 from anywhere set a GLOBAL backoff, so a provider
-    // refusing traffic stopped the subscription from being used at all, and
-    // vice versa. That is not a subtle degradation; it takes a working far end
-    // out of service because an unrelated one is busy.
-    //
-    // `provider_backoff`, below, is the per-provider mechanism and always runs.
-    if f.uses_the_subscription {
-        let mut sched = f.state.sched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if status == 429 {
-            sched.on_429(retry_after, now_ms());
-        } else {
-            sched.observe(remaining, reset_in, now_ms());
-        }
-    }
+    let _ = (remaining, reset_in);
     let mut blocked = f
         .state
         .provider_backoff
@@ -2156,14 +2030,7 @@ mod tests {
             ("x-account-id".to_owned(), "acct_1".to_owned()),
         ];
 
-        let to_anthropic = headers_for_hop(&client, true);
-        assert_eq!(
-            to_anthropic.len(),
-            4,
-            "the subscription hop is given everything the client sent"
-        );
-
-        let to_a_vendor = headers_for_hop(&client, false);
+        let to_a_vendor = headers_for_hop(&client);
         let names: Vec<&str> = to_a_vendor.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,

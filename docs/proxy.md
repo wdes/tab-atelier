@@ -2,117 +2,61 @@
 
 # tab-atelier-proxy
 
-A Claude tab can send its Anthropic API calls somewhere else instead of
-straight upstream. `tab-atelier-proxy` is that somewhere: one machine holds a
-Claude login, and everyone else authenticates to it with a key of their own.
+`tab-atelier-proxy` is the Anthropic Messages API (`/v1/messages`) gateway for a
+tab-atelier fleet: every client speaks the standard Messages format to it, and
+it switches between the configured upstream providers (`DeepSeek`, `OpenAI`, …)
+using each provider's own API key. It holds no Claude subscription credential.
 
 ## Why it is a separate package
 
 It used to be a role of tab-atelier itself — `relay egress` — and it
 authenticated the whole fleet with **one shared token**. That single secret:
 
-- cannot say who spent the quota;
+- cannot say who spent what;
 - cannot be taken away from one laptop without re-keying every other machine;
 - keeps working for a laptop that has left the building.
 
-An account per person with a key each answers all three. And the far end is a
-*server*: it belongs on a box that has no display, run by its own system user,
-under a systemd unit — not something you should have to install a terminal
-emulator and X11 to obtain.
+An account per person with a key each answers all three, and provider switching
+belongs on the server rather than on every laptop. **The near end did not move.**
+Both tab-atelier editions still speak `relay on`, `relay off` and `relay via`.
 
-**The near end did not move.** Both tab-atelier editions — desktop and headless
-— still speak `relay on`, `relay off` and `relay via`. They just point at this.
-
-## Three credentials, and none of them is the same thing
+## Two credentials, and neither is the other
 
 | | what it opens | where it lives |
 |---|---|---|
-| **user key** (`tap_…`) | the Anthropic path, and nothing else | a developer's environment |
+| **user key** (`tap_…`) | the Messages path, and nothing else | a developer's environment |
 | **admin token** (`tap_…`) | the account API and the web UI | the proxy host only |
-| **Claude OAuth login** | Anthropic itself | the proxy host only, never sent to a client |
 
 A user key travels — it ends up in shell profiles and CI secrets — so it must
-not be able to administer anything, and it is not replayable against Anthropic
+not be able to administer anything, and it cannot be replayed against a provider
 directly. Presenting the admin token on the proxy path is refused, and says so.
 
 ## Install
 
 ```sh
 sudo apt install tab-atelier-proxy
-# Log in once — this is the egress login. HOME is set explicitly on purpose:
-# see below.
-sudo -u tab-atelier-proxy env HOME=/var/lib/tab-atelier-proxy claude
 sudo systemctl enable --now tab-atelier-proxy
 ```
 
 It listens on `127.0.0.1:7900`. Put a TLS terminator in front rather than
-exposing it directly — it carries keys.
+exposing it directly — it carries keys. There is **no command line**: the proxy
+runs as a Debian service and everything (accounts, keys, providers) is
+configured in the web interface. Provider credentials are key files written from
+that UI; the process environment never determines provider wiring.
 
-### `HOME` is the whole trick
-
-The service runs as `tab-atelier-proxy` with `Environment=HOME=/var/lib/tab-atelier-proxy`
-in its unit, and reads `$HOME/.claude/.credentials.json`. A hand-run command
-inherits none of that: `sudo -u tab-atelier-proxy claude` runs *as* the right
-user but does not reliably reset `HOME`, so the login lands in the invoking
-user's home and the proxy never sees it. The symptom is a successful `claude`
-login on the host followed by `OAuth access token has been revoked` — or
-nothing at all — from the proxy.
-
-`tab-atelier-proxy ping` prints the file it actually read, which is the fastest
-way to tell the two apart:
-
-```
-  credential      —         0 ms   read /var/lib/tab-atelier-proxy/.claude/.credentials.json
-```
-
-### If the host cannot run `claude`
-
-The login above needs a browser and a TTY, which a server often has neither of.
-Copy one in from a machine that does:
+The admin token is generated in `/var/lib/tab-atelier-proxy/admin.token` on
+first start and printed in the journal:
 
 ```sh
-ssh proxy-host sudo -u tab-atelier-proxy tab-atelier-proxy import-credentials < ~/.claude/.credentials.json
-ssh proxy-host sudo systemctl restart tab-atelier-proxy
+sudo cat /var/lib/tab-atelier-proxy/admin.token
 ```
-
-It validates before writing, so a wrong paste is refused rather than
-overwriting a working login, and the file lands `0600`.
-
-**This copy has a lifetime.** A refresh rotates the refresh token and
-invalidates every other copy of it, so logging in again on the laptop revokes
-the proxy's. When that happens every call comes back:
-
-```json
-{"type":"error","error":{"type":"authentication_error","message":"OAuth access token has been revoked."}}
-```
-
-and the admin dashboard shows the plan monitor as not reporting. Re-run the
-import. Two machines sharing one Claude login is the underlying constraint, not
-something the proxy can paper over.
-
-**If the file is not there at all** — never imported, or the service started with
-a `HOME` that has never held a login — the provider is disabled rather than
-merely broken. It is not a routing candidate, so a request is answered `503`
-naming the file that would fix it, instead of being forwarded into an egress that
-fails to read it; and the plan-pressure panel is not drawn, because a subscription
-that cannot authenticate is not spending the plan and there is nothing to report
-on. It comes back by itself the moment the file exists: nothing was written down,
-so there is no setting to undo and no restart to remember. The same applies to a
-provider switched off by hand — the graph goes with it, on the judgement that in
-both cases the proxy is not spending that plan.
 
 ## Accounts
 
-```sh
-sudo -u tab-atelier-proxy tab-atelier-proxy add Ada Lovelace ada@example.org
-sudo -u tab-atelier-proxy tab-atelier-proxy add-key ada@example.org laptop
-sudo -u tab-atelier-proxy tab-atelier-proxy list
-sudo -u tab-atelier-proxy tab-atelier-proxy disable ada@example.org   # suspend the person
-sudo -u tab-atelier-proxy tab-atelier-proxy remove  ada@example.org   # forget them entirely
-```
-
-`disable` and `remove` differ on purpose: disabling keeps the name attached to
-past usage, deleting forgets it.
+Accounts and their keys are managed from the web interface at `/` (or its
+`/api/users` endpoints with the admin token). An account is a name, an email and
+one or more keys; a key is shown once when minted and never again. Disabling an
+account keeps its name attached to past usage, removing it forgets it.
 
 ## One key per place, not one per person
 

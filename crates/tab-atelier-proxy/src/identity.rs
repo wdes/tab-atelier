@@ -383,7 +383,9 @@ mod tests {
             id: id.to_owned(),
             wire: crate::provider::Wire::Anthropic,
             base_url: base_url.to_owned(),
-            auth: crate::provider::Auth::ApiKeyEnv { var: "STUB".to_owned() },
+            auth: crate::provider::Auth::ApiKeyFile {
+                path: "/nonexistent-stub.key".to_owned(),
+            },
             models: Vec::new(),
             preference: 0,
             enabled: true,

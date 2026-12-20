@@ -27,7 +27,7 @@ pub(crate) use inspect::{InspectStateResource, InspectStatusResource};
 pub(crate) use models::PriceListResource;
 pub(crate) use pressure::PressureResource;
 pub(crate) use provider::{CatalogResource, ProviderKeyResource, providers_json};
-pub(crate) use status::{CredentialsResource, IdResource, OkResource};
+pub(crate) use status::{IdResource, OkResource};
 pub(crate) use usage::{
     AccountSummary, MeUsageResource, UsageReportResource, UsageResource, UserUsageResource, path_window,
 };

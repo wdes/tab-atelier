@@ -18,7 +18,6 @@ path = "src/lib.rs"
 [dependencies]
 # Every Anthropic endpoint, header and credential. Shared with the desktop
 # crate so the two cannot drift apart again.
-claude-api = { path = "../claude-api" }
 # The shared HTTP rules: the Reply type, the request/resource contracts, the
 # Rocket scaffold. Shared with the kiosk so both servers speak one dialect.
 tab-atelier-api = { path = "../tab-atelier-api" }
@@ -26,7 +25,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
 env_logger = "0.11"
-clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
 # Blocking HTTP for the upstream hop: an LLM stream is read chunk-by-chunk and
 # handed to hyper, so async buys nothing on that side and ureq keeps the
 # dependency tree small. Mirrors the desktop crate's egress.

@@ -1,10 +1,10 @@
 [workspace]
 members = [
-    "crates/tab-atelier-catalog", "crates/tab-atelier-decisions", "crates/catbus-agent", "crates/claude-api", "crates/tab-atelier-briefs", "crates/tab-atelier-pace", "crates/tab-atelier-web", "crates/tab-atelier-api", "crates/tab-atelier-proxy", "crates/tab-atelier-kiosk"]
+    "crates/tab-atelier-catalog", "crates/tab-atelier-decisions", "crates/catbus-agent", "crates/tab-atelier-briefs", "crates/tab-atelier-pace", "crates/tab-atelier-web", "crates/tab-atelier-api", "crates/tab-atelier-proxy", "crates/tab-atelier-kiosk"]
 # tab-atelier-proxy and tab-atelier-kiosk are deliberately NOT default members: they are
 # servers shipped as separate .debs, and building the desktop should not build them.
 # `cargo build -p <server-crate>` when you want one.
-default-members = [".", "crates/catbus-agent", "crates/claude-api", "crates/tab-atelier-briefs"]
+default-members = [".", "crates/catbus-agent", "crates/tab-atelier-briefs"]
 
 # The HTTP stack the servers share. `rocket_okapi` pins `rocket = 0.5.1` and
 # `schemars = 0.8`, so the three are a lockstep: bumping one means bumping all,
@@ -191,9 +191,6 @@ ureq = { version = "3", features = ["json"] }
 # process group running. Same fix as crates/catbus-agent/src/proc.rs, and
 # `process` is the only feature needed; rustix is already in the tree.
 rustix = { version = "1", features = ["process"] }
-# Every Anthropic endpoint, header and credential, shared with tab-atelier-proxy
-# and catbus-agent. Three copies of this had drifted apart before it existed.
-claude-api = { path = "crates/claude-api" }
 # The per-project briefs, so the agent that reads one and the app that injects it
 # agree on where the files live and how a cwd selects them.
 tab-atelier-briefs = { path = "crates/tab-atelier-briefs" }

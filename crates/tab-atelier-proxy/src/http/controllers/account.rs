@@ -380,6 +380,29 @@ mod tests {
         store.add("Ada", "Lovelace", email).expect("add");
         let state = Arc::new(State::for_tests("t".to_owned()));
         *state.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = store;
+        let key = dir.join("primary.key");
+        std::fs::write(&key, "k").expect("write key");
+        {
+            let mut reg = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.providers.push(crate::provider::Provider {
+                user_id: None,
+                id: "anthropic".to_owned(),
+                wire: crate::provider::Wire::Anthropic,
+                base_url: "https://api.anthropic.com".to_owned(),
+                auth: crate::provider::Auth::ApiKeyFile {
+                    path: key.display().to_string(),
+                },
+                preference: 0,
+                enabled: true,
+                peak: None,
+                server_tools: None,
+                models: vec![
+                    crate::provider::Model::new("claude-haiku-5-5", crate::provider::Class::Fast, 10),
+                    crate::provider::Model::new("claude-sonnet-5-5", crate::provider::Class::Balanced, 200),
+                    crate::provider::Model::new("claude-opus-5-5", crate::provider::Class::Heavy, 400),
+                ],
+            });
+        }
         state
     }
 
@@ -592,7 +615,11 @@ mod tests {
         {
             let mut reg = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut deepseek = crate::provider::Preset::Deepseek.provider(std::path::Path::new("/tmp/providers.json"));
-            deepseek.auth = crate::provider::Auth::ApiKeyEnv { var: "K".to_owned() };
+            let key = std::env::temp_dir().join("ta-account-test-deepseek.key");
+            std::fs::write(&key, "k").expect("write key");
+            deepseek.auth = crate::provider::Auth::ApiKeyFile {
+                path: key.display().to_string(),
+            };
             reg.providers.push(deepseek);
         }
         state

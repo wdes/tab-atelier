@@ -142,18 +142,6 @@ pub(crate) fn me_usage(
     me::me_usage(state, &who.account, window.as_deref())
 }
 
-/// Repair this account's credential, in place.
-#[openapi]
-#[post("/me/credentials", data = "<body>")]
-pub(crate) async fn me_credentials(
-    state: &State<Arc<AppState>>,
-    arrival: Arrival,
-    who: ClientKey,
-    body: Raw,
-) -> Result<crate::transport::Doc<crate::http::resources::CredentialsResource>, crate::transport::Failure> {
-    me::me_credentials(state, &who.account, &arrival, body).await
-}
-
 // ── the probe ───────────────────────────────────────────────────────────────
 
 /// The operator API's own liveness check.
@@ -429,21 +417,9 @@ pub(crate) fn pressure(
     state: &State<Arc<AppState>>,
     _admin: Admin,
 ) -> crate::transport::Doc<crate::http::resources::PressureResource> {
-    // Whether to report on the plan at all is the router's own judgement, asked
-    // here rather than inferred by the dashboard: a subscription switched off,
-    // or left without a credential file, spends nothing and so has nothing to
-    // draw. The lock is taken and dropped before the resource is built, which
-    // takes it again for the provider summary.
-    let subscription_usable = state
-        .inner()
-        .registry
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .subscription_usable();
     Doc::ok(crate::http::resources::PressureResource::of(
         state.inner(),
         crate::server::now_ms(),
-        subscription_usable,
     ))
 }
 
@@ -600,7 +576,6 @@ pub fn all_and_spec() -> (Vec<Route>, tab_atelier_api::rocket_okapi::okapi::open
         relay_hello,
         relay_hello_head,
         me_usage,
-        me_credentials,
         hello_get,
         hello_head,
         list_users,
@@ -771,17 +746,11 @@ mod tests {
     #[test]
     fn a_tail_wildcard_path_needs_its_leading_slash_put_back() {
         // Rocket hands `/<path..>` its segments without the leading slash, so a
-        // handler that compares the raw value sees "me/credentials" and never
-        // matches the pattern "/me/credentials". Pinned because the symptom is a
+        // handler that compares the raw value sees "api/users" and never
+        // matches the pattern "/api/users". Pinned because the symptom is a
         // silent 404 rather than a crash.
-        assert!(!tab_atelier_api::catcher::path_shape_matches(
-            "/me/credentials",
-            "me/credentials"
-        ));
-        assert!(tab_atelier_api::catcher::path_shape_matches(
-            "/me/credentials",
-            "/me/credentials"
-        ));
+        assert!(!tab_atelier_api::catcher::path_shape_matches("/api/users", "api/users"));
+        assert!(tab_atelier_api::catcher::path_shape_matches("/api/users", "/api/users"));
     }
 
     #[test]
@@ -847,18 +816,18 @@ mod tests {
 
     #[test]
     fn a_wrong_verb_on_a_real_path_is_told_apart_from_an_unknown_path() {
-        // The whole reason the helper exists: `/me/credentials` is POST only, so
-        // a GET must be answered 405 rather than 404.
+        // The whole reason the helper exists: `/api/pressure` is GET only, so
+        // a POST must be answered 405 rather than 404.
         assert!(
             concrete()
                 .iter()
-                .any(|p| tab_atelier_api::catcher::path_shape_matches(p, "/me/credentials")),
-            "/me/credentials is mounted"
+                .any(|p| tab_atelier_api::catcher::path_shape_matches(p, "/api/pressure")),
+            "/api/pressure is mounted"
         );
         assert!(
             !concrete()
                 .iter()
-                .any(|p| tab_atelier_api::catcher::path_shape_matches(p, "/me/nonexistent")),
+                .any(|p| tab_atelier_api::catcher::path_shape_matches(p, "/api/nonexistent")),
             "an unmounted path must not be claimed"
         );
     }

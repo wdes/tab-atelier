@@ -97,9 +97,7 @@ impl ProviderResource {
 /// the number of places a credential can reach at one.
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct ProviderKeyResource {
-    /// `file`, `env` or `login` — which of the three this provider authenticates
-    /// with. The dialog says so, because "missing" means something different for
-    /// each.
+    /// Which auth kind this provider uses; today always a key file.
     pub auth: &'static str,
     /// Whether the credential resolves right now.
     pub ready: bool,
@@ -108,10 +106,6 @@ pub(crate) struct ProviderKeyResource {
     /// Enough to identify which key this is without putting a usable credential
     /// on screen, in a screenshot or in a browser's history.
     pub masked: Option<String>,
-    /// Whether the API accepts a replacement key for this provider.
-    pub can_set: bool,
-    /// Why it does not, when it does not.
-    pub refusal: Option<String>,
 }
 
 impl ProviderKeyResource {
@@ -120,8 +114,6 @@ impl ProviderKeyResource {
             auth: auth_name(&p.auth),
             ready: p.credential_ready(),
             masked: p.auth.masked(),
-            can_set: p.auth.accepts_a_key(),
-            refusal: p.auth.no_key_reason(&p.id),
         }
     }
 }
@@ -208,8 +200,6 @@ fn preset_resource(reg: &provider::Registry, p: provider::Preset) -> PresetResou
 /// How a provider authenticates, as the UI names it.
 const fn auth_name(auth: &provider::Auth) -> &'static str {
     match auth {
-        provider::Auth::ClaudeOauth => "claude_oauth",
-        provider::Auth::ApiKeyEnv { .. } => "api_key_env",
         provider::Auth::ApiKeyFile { .. } => "api_key_file",
     }
 }
@@ -225,12 +215,32 @@ mod tests {
         state
     }
 
+    /// A fixture provider carrying one model per class, with a price.
+    fn fixture_registry() -> Registry {
+        Registry {
+            providers: vec![provider::Provider {
+                user_id: None,
+                id: "hermes".to_owned(),
+                wire: Wire::Anthropic,
+                base_url: "https://example.invalid".to_owned(),
+                auth: Auth::ApiKeyFile {
+                    path: "/nonexistent-fixture.key".to_owned(),
+                },
+                preference: 0,
+                enabled: true,
+                peak: None,
+                server_tools: None,
+                models: vec![
+                    provider::Model::new("hermes-fast", Class::Fast, 10),
+                    provider::Model::new("hermes-balanced", Class::Balanced, 100),
+                    provider::Model::new("hermes-heavy", Class::Heavy, 500),
+                ],
+            }],
+        }
+    }
+
     #[test]
-    fn every_way_of_authenticating_has_a_name_the_ui_can_read() {
-        // The UI branches on these strings, so a variant falling through to a
-        // default would silently present the wrong form.
-        assert_eq!(auth_name(&Auth::ClaudeOauth), "claude_oauth");
-        assert_eq!(auth_name(&Auth::ApiKeyEnv { var: "X".to_owned() }), "api_key_env");
+    fn the_ui_reads_the_auth_name() {
         assert_eq!(auth_name(&Auth::ApiKeyFile { path: "/k".to_owned() }), "api_key_file");
     }
 
@@ -267,16 +277,15 @@ mod tests {
         // not be able to read a key out of it, and a key that ends up here is
         // the kind of thing that gets pasted into a bug report.
         let mut reg = Registry::default();
-        reg.providers[0] = Provider {
-            auth: Auth::ApiKeyEnv {
-                var: "MY_SECRET_VAR".to_owned(),
-            },
-            ..reg.providers[0].clone()
+        let mut p = provider::Preset::Deepseek.provider(std::path::Path::new("/tmp"));
+        p.auth = Auth::ApiKeyFile {
+            path: "/tmp/very-secret-file-name.key".to_owned(),
         };
+        reg.providers.push(p);
         let json = serde_json::to_string(&providers_json(&state_with(reg))).expect("serialize");
         assert!(
-            !json.contains("MY_SECRET_VAR"),
-            "the env var name is a hint, not a secret, but it should not be needed"
+            !json.contains("very-secret-file-name"),
+            "credential paths have no business in the catalogue"
         );
         assert!(json.contains("\"ready\""), "readiness is what is sent instead");
         assert!(json.contains("\"auth\""), "and how it authenticates");
@@ -301,7 +310,7 @@ mod tests {
     fn every_model_of_every_provider_is_listed() {
         // A model dropped in translation is one the UI cannot offer and the
         // operator cannot diagnose.
-        let mut reg = Registry::default();
+        let mut reg = fixture_registry();
         let mut extra = reg.providers[0].clone();
         extra.id = "second".to_owned();
         extra.wire = Wire::Openai;
@@ -323,13 +332,7 @@ mod tests {
     fn the_cost_shown_is_the_cost_at_the_moment_asked_about() {
         // `relative_cost` alone would be wrong during a peak window, and a
         // client recomputing it would need this same schedule arithmetic.
-        let mut reg = Registry::default();
-        reg.providers[0].peak = Some(Peak {
-            multiplier_percent: 200,
-            windows: Vec::new(),
-            holidays: Vec::new(),
-        });
-        let catalog = providers_json(&state_with(reg));
+        let catalog = providers_json(&state_with(fixture_registry()));
         let m = catalog.providers[0]
             .models
             .iter()
@@ -344,7 +347,7 @@ mod tests {
     fn the_class_of_a_model_survives_translation() {
         // Routing reads the class from the persisted provider; the UI reads it
         // from here. A mismatch would offer a heavy model for a fast job.
-        let catalog = providers_json(&state_with(Registry::default()));
+        let catalog = providers_json(&state_with(fixture_registry()));
         let models = &catalog.providers[0].models;
         assert!(models.iter().any(|m| m.class == Class::Fast));
         assert!(models.iter().any(|m| m.class == Class::Balanced));

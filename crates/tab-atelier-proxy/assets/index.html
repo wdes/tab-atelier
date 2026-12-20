@@ -520,9 +520,6 @@
                 <template v-if="planHealth.last_error">
                   Last error: <code>{{ planHealth.last_error }}</code>.
                 </template>
-                <template v-if="String(planHealth.last_error || '').includes('invalid_grant')">
-                  The proxy's stored Claude credentials need importing again.
-                </template>
                 Anything plotted below this point is history, not the plan right now.
               </div>
               <pressure-chart v-if="planSeries.length > 1" :points="planSeries" :threshold="degradeAbove"></pressure-chart>
@@ -716,14 +713,7 @@
                       </div>
                     </td>
                     <td class="text-center small">
-                      <!-- What "key" even means depends on the auth kind, so
-                           the column says which kind it is rather than
-                           flattening three things into one word. -->
-                      <span v-if="p.auth === 'claude_oauth'" class="text-body-secondary"
-                            title="The proxy host's own Claude login, refreshed by the egress.">login</span>
-                      <span v-else-if="p.auth === 'api_key_env'" class="text-body-secondary"
-                            title="Read from the service's environment at request time.">env var</span>
-                      <span v-else-if="p.ready" class="text-success">set</span>
+                      <span v-if="p.ready" class="text-success">set</span>
                       <span v-else class="text-danger">missing</span>
                     </td>
                     <td class="text-end small">{{ p.preference }}</td>
@@ -733,12 +723,7 @@
                            instead, and the server refuses the same request —
                            a disabled control is a hint, not a control. -->
                       <button class="btn btn-sm btn-outline-secondary me-1"
-                              :disabled="p.auth !== 'api_key_file'"
-                              :title="p.auth === 'claude_oauth'
-                                ? 'Uses the proxy host\'s own Claude login. Re-import it with: tab-atelier-proxy import-credentials'
-                                : p.auth === 'api_key_env'
-                                  ? 'Read from the service environment — set the variable there and restart.'
-                                  : 'Set or rotate this provider\'s API key.'"
+                              title="Set or rotate this provider's API key."
                               @click="openKey(p)">Key…</button>
                       <!-- Renaming is a server operation, not a field edit: the
                            id names the key file and is what accounts pin to and
@@ -1661,13 +1646,6 @@
               </dd>
             </dl>
 
-            <template v-if="keyFor.info && !keyFor.info.can_set">
-              <p class="small text-body-secondary mb-0">
-                {{ keyFor.info.refusal || "This provider's key is not set from here." }}
-              </p>
-            </template>
-
-            <template v-else>
               <label class="form-label small mb-1" for="ta-key-input">
                 Replace with a new key
               </label>
@@ -1692,7 +1670,6 @@
               <p v-if="keyFor.saved" class="small text-success mb-0 mt-2">
                 Key replaced — the fingerprint above is the new one.
               </p>
-            </template>
           </div>
         </div>
 

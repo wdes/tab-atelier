@@ -2476,7 +2476,7 @@ async fn handle_relay(req: Request<Incoming>, master_token: &str) -> Response<Re
             // that says what to install.
             let _ = meta_tx.send(Err(
                 "the egress role is now the `tab-atelier-proxy` package — install it there, \
-                 `tab-atelier-proxy add <first> <last> <email>` for a key, then point this \
+                 add the account and its key in the proxy's web interface, then point this \
                  instance at it with `relay via`. See docs/proxy.md"
                     .to_owned(),
             ));
