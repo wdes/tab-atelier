@@ -655,14 +655,15 @@ pub struct PendingNewTab {
     /// never routed through `pending_meta_changes` — which applies by uuid, and
     /// the uuid does not exist until the drain mints it.
     pub meta: std::collections::BTreeMap<String, String>,
-    /// `Some` only when the caller asked for `"sync": true` and is parked on the
-    /// receiver. Dropping it is how an abandoned client is handled — the send
-    /// then fails, which the drain ignores (the tab exists either way).
-    pub reply: Option<NewTabReply>,
+    /// The channel the creating request is parked on. Every `POST /tabs`
+    /// waits for its own reply; dropping the receiver is how an abandoned
+    /// client is handled — the send then fails, which the drain ignores (the
+    /// tab exists either way).
+    pub reply: NewTabReply,
 }
 
-/// The owner's answer to a `sync: true` `POST /tabs`: the uuid it minted, and
-/// the directory the tab was actually rooted at (which can differ from the
+/// The owner's answer to a `POST /tabs`: the uuid it minted, and the
+/// directory the tab was actually rooted at (which can differ from the
 /// request's `cwd` — a hint that is not a directory is dropped, and the tab
 /// inherits).
 #[derive(Debug)]
@@ -671,8 +672,8 @@ pub struct NewTabCreated {
     pub cwd: Option<std::path::PathBuf>,
 }
 
-/// The channel a `sync: true` `POST /tabs` parks on. `Err` carries a
-/// human-readable reason for a 500 (a failed PTY spawn).
+/// The channel a `POST /tabs` parks on. `Err` carries a human-readable reason
+/// for a 500 (a failed PTY spawn).
 pub type NewTabReply = std::sync::mpsc::Sender<Result<NewTabCreated, String>>;
 
 pub struct TabSnapshot {
@@ -802,7 +803,7 @@ pub struct TabSnapshot {
     pub pending_badge_changes: Vec<(String, Option<String>)>,
     /// Relay endpoint/egress change queued by `POST /relay-config`.
     pub pending_relay_config: Option<RelayConfigChange>,
-    /// (tab index, new name) pairs queued by `POST /tabs/{idx}/rename`.
+    /// (tab index, new name) pairs queued by `POST /tabs/by-id/{id}/rename`.
     pub pending_renames: Vec<(usize, String)>,
     /// Queued agent-status updates from `POST /tabs/by-id/{id}/status`.
     /// Drained by the main loop, which writes both the transient
@@ -3464,6 +3465,23 @@ mod tests {
         (port, state, token)
     }
 
+    /// Pop the next queued creation, waiting for the API handler to enqueue it.
+    ///
+    /// Used by tests that stand in for the GUI/headless owner: every
+    /// `POST /tabs` parks on its reply channel, so the test must take the
+    /// entry and send the answer before the HTTP request can return.
+    fn take_pending_creation(state: &Arc<Mutex<TabSnapshot>>) -> super::PendingNewTab {
+        loop {
+            {
+                let mut snapshot = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(pending) = snapshot.pending_new_tabs.pop_front() {
+                    return pending;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Inject `Connection: close` into a raw HTTP/1.1 request so
     /// hyper closes the socket after the response — otherwise the
     /// keep-alive default leaves `read_to_end` blocked forever.
@@ -3744,7 +3762,7 @@ mod tests {
             ("GET", "/tabs/by-id/tab-a/output"),
             ("GET", "/tabs/2/output"),
             ("POST", "/tabs/by-id/tab-a/input"),
-            ("POST", "/tabs/2/rename"),
+            ("POST", "/tabs/by-id/tab-a/rename"),
             ("POST", "/tabs/2/activate"),
             ("POST", "/tabs/by-id/tab-a/files"),
             ("GET", "/tabs/by-id/tab-a/outbox"),
@@ -4812,27 +4830,42 @@ mod tests {
     }
 
     #[test]
-    fn post_tabs_queues_new_tab() {
+    fn post_tabs_empty_body_asks_for_an_inherited_tab() {
         let (port, state, token) = spawn_server();
+        let owner = std::thread::spawn(move || {
+            let pending = take_pending_creation(&state);
+            let (cwd, meta) = (pending.cwd.clone(), pending.meta.clone());
+            pending
+                .reply
+                .send(Ok(super::NewTabCreated {
+                    id: "11111111-2222-3333-4444-555555555555".to_string(),
+                    cwd: Some(std::path::PathBuf::from("/inherited")),
+                }))
+                .expect("waiter parked");
+            (cwd, meta)
+        });
         let resp = request(
             port,
             &format!("POST /tabs HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"),
         );
         assert_eq!(status_code(&resp), 200);
-        let (len, no_cwd, no_meta, no_reply) = {
-            let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let entry = state.pending_new_tabs.front().expect("one queued");
-            (
-                state.pending_new_tabs.len(),
-                entry.cwd.is_none(),
-                entry.meta.is_empty(),
-                entry.reply.is_none(),
-            )
-        };
-        assert_eq!(len, 1);
-        assert!(no_cwd, "no body ⇒ inherit");
-        assert!(no_meta, "no body ⇒ no labels");
-        assert!(no_reply, "an async POST parks nobody");
+        let (cwd, meta) = owner.join().expect("owner thread");
+        assert!(cwd.is_none(), "no body => inherit");
+        assert!(meta.is_empty(), "no body => no labels");
+        let reply = body(&resp);
+        assert!(
+            reply.contains("11111111-2222-3333-4444-555555555555"),
+            "the owner's uuid comes back: {reply}"
+        );
+        assert!(
+            reply.contains("\"cwd\":\"/inherited\""),
+            "the owner's resolved cwd comes back: {reply}"
+        );
+        assert!(reply.contains("\"meta\":{}"), "{reply}");
+        assert!(
+            !reply.contains("queued"),
+            "there is no asynchronous shape left: {reply}"
+        );
     }
 
     /// Each `POST /tabs` carries its own cwd and its own labels.
@@ -4845,6 +4878,22 @@ mod tests {
     #[test]
     fn each_post_carries_its_own_cwd_and_meta() {
         let (port, state, token) = spawn_server();
+        let owner = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let pending = take_pending_creation(&state);
+                seen.push((pending.cwd.clone(), pending.meta.clone()));
+                let cwd = pending.cwd.clone();
+                pending
+                    .reply
+                    .send(Ok(super::NewTabCreated {
+                        id: format!("11111111-2222-3333-4444-55555555555{}", seen.len()),
+                        cwd,
+                    }))
+                    .expect("waiter parked");
+            }
+            seen
+        });
         // First: an anonymous creation — it inherits, and names no labels.
         let empty = request(
             port,
@@ -4868,53 +4917,36 @@ mod tests {
             body(&named)
         );
 
-        let (count, cwds, metas) = {
-            let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let cwds: Vec<Option<String>> = state
-                .pending_new_tabs
-                .iter()
-                .map(|p| p.cwd.as_ref().map(|p| p.display().to_string()))
-                .collect();
-            let metas: Vec<usize> = state.pending_new_tabs.iter().map(|p| p.meta.len()).collect();
-            (state.pending_new_tabs.len(), cwds, metas)
-        };
-        assert_eq!(count, 2);
+        let seen = owner.join().expect("owner thread");
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].0, None, "each entry owns its cwd");
+        assert!(seen[0].1.is_empty(), "and its own labels");
         assert_eq!(
-            cwds,
-            vec![None, Some("/projet/x".to_string())],
-            "each entry owns its cwd"
+            seen[1].0.as_ref().map(|p| p.display().to_string()),
+            Some("/projet/x".to_string()),
+            "the named creation kept its cwd"
         );
-        assert_eq!(metas, vec![0, 2], "and its own labels");
+        assert_eq!(seen[1].1.len(), 2, "and its own labels");
     }
 
-    /// `{"sync":true}` parks until the owner hands back a uuid.
+    /// Every `POST /tabs` parks until the owner hands back a uuid.
     ///
     /// Nothing drains in `spawn_server`, so the drain is simulated on a thread —
-    /// and the parked handler is what proves the wait is real: an implementation
-    /// that answered immediately would return the async shape and fail the `id`
-    /// assertion below.
+    /// and the parked handler is what proves the wait is real.
     #[test]
     fn post_tabs_sync_returns_the_uuid_the_owner_minted() {
         let (port, state, token) = spawn_server();
         let drainer = std::thread::spawn(move || {
-            let reply = loop {
-                {
-                    let mut snapshot = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if let Some(pending) = snapshot.pending_new_tabs.pop_front() {
-                        break pending.reply;
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            };
-            reply
-                .expect("a sync POST carries a reply channel")
-                .send(Ok(crate::api::NewTabCreated {
+            let pending = take_pending_creation(&state);
+            pending
+                .reply
+                .send(Ok(super::NewTabCreated {
                     id: "11111111-2222-3333-4444-555555555555".to_string(),
                     cwd: Some(std::path::PathBuf::from("/projet/x")),
                 }))
                 .expect("the waiter is still parked");
         });
-        let payload = r#"{"cwd":"/projet/x","meta":{"role":"reviewer"},"sync":true}"#;
+        let payload = r#"{"cwd":"/projet/x","meta":{"role":"reviewer"}}"#;
         let resp = request(
             port,
             &format!(
@@ -4956,11 +4988,10 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             };
             reply
-                .expect("a sync POST carries a reply channel")
                 .send(Err("PTY spawn failed".to_string()))
                 .expect("the waiter is still parked");
         });
-        let payload = r#"{"sync":true}"#;
+        let payload = "{}";
         let resp = request(
             port,
             &format!(
@@ -5011,11 +5042,23 @@ mod tests {
         assert!(empty, "a refused body queues nothing");
     }
 
-    /// The labels the queue carries are the normalised ones, matching what
+    /// The labels the creation carries are the normalised ones, matching what
     /// `set-meta` would store.
     #[test]
     fn post_tabs_normalises_the_meta_it_queues() {
         let (port, state, token) = spawn_server();
+        let owner = std::thread::spawn(move || {
+            let pending = take_pending_creation(&state);
+            let meta = pending.meta.clone();
+            pending
+                .reply
+                .send(Ok(super::NewTabCreated {
+                    id: "11111111-2222-3333-4444-555555555555".to_string(),
+                    cwd: None,
+                }))
+                .expect("waiter parked");
+            meta
+        });
         let payload = r#"{"meta":{" Role ":"  reviewer  "}}"#;
         let resp = request(
             port,
@@ -5026,10 +5069,7 @@ mod tests {
             ),
         );
         assert_eq!(status_code(&resp), 200);
-        let meta = {
-            let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.pending_new_tabs.front().expect("one queued").meta.clone()
-        };
+        let meta = owner.join().expect("owner thread");
         assert_eq!(meta.get("role").map(String::as_str), Some("reviewer"));
     }
 
@@ -5047,7 +5087,7 @@ mod tests {
         let resp = request(
             port,
             &format!(
-                "POST /tabs/0/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                "POST /tabs/by-id/tab-a/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len(),
             ),
         );
@@ -5058,6 +5098,59 @@ mod tests {
             .pending_renames
             .clone();
         assert_eq!(pending, vec![(0_usize, "renamed".into())]);
+    }
+
+    /// The numeric route is gone: a tab index is not a stable name.
+    #[test]
+    fn rename_tab_by_index_is_gone() {
+        let (port, _, token) = spawn_server();
+        let payload = r#"{"name":"x"}"#;
+        let resp = request(
+            port,
+            &format!(
+                "POST /tabs/0/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{payload}",
+                payload.len(),
+            ),
+        );
+        assert_eq!(status_code(&resp), 404);
+        assert!(body(&resp).contains("uuid"), "{}", body(&resp));
+    }
+
+    /// `/tabs/by-id/<uuid>/rename` names the same tab by its stable handle, so
+    /// a client that just created it can rename it without an index lookup.
+    #[test]
+    fn rename_tab_by_uuid() {
+        let (port, state, token) = spawn_server();
+        let body = r#"{"name":"by uuid"}"#;
+        let resp = request(
+            port,
+            &format!(
+                "POST /tabs/by-id/tab-b/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len(),
+            ),
+        );
+        assert_eq!(status_code(&resp), 200);
+        let pending = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending_renames
+            .clone();
+        assert_eq!(pending, vec![(1_usize, "by uuid".into())]);
+    }
+
+    /// An unknown uuid is the same 404 as an out-of-range index.
+    #[test]
+    fn rename_tab_unknown_uuid_is_404() {
+        let (port, _, token) = spawn_server();
+        let body = r#"{"name":"x"}"#;
+        let resp = request(
+            port,
+            &format!(
+                "POST /tabs/by-id/no-such-tab/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len(),
+            ),
+        );
+        assert_eq!(status_code(&resp), 404);
     }
 
     /// A `Read + Write` that replays a canned request and captures the reply,
@@ -5752,7 +5845,7 @@ mod tests {
         let resp = request(
             port,
             &format!(
-                "POST /tabs/0/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                "POST /tabs/by-id/tab-a/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len(),
             ),
         );
@@ -6075,20 +6168,6 @@ mod tests {
         let resp = request(
             port,
             &format!("GET /tabs/by-id/does-not-exist/env HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
-        );
-        assert_eq!(status_code(&resp), 404);
-    }
-
-    #[test]
-    fn rename_tab_out_of_range() {
-        let (port, _, token) = spawn_server();
-        let body = r#"{"name":"x"}"#;
-        let resp = request(
-            port,
-            &format!(
-                "POST /tabs/99/rename HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len(),
-            ),
         );
         assert_eq!(status_code(&resp), 404);
     }

@@ -166,16 +166,15 @@ pub(super) struct Closed {
 struct CreateRequest {
     cwd: Option<std::path::PathBuf>,
     meta: std::collections::BTreeMap<String, String>,
-    sync: bool,
 }
 
 /// Parse a `POST /tabs` body.
 ///
-/// An empty or unparseable body is NOT an error — it is the legacy "no hints,
-/// inherit the cwd" request that `add`, `dispatch --new` and the kiosk all
-/// send. Only a *present but invalid* `meta` is refused: the caller named
-/// labels it believes exist, and storing something else — or dropping them —
-/// is the silent lie this endpoint already had with `cwd`.
+/// An empty or unparseable body is NOT an error — it is the "no hints,
+/// inherit the cwd" request a bare `curl -X POST /tabs` sends. Only a
+/// *present but invalid* `meta` is refused: the caller named labels it
+/// believes exist, and storing something else — or dropping them — is the
+/// silent lie this endpoint already had with `cwd`.
 ///
 /// A `null` value inside `meta` is invalid, not a delete: deletion is not a
 /// creation-time concept, so the only thing a null could mean here is a
@@ -188,14 +187,12 @@ fn parse_create_body(body_bytes: &[u8]) -> Result<CreateRequest, String> {
         return Ok(CreateRequest {
             cwd: None,
             meta: std::collections::BTreeMap::new(),
-            sync: false,
         });
     };
     let cwd = parsed
         .get("cwd")
         .and_then(serde_json::Value::as_str)
         .map(std::path::PathBuf::from);
-    let sync = parsed.get("sync").and_then(serde_json::Value::as_bool).unwrap_or(false);
     let mut meta = std::collections::BTreeMap::new();
     if let Some(field) = parsed.get("meta").filter(|value| !value.is_null()) {
         let Some(object) = field.as_object() else {
@@ -212,37 +209,30 @@ fn parse_create_body(body_bytes: &[u8]) -> Result<CreateRequest, String> {
             return Err(format!("meta is full ({} keys)", crate::META_MAX_KEYS));
         }
     }
-    Ok(CreateRequest { cwd, meta, sync })
+    Ok(CreateRequest { cwd, meta })
 }
 
-/// What a creation answers: queued (with the cwd accepted), or synchronously
-/// created with the tab's id.
-///
-/// One type for both because it is one route and the shape is the response's,
-/// not the caller's: `queued` is present when the request was async, `id` when
-/// it was `sync`. Exactly one of the two is ever serialized.
+/// What a creation answers: the uuid the owner minted and the cwd the tab was
+/// actually rooted at.
 #[derive(Debug, serde::Serialize, tab_atelier_api::schemars::JsonSchema)]
 pub(super) struct Created {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    queued: Option<&'static str>,
+    /// The tab's uuid — the handle a caller uses afterwards (rename, input,
+    /// activate).
+    id: String,
     /// The cwd this creation landed on, always present and `null` when the tab
     /// inherited one. Not skipped: "which directory did I get" is the whole
     /// question a creation reply answers, and an absent key would read as
     /// "unchanged" rather than "none".
     cwd: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    meta: Option<std::collections::BTreeMap<String, String>>,
+    /// The labels the tab was created with; empty when none.
+    meta: std::collections::BTreeMap<String, String>,
 }
 
 pub(super) fn create(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Doc<Created>, Failure> {
-    let CreateRequest { cwd, meta, sync } =
+    let CreateRequest { cwd, meta } =
         parse_create_body(request.body).map_err(|reason| Failure::problem(400, reason))?;
-    // What was accepted, captured before the hint is moved into the queue below.
-    let accepted_cwd = cwd.as_ref().map(|p| p.display().to_string());
     info!(
-        "API: queueing new tab creation (cwd: {}, meta: {} key(s), sync: {sync})",
+        "API: queueing new tab creation (cwd: {}, meta: {} key(s))",
         cwd.as_ref().map_or("inherit", |p| p.to_str().unwrap_or("?")),
         meta.len()
     );
@@ -256,42 +246,30 @@ pub(super) fn create(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> 
         state.pending_new_tabs.push_back(PendingNewTab {
             cwd,
             meta: meta.clone(),
-            reply: sync.then_some(reply_tx),
+            reply: reply_tx,
         });
         // Re-bump the activity counter AFTER the entry is queued. Auth already
         // bumped it before we got here, and the GUI's fast tick may have already
         // consumed that bump — which only makes it NOTICE the request, not act
         // on it: the new-tab drain runs in render() (it needs a Window), and
         // only a fresh bump makes that tick ask for the frame. Without it a
-        // `sync` reply waits for whatever unrelated repaint comes next, which on
-        // a quiet or hidden window can be a long time.
+        // reply waits for whatever unrelated repaint comes next, which on a
+        // quiet or hidden window can be a long time.
         state.touch();
     } // released before the wait below — the drains need this mutex to make the tab.
-
-    if !sync {
-        // The legacy reply, unchanged: what was accepted, not merely that
-        // something was.
-        return Ok(Doc::ok(Created {
-            queued: Some("new"),
-            cwd: accepted_cwd,
-            id: None,
-            meta: None,
-        }));
-    }
 
     // Blocking wait, no timeout: it ends on the owner's reply, on an error, or
     // when the sender is dropped (the entry was taken and its drain never
     // answered). The tab is created either way.
     match reply_rx.recv() {
         Ok(Ok(created)) => Ok(Doc::ok(Created {
-            queued: None,
+            id: created.id,
             // The tab's *own* cwd, resolved by the drain — not the one that was
             // asked for. They differ whenever the request omitted it or asked
             // for one that was refused, which is exactly when a caller needs to
             // know what it actually got.
             cwd: created.cwd.map(|p| p.display().to_string()),
-            id: Some(created.id),
-            meta: Some(meta),
+            meta,
         })),
         Ok(Err(reason)) => Err(Failure::problem(500, format!("tab creation failed: {reason}"))),
         Err(_) => Err(Failure::problem(500, "tab creation aborted (owner went away)")),

@@ -252,7 +252,7 @@ Selected routes:
 | `GET` | `/tabs/{idx}/output` | Tab scrollback (supports `?since=N&crc=…` for delta patching) |
 | `POST` | `/tabs/{idx}/input` | Send raw bytes to the tab's PTY |
 | `POST` | `/tabs/{idx}/activate` | Switch to a tab |
-| `POST` | `/tabs/{idx}/rename` | Rename a tab |
+| `POST` | `/tabs/by-id/{tab_id}/rename` | Rename a tab |
 | `POST` | `/tabs/by-id/{tab_id}/status` | Publish agent state — see [Agent state](#agent-state) |
 | `POST` | `/tabs/by-id/{tab_id}/context` | Set/clear the tab's context label (PR/task) — see [Tab context](#tab-context) |
 | `POST` | `/tabs/{idx}/files?name=…` | Upload bytes into `<cwd>/inbox/<name>` (see [Remote tabs](#remote-tabs)) |

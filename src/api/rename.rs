@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! The tab rename resource (`POST /tabs/<idx>/rename`), queued to the owner.
+//! The tab rename resource (`POST /tabs/by-id/<uuid>/rename`), queued to the
+//! owner.
 
 use std::sync::{Arc, Mutex};
 
@@ -11,7 +12,7 @@ use tab_atelier_api::{Doc, Failure, Request};
 // The derive emits `schemars::` paths, so the name itself has to be in scope.
 use tab_atelier_api::schemars;
 
-use super::TabSnapshot;
+use super::{TabSnapshot, parse_tab_key, resolve_tab_idx};
 
 /// What a rename answers: the index it applied to and the name it took.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -22,15 +23,18 @@ pub(super) struct Renamed {
 
 pub(super) fn run(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Doc<Renamed>, Failure> {
     let path = request.path;
-    let Some(idx_str) = path
-        .strip_prefix("/tabs/")
-        .and_then(|rest| rest.strip_suffix("/rename"))
-    else {
-        return Err(Failure::problem(404, "invalid tab index"));
+    // Rename takes the tab's uuid, the handle the create reply carries, so a
+    // caller never has to look up an index that may have shifted under it.
+    // `/tabs/<idx>/rename` is gone: the index is not a stable name for a tab.
+    let Some((key_raw, is_uuid)) = parse_tab_key(path, "/rename") else {
+        return Err(Failure::problem(404, "invalid tab key"));
     };
-    let Ok(idx) = idx_str.parse::<usize>() else {
-        return Err(Failure::problem(404, "invalid tab index"));
-    };
+    if !is_uuid {
+        return Err(Failure::problem(
+            404,
+            "rename takes a uuid: POST /tabs/by-id/<uuid>/rename",
+        ));
+    }
     // A JSON body is `{"name": …}`; a bare one is the name itself, which is what
     // a `curl -d` with no quoting sends.
     let new_name = serde_json::from_slice::<serde_json::Value>(request.body).map_or_else(
@@ -41,9 +45,9 @@ pub(super) fn run(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Res
         return Err(Failure::problem(400, "missing or empty name"));
     }
     let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if idx >= state.tabs.len() {
-        return Err(Failure::problem(404, "tab index out of range"));
-    }
+    let Some(idx) = resolve_tab_idx(&state, key_raw, true) else {
+        return Err(Failure::problem(404, "tab not found"));
+    };
     info!("API: renaming tab {idx} to {new_name}");
     state.pending_renames.push((idx, new_name.clone()));
     drop(state);

@@ -225,6 +225,71 @@ pub(crate) fn api_post_json_to(ep: &Endpoint, path: &str, body: String) -> Resul
     serde_json::from_str(&text).map_err(|e| format!("POST {path}: unreadable answer: {e}"))
 }
 
+/// Create a tab through `POST /tabs` and return the uuid the owner minted.
+///
+/// The daemon parks the reply until its owner has created the tab and answers
+/// `{"id": "<uuid>", ...}` — the creation handle. That replaces snapshotting
+/// the tab list and guessing which new entry is ours, which races any other
+/// tab opening at the same moment.
+///
+/// The usual 3 s timeout is too short for a reply that waits on the owner's
+/// next loop tick, so this call allows 30 s.
+///
+/// # Errors
+/// The request failed, the daemon refused it, or the reply carried no `id`.
+pub(crate) fn create_tab(ep: &Endpoint, cwd: Option<&str>, meta: &[(String, String)]) -> Result<String, String> {
+    let mut body = serde_json::Map::new();
+    if let Some(cwd) = cwd {
+        body.insert("cwd".to_owned(), serde_json::Value::String(cwd.to_owned()));
+    }
+    if !meta.is_empty() {
+        let labels = meta
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+            .collect();
+        body.insert("meta".to_owned(), serde_json::Value::Object(labels));
+    }
+    let payload =
+        serde_json::to_string(&serde_json::Value::Object(body)).map_err(|e| format!("POST /tabs: encode: {e}"))?;
+    let patient: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let mut response = patient
+        .post(format!("{}/tabs", ep.url))
+        .header("Authorization", format!("Bearer {}", ep.token))
+        .header("Content-Type", "application/json")
+        .send(payload)
+        .map_err(|e| format!("POST /tabs: {e}"))?;
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("POST /tabs: unreadable answer: {e}"))?;
+    let reply: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("POST /tabs: unreadable answer: {e}"))?;
+    reply
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| "POST /tabs answer carries no id".to_owned())
+}
+
+/// Split one `--meta key=value` flag argument. Both halves must be non-empty;
+/// the daemon checks the rest of the label rules.
+///
+/// # Errors
+/// The argument is not `key=value`, or one half is empty.
+pub(crate) fn parse_meta_pair(raw: &str) -> Result<(String, String), String> {
+    match raw.split_once('=') {
+        Some((key, value)) if !key.trim().is_empty() && !value.trim().is_empty() => {
+            Ok((key.trim().to_owned(), value.trim().to_owned()))
+        }
+        _ => Err(format!(
+            "--meta expects key=value with both halves non-empty, got {raw:?}"
+        )),
+    }
+}
+
 /// Dispatch a client subcommand by name against raw `&[String]` args.
 ///
 /// Returns `Some(exit_code)` when `name` is a recognized client subcommand
@@ -396,5 +461,46 @@ mod tests {
         // An empty/blank file is treated as absent, not as an empty URL.
         std::fs::write(dir.path().join("api.url"), "  \n").unwrap();
         assert_eq!(super::endpoint_url_beside(&token), super::DEFAULT_LOOPBACK_URL);
+    }
+
+    #[test]
+    fn parse_meta_pair_takes_key_value_and_refuses_empties() {
+        assert_eq!(
+            super::parse_meta_pair("team=fleet"),
+            Ok(("team".to_string(), "fleet".to_string()))
+        );
+        assert_eq!(
+            super::parse_meta_pair(" note = some value "),
+            Ok(("note".to_string(), "some value".to_string()))
+        );
+        assert!(super::parse_meta_pair("noequals").is_err());
+        assert!(super::parse_meta_pair("=value").is_err());
+        assert!(super::parse_meta_pair("key=").is_err());
+        assert!(super::parse_meta_pair("  =  ").is_err());
+    }
+
+    /// A reply without `id` is malformed: there is no fallback to polling.
+    #[test]
+    fn create_tab_refuses_a_reply_without_an_id() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0_u8; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut buf);
+            let body = r#"{"cwd":null}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
+        });
+        let ep = super::Endpoint {
+            url: format!("http://{addr}"),
+            token: String::new(),
+        };
+        let err = super::create_tab(&ep, Some("/tmp"), &[]).expect_err("the reply carries no id");
+        assert!(err.contains("carries no id"), "{err}");
+        server.join().expect("fake daemon");
     }
 }

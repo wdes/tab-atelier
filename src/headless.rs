@@ -2583,17 +2583,14 @@ fn drain_pending(
             // focus alone for the same reason. An explicit `activate` still
             // works if a caller really wants the switch.
             tabs.push(t);
-            // Answer a `sync: true` caller with the uuid this loop minted. The
-            // reply is `None` for an async POST (the handler already answered);
-            // a caller that gave up first has dropped its receiver, and the send
+            // Answer the creating caller with the uuid this loop minted. A
+            // caller that gave up first has dropped its receiver, and the send
             // fails — the tab exists either way, so it is not an error.
-            if let Some(reply) = pending.reply {
-                let _ = reply.send(Ok(crate::api::NewTabCreated { id, cwd }));
-            }
-        } else if let Some(reply) = pending.reply {
-            // Nothing was created: a parked `sync: true` caller must be told,
-            // not left waiting out a tab that will never exist.
-            let _ = reply.send(Err("PTY spawn failed".to_string()));
+            let _ = pending.reply.send(Ok(crate::api::NewTabCreated { id, cwd }));
+        } else {
+            // Nothing was created: a caller waiting on this creation must be
+            // told, not left waiting out a tab that will never exist.
+            let _ = pending.reply.send(Err("PTY spawn failed".to_string()));
         }
     }
     did_work

@@ -461,8 +461,9 @@ fn run_command(
             Ok(())
         }
         RemoteCommand::Rename { remote_id, name } => {
-            let idx = resolve_index(remote_id)?;
-            let url = format!("{}/tabs/{idx}/rename", endpoint.url.trim_end_matches('/'));
+            // By uuid: the remote id is the tab's stable handle, so no local
+            // index lookup (which could point at another tab if the list moved).
+            let url = format!("{}/tabs/by-id/{remote_id}/rename", endpoint.url.trim_end_matches('/'));
             let body = serde_json::json!({ "name": name }).to_string();
             authorized(agent.post(&url), endpoint)
                 .header("Content-Type", "application/json")

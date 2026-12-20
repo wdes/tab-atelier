@@ -28,6 +28,7 @@ struct Opts {
     prompt: Option<String>,
     name: Option<String>,            // --new: rename the tab
     cwd: Option<String>,             // --new: working dir
+    meta: Vec<(String, String)>,     // --new: labels attached at creation
     cmd: String,                     // --new: launcher (default "claude")
     permission_mode: Option<String>, // --new: claude --permission-mode <mode>
     wait: bool,
@@ -44,6 +45,7 @@ impl Default for Opts {
             prompt: None,
             name: None,
             cwd: None,
+            meta: Vec::new(),
             cmd: "claude".into(),
             permission_mode: None,
             wait: false,
@@ -72,6 +74,7 @@ fn usage() {
            --no-submit    type the prompt but don't press Enter\n  \
            --name <n>     (--new) name the new tab\n  \
            --cwd <d>      (--new) working directory\n  \
+           --meta <k=v>   (--new) metadata label at creation, repeatable\n  \
            --cmd <c>      (--new) launcher, default \"claude\" (e.g. \"claude -p\")\n  \
            --permission-mode <m>  (--new) pass `--permission-mode <m>` to claude, so a\n  \
            \x20             fleet worker starts non-interactive (e.g. acceptEdits,\n  \
@@ -105,6 +108,19 @@ fn parse_opts(args: &[String]) -> Result<(Opts, String), i32> {
             "--prompt" => o.prompt = take(&mut i),
             "--name" => o.name = take(&mut i),
             "--cwd" => o.cwd = take(&mut i),
+            "--meta" => {
+                let Some(raw) = take(&mut i) else {
+                    eprintln!("dispatch: --meta expects key=value");
+                    return Err(2);
+                };
+                match crate::cli::client::parse_meta_pair(&raw) {
+                    Ok(pair) => o.meta.push(pair),
+                    Err(e) => {
+                        eprintln!("dispatch: {e}");
+                        return Err(2);
+                    }
+                }
+            }
             "--cmd" => {
                 if let Some(c) = take(&mut i) {
                     o.cmd = c;
@@ -247,42 +263,17 @@ fn resolve_target(ep: &Endpoint, key: &str) -> Result<String, String> {
     }
 }
 
-/// Create a tab, identify it (by diffing the tab list), optionally
-/// rename it, and launch `<cmd> '<prompt>'` in its shell.
+/// Create a tab through the synchronous create API (which returns the new
+/// tab's uuid), optionally rename it, and launch `<cmd> '<prompt>'` in its shell.
 fn spawn_agent_tab(ep: &Endpoint, o: &Opts, prompt: &str) -> Result<String, String> {
-    let before: std::collections::HashSet<String> = fetch_tabs(ep)?
-        .iter()
-        .filter_map(|t| t.get("id").and_then(serde_json::Value::as_str).map(str::to_owned))
-        .collect();
-
-    let body = o.cwd.as_ref().map_or_else(
-        || "{}".to_string(),
-        |c| format!("{{\"cwd\":{}}}", serde_json::Value::String(c.clone())),
-    );
-    crate::cli::client::authed_post(ep, "/tabs")
-        .send(body.as_bytes())
-        .map_err(|e| format!("POST /tabs: {e}"))?;
-
-    // Poll for the newly-appeared tab id (created async by the main loop).
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let uuid = loop {
-        std::thread::sleep(Duration::from_millis(300));
-        if let Some(id) = fetch_tabs(ep)?
-            .iter()
-            .filter_map(|t| t.get("id").and_then(serde_json::Value::as_str).map(str::to_owned))
-            .find(|id| !before.contains(id))
-        {
-            break id;
-        }
-        if Instant::now() >= deadline {
-            return Err("new tab did not appear within 15s".into());
-        }
-    };
+    // `POST /tabs` with `sync: true` parks until the owner has created the
+    // tab and answers with its stable uuid: no list snapshot, no polling, and
+    // no race with another tab opening at the same moment.
+    let uuid = crate::cli::client::create_tab(ep, o.cwd.as_deref(), &o.meta)?;
     println!("✓ created tab {uuid}");
 
     if let Some(name) = &o.name {
-        let (idx, _) = resolve(ep, &uuid).map_err(|e| format!("resolve new tab: {e}"))?;
-        let _ = crate::cli::client::authed_post(ep, &format!("/tabs/{idx}/rename"))
+        let _ = crate::cli::client::authed_post(ep, &format!("/tabs/by-id/{uuid}/rename"))
             .send(format!("{{\"name\":{}}}", serde_json::Value::String(name.clone())).as_bytes());
     }
 
@@ -518,6 +509,29 @@ mod tests {
         // to break out — it can never inject a second command.
         let evil = build_launch("claude", Some("x; rm -rf /"), "go");
         assert_eq!(evil, "claude --permission-mode 'x; rm -rf /' 'go'\r");
+    }
+
+    #[test]
+    fn meta_labels_parse_and_reject_malformed() {
+        let (o, _) = parse_opts(&args(&[
+            "--new",
+            "--meta",
+            "team=fleet",
+            "--meta",
+            "note=hi there",
+            "go",
+        ]))
+        .expect("valid");
+        assert_eq!(
+            o.meta,
+            vec![
+                ("team".to_string(), "fleet".to_string()),
+                ("note".to_string(), "hi there".to_string()),
+            ]
+        );
+        assert_eq!(parse_opts(&args(&["--new", "--meta", "noequals", "go"])), Err(2));
+        assert_eq!(parse_opts(&args(&["--new", "--meta", "=value", "go"])), Err(2));
+        assert_eq!(parse_opts(&args(&["--new", "--meta", "key=", "go"])), Err(2));
     }
 
     #[test]

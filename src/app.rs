@@ -6550,15 +6550,12 @@ impl Render for AppState {
                 .or_else(|| self.tabs.get(self.active).and_then(|t| t.last_known_cwd.clone()))
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
             let id = self.add_tab_in_background(cwd.clone(), pending.meta, window, cx);
-            // Answer a `sync: true` caller with the uuid this process minted.
-            // `reply` is `None` for an async POST (the handler already
-            // answered); a caller that gave up first has dropped its receiver
-            // and the send fails — the tab exists either way, so it is not an
-            // error. The GUI cannot fail synchronously (its views are lazy), so
-            // it only ever sends `Ok`.
-            if let Some(reply) = pending.reply {
-                let _ = reply.send(Ok(api::NewTabCreated { id, cwd: Some(cwd) }));
-            }
+            // Answer the creating caller with the uuid this process minted. A
+            // caller that gave up first has dropped its receiver and the send
+            // fails — the tab exists either way, so it is not an error. The
+            // GUI cannot fail synchronously (its views are lazy), so it only
+            // ever sends `Ok`.
+            let _ = pending.reply.send(Ok(api::NewTabCreated { id, cwd: Some(cwd) }));
         }
         // No tab to show yet (transient empty state / future async boot): the
         // reusable centered screen stands in rather than indexing a missing tab.

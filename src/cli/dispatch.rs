@@ -85,6 +85,9 @@ pub enum Commands {
         path: PathBuf,
         /// Optional name (defaults to the basename of `<path>`).
         name: Option<String>,
+        /// Attach a metadata label at creation (repeatable, `key=value`).
+        #[arg(long = "meta", value_name = "KEY=VALUE")]
+        meta: Vec<String>,
     },
 
     /// Close a tab.
@@ -818,10 +821,14 @@ pub fn dispatch(cli: Cli) -> bool {
 fn command_exit_code(cli: Cli) -> Option<i32> {
     let cmd = cli.command?;
     Some(match cmd {
-        Commands::Add { path, name } => {
+        Commands::Add { path, name, meta } => {
             let mut args = vec![path.to_string_lossy().into_owned()];
             if let Some(n) = name {
                 args.push(n);
+            }
+            for pair in meta {
+                args.push("--meta".to_owned());
+                args.push(pair);
             }
             crate::cli::client::run("add", &args)
         }
@@ -1198,6 +1205,10 @@ mod tests {
             (&["tab-atelier-headless"], "no subcommand"),
             (&["tab-atelier-headless", "add", "/tmp"], "add path"),
             (&["tab-atelier-headless", "add", "/tmp", "name"], "add path name"),
+            (
+                &["tab-atelier-headless", "add", "/tmp", "name", "--meta", "team=fleet"],
+                "add with --meta",
+            ),
             (&["tab-atelier-headless", "close", "0"], "close idx"),
             (&["tab-atelier-headless", "rename", "0", "newname"], "rename"),
             (&["tab-atelier-headless", "lock", "0"], "lock"),

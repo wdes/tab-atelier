@@ -145,12 +145,47 @@ pub fn run(args: &[String]) -> i32 {
 
 #[must_use]
 pub fn add(args: &[String]) -> i32 {
-    if args.is_empty() {
-        eprintln!("usage: tab-atelier-headless add <path> [name]");
-        return 2;
+    let mut path: Option<std::path::PathBuf> = None;
+    let mut name: Option<String> = None;
+    let mut meta: Vec<(String, String)> = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--meta" {
+            let Some(raw) = iter.next() else {
+                eprintln!("add: --meta expects key=value");
+                return 2;
+            };
+            match super::client::parse_meta_pair(raw) {
+                Ok(pair) => meta.push(pair),
+                Err(e) => {
+                    eprintln!("add: {e}");
+                    return 2;
+                }
+            }
+        } else if let Some(raw) = arg.strip_prefix("--meta=") {
+            match super::client::parse_meta_pair(raw) {
+                Ok(pair) => meta.push(pair),
+                Err(e) => {
+                    eprintln!("add: {e}");
+                    return 2;
+                }
+            }
+        } else if arg.starts_with('-') {
+            eprintln!("add: unknown flag {arg}");
+            return 2;
+        } else if path.is_none() {
+            path = Some(std::path::PathBuf::from(arg));
+        } else if name.is_none() {
+            name = Some(arg.clone());
+        } else {
+            eprintln!("add: unexpected argument {arg}");
+            return 2;
+        }
     }
-    let path = std::path::PathBuf::from(&args[0]);
-    let name = args.get(1).cloned();
+    let Some(path) = path else {
+        eprintln!("usage: tab-atelier add [--meta key=value]... <path> [name]");
+        return 2;
+    };
     let ep = match discover_endpoint() {
         Ok(e) => e,
         Err(e) => {
@@ -158,39 +193,22 @@ pub fn add(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let before = fetch_tabs(&ep).map_or(0, |v| v.len());
-    let body = serde_json::json!({"cwd": path.to_string_lossy()}).to_string();
-    if let Err(e) = super::client::api_post_to(&ep, "/tabs", body) {
-        eprintln!("add: POST /tabs: {e}");
-        return 1;
-    }
-    // Wait briefly for the daemon's drain tick (max ~2 s) to spawn the
-    // new tab, then rename if a name was provided.
-    let mut new_idx: Option<usize> = None;
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if let Ok(tabs) = fetch_tabs(&ep)
-            && tabs.len() > before
-        {
-            new_idx = tabs
-                .last()
-                .and_then(|t| t.get("index").and_then(serde_json::Value::as_u64))
-                .map(|n| n as usize);
-            break;
+    let cwd = path.to_string_lossy();
+    let uuid = match super::client::create_tab(&ep, Some(&cwd), &meta) {
+        Ok(id) => id,
+        Err(e) => {
+            eprintln!("add: {e}");
+            return 1;
         }
-    }
-    let Some(idx) = new_idx else {
-        eprintln!("add: tab did not appear within 2 s (creation queued?)");
-        return 1;
     };
     if let Some(name) = name {
         let rename = serde_json::json!({"name": name}).to_string();
-        if let Err(e) = super::client::api_post_to(&ep, &format!("/tabs/{idx}/rename"), rename) {
+        if let Err(e) = super::client::api_post_to(&ep, &format!("/tabs/by-id/{uuid}/rename"), rename) {
             eprintln!("add: rename failed: {e}");
             return 1;
         }
     }
-    println!("created tab {idx}");
+    println!("created tab {uuid}");
     0
 }
 
@@ -254,7 +272,7 @@ pub fn rename(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let (idx, _) = match resolve(&ep, &args[0]) {
+    let (_, uuid) = match resolve(&ep, &args[0]) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("rename: {e}");
@@ -262,11 +280,11 @@ pub fn rename(args: &[String]) -> i32 {
         }
     };
     let body = serde_json::json!({"name": args[1]}).to_string();
-    if let Err(e) = super::client::api_post_to(&ep, &format!("/tabs/{idx}/rename"), body) {
+    if let Err(e) = super::client::api_post_to(&ep, &format!("/tabs/by-id/{uuid}/rename"), body) {
         eprintln!("rename: {e}");
         return 1;
     }
-    println!("renamed tab {idx} → {}", args[1]);
+    println!("renamed tab {uuid}: {}", args[1]);
     0
 }
 
@@ -2193,18 +2211,13 @@ mod tests {
     #[test]
     fn tab_lifecycle_verbs_queue_their_work() {
         with_server(|state| {
-            // `add` queues the creation then polls for the tab to appear; with
-            // no daemon draining the queue it reports the timeout, having
-            // queued the work all the same.
-            assert_eq!(add(&args(&["/tmp", "newtab"])), 1);
+            // `add` is not called here: it now blocks on the owner's sync
+            // reply (`add_creates_through_sync_and_renames_by_uuid` drives that
+            // with a fake owner).
             assert_eq!(rename(&args(&["0", "renamed"])), 0);
             assert_eq!(close(&args(&["1"])), 0);
             let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            assert_eq!(s.pending_new_tabs.len(), 1);
-            assert!(
-                s.pending_new_tabs.front().is_some_and(|p| p.reply.is_none()),
-                "`add` POSTs async, so nobody is parked on a reply"
-            );
+            assert!(s.pending_new_tabs.is_empty());
             assert_eq!(s.pending_renames, vec![(0, "renamed".to_string())]);
             assert_eq!(s.pending_closes, vec![1]);
             drop(s);
@@ -2811,35 +2824,56 @@ mod tests {
     }
 
     #[test]
-    fn add_renames_the_tab_the_daemon_actually_created() {
-        // `add <path> <name>` POSTs, waits for the tab to appear, then renames
-        // it BY INDEX. Nothing drains the queue in-process, so the existing
-        // test only sees the timeout branch — meaning the index the rename
-        // targets has never been checked. Simulate the drain from a thread.
+    fn add_creates_through_sync_and_renames_by_uuid() {
+        // `add <path> <name>` POSTs with `sync: true` and reads the uuid from
+        // the owner's answer, then renames by uuid: no list snapshot, no
+        // polling, and no index that another tab opening could have taken.
         with_server(|state| {
-            let spawner = state.clone();
-            let drain = std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(150));
-                let mut s = spawner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                s.tabs.push(crate::api::test_snapshot_tab("tab-c", "shell"));
-                s.cached_response = None;
-                drop(s);
+            let owner = state.clone();
+            let owner_thread = std::thread::spawn(move || {
+                loop {
+                    let mut s = owner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let Some(p) = s.pending_new_tabs.pop_front() else {
+                        drop(s);
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        continue;
+                    };
+                    s.tabs.push(crate::api::test_snapshot_tab("tab-c", "shell"));
+                    s.cached_response = None;
+                    let cwd = p.cwd.clone();
+                    let meta = p.meta.clone();
+                    drop(s);
+                    let _ = p.reply.send(Ok(crate::api::NewTabCreated {
+                        id: "tab-c".to_string(),
+                        cwd: p.cwd.clone(),
+                    }));
+                    return (cwd, meta);
+                }
             });
-            assert_eq!(add(&args(&["/tmp/newdir", "christened"])), 0);
-            drain.join().expect("drain thread");
+            assert_eq!(add(&args(&["/tmp/newdir", "--meta", "team=fleet", "christened"])), 0);
+            let (cwd, meta) = owner_thread.join().expect("owner thread");
             let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            // The rename must target index 2 — the tab that just appeared —
-            // and not 0 or the pre-POST count.
+            // The rename resolves the uuid from the sync reply to its index —
+            // tab-c was added as index 2 — so a concurrent tab cannot be hit.
             assert_eq!(s.pending_renames, vec![(2, "christened".to_string())]);
-            // The cwd from the command line rides along on the creation, or
-            // the new tab silently inherits the active tab's directory.
-            assert_eq!(
-                s.pending_new_tabs
-                    .front()
-                    .and_then(|p| p.cwd.as_ref())
-                    .map(|p| p.display().to_string()),
-                Some("/tmp/newdir".to_string())
-            );
+            // The cwd and the labels from the command line ride along on the
+            // creation, or the new tab inherits the active tab's directory and
+            // loses its labels.
+            assert_eq!(cwd.map(|p| p.display().to_string()), Some("/tmp/newdir".to_string()));
+            assert_eq!(meta.get("team").map(String::as_str), Some("fleet"));
+            drop(s);
+        });
+    }
+
+    #[test]
+    fn add_refuses_malformed_meta_before_any_request() {
+        with_server(|state| {
+            assert_eq!(add(&args(&["/tmp/newdir", "--meta", "noequals"])), 2);
+            assert_eq!(add(&args(&["/tmp/newdir", "--meta", "=value"])), 2);
+            assert_eq!(add(&args(&["/tmp/newdir", "--meta", "key="])), 2);
+            assert_eq!(add(&args(&["/tmp/newdir", "--meta"])), 2);
+            let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(s.pending_new_tabs.is_empty(), "no rejected form reached the API");
             drop(s);
         });
     }
