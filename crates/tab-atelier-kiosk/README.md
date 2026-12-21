@@ -17,6 +17,7 @@ operator's — each read and written directly, behind its own token:
 |---|---|
 | `GET /decisions[?includeArchived=true]` | the board, newest first |
 | `GET /decisions/file?path=…` | one linked file, confined to the outbox |
+| `GET /decisions/view?path=…` | a linked `.md` document rendered (the report viewer page) |
 | `POST /decisions/<id>/read` | mark a decision read |
 | `POST /decisions/<id>/tranch` | rule a decision, with a verdict |
 | `POST /decisions/<id>/archive` | take a decision off the board |

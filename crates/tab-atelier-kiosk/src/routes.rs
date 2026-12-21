@@ -69,6 +69,14 @@ fn manage(panes: &State<Panes>) -> Reply {
     server::serve_asset(panes, "manage.html")
 }
 
+/// `GET /decisions/view?path=…` — the report viewer: a page that fetches the
+/// linked document through `/decisions/file` and renders its Markdown. The
+/// path and token stay in the query; the shell itself carries no data.
+#[get("/decisions/view")]
+fn decision_view(panes: &State<Panes>) -> Reply {
+    server::serve_asset(panes, "viewer.html")
+}
+
 /// `GET /assets/<rel..>` — a UI file from the web root.
 #[get("/assets/<rel..>")]
 fn asset(panes: &State<Panes>, rel: PathBuf) -> Reply {
@@ -413,7 +421,15 @@ pub fn all() -> (
     ];
     // The exempt routes are mounted the same way; they simply have no
     // `#[openapi]` for the document to carry.
-    let opaque = routes![index, kiosk, manage, asset, decision_file, remote_tab_view];
+    let opaque = routes![
+        index,
+        kiosk,
+        manage,
+        asset,
+        decision_view,
+        decision_file,
+        remote_tab_view
+    ];
     let mut routes = documented;
     routes.extend(opaque);
     (routes, spec)
@@ -422,7 +438,7 @@ pub fn all() -> (
 /// The routes deliberately left out of the document, each with the reason a
 /// reader will judge.
 ///
-/// The six that serve an opaque body rather than a resource — the three fixed
+/// The seven that serve an opaque body rather than a resource — the four fixed
 /// pages, the asset catch-all, a decision's linked file, and the viewer
 /// redirect — plus the document itself, which the mount adds. Everything else
 /// carries `#[openapi]`; the point of `assert_covers` is that this list can only
@@ -450,6 +466,11 @@ pub fn exempt() -> Vec<tab_atelier_api::Exempt> {
             method: Method::Get,
             path: "/assets/<rel..>",
             reason: "every UI file from the web root; a directory cannot be enumerated in the document",
+        },
+        tab_atelier_api::Exempt {
+            method: Method::Get,
+            path: "/decisions/view",
+            reason: "the report viewer page, an HTML shell that renders a linked document's Markdown",
         },
         tab_atelier_api::Exempt {
             method: Method::Get,

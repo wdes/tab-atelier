@@ -80,12 +80,12 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
   assert.match(code, /<span class="kk-file-ref"[^>]*data-copy="auth.rs:76-78"/, "⭐ code ref → copyable kk-file-ref span");
   assert.ok(!/kk-file-repo/.test(code), "⭐ no clickable repo <a> when the base is empty");
   assert.ok(!/github\.com/.test(code), "⭐ no dead github link");
-  assert.ok(!/\/decisions\/file/.test(code), "⭐ NO /decisions/file link for a source (no 404)");
+  assert.ok(!/\/decisions\/(?:file|view)/.test(code), "⭐ NO viewer link for a source (no 404)");
   assert.match(code, />auth.rs:76-78</, "the ref text is shown for the reader");
 
   // ⭐ Acceptance 2: a servable doc keeps the sandboxed file-viewer link (200).
   const doc = decisionFileHtml("~/Dev/outbox/migration-notes.md", true);
-  assert.match(doc, /<a class="kk-file" href="\/decisions\/file\?path=/, "⭐ servable doc → the viewer (200)");
+  assert.match(doc, /<a class="kk-file" href="\/decisions\/view\?path=/, "⭐ servable doc → the rendered viewer (200)");
   assert.match(doc, /path=~%2FDev%2Foutbox%2Fmigration-notes.md/, "path URL-encoded in the query");
   assert.match(doc, /token=/, "carries the page token param when canRule");
   const docNoTok = decisionFileHtml("~/Dev/outbox/migration-notes.md", false);
@@ -114,9 +114,9 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
   assert.match(card, /<span class="kk-file-ref"[^>]*data-copy="src\/cli\/decision.rs:520"/, "source → copyable span in the card");
   assert.ok(!/github\.com/.test(card), "no dead github link in the card");
   // The doc: the viewer link.
-  assert.match(card, /<a class="kk-file" href="\/decisions\/file\?path=~%2FDev%2Foutbox%2Frep.md/, "doc → viewer link in the card");
+  assert.match(card, /<a class="kk-file" href="\/decisions\/view\?path=~%2FDev%2Foutbox%2Frep.md/, "doc → rendered viewer link in the card");
   // The 404-prone case is gone: no source path is wrapped in a /decisions/file href.
-  assert.ok(!/decisions\/file\?path=src%2Fcli/.test(card), "⭐ the source is NOT served via /decisions/file (the incident)");
+  assert.ok(!/decisions\/(?:file|view)\?path=src%2Fcli/.test(card), "⭐ the source is NOT served via the viewer (the incident)");
 }
 
 console.log("OK: kiosk file-link (the bug: empty base → code ref = copyable text no-404, servable doc → viewer, XSS-safe)");

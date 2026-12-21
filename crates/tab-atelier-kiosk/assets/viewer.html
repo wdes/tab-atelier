@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- The report viewer (GET /decisions/view?path=…&token=…): reads one .md from
+     the sandboxed /decisions/file route and renders its Markdown. Vanilla JS,
+     no build step, no CDN. -->
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Rapport · tab-atelier</title>
+  <link rel="stylesheet" href="/assets/kiosk.css">
+</head>
+<body class="md-page">
+  <header class="md-bar">
+    <a id="md-back" class="md-back" href="/kiosk">← Kiosk</a>
+    <span id="md-title" class="md-title"></span>
+    <a id="md-raw" class="md-raw" href="#" target="_blank" rel="noopener">texte brut</a>
+  </header>
+  <main id="md-body" class="md-body"><p class="md-loading">Chargement…</p></main>
+  <script type="module" src="/assets/report_viewer.js"></script>
+</body>
+</html>

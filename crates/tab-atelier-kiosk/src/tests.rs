@@ -219,6 +219,27 @@ async fn serves_the_embedded_assets_locally() {
     );
     assert!(script.headers().contains_key(header::CACHE_CONTROL));
     assert!(body_string(script).len() > 1000);
+
+    // The report viewer is a page like the others: an HTML shell that loads its
+    // renderer; the document itself goes through the authenticated /decisions/file.
+    let viewer = get(addr, "/decisions/view?path=outbox/a.md");
+    assert_eq!(viewer.status(), 200);
+    assert!(
+        viewer.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert!(body_string(viewer).contains("report_viewer.js"));
+
+    let markdown = get(addr, "/assets/markdown.js");
+    assert_eq!(markdown.status(), 200);
+    assert!(
+        markdown.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/javascript")
+    );
 }
 
 /// The `recv_response` deadline must stay unarmed. ureq keeps that deadline
