@@ -414,7 +414,7 @@ struct CatbusMessages {
 pub(super) fn info(version: &str) -> SpecInfo {
     SpecInfo {
         title: "tab-atelier daemon API",
-        description: "Control surface of a running tab-atelier daemon: tabs, tokens, claims, schedules, files and the fleet graph. Every route needs the daemon token as a bearer credential unless the route's own notes say otherwise; a signed per-tab share link (`?sig=`) reaches only the read routes of its own tab.",
+        description: "Control surface of a running tab-atelier daemon: tabs, tokens, claims, schedules, files and the fleet graph. Every route needs the daemon token as a bearer credential unless the route's own notes say otherwise; a per-tab share token (`?token=`) reaches only its own tab, and each outbox file link carries its own path-bound `?sig=` HMAC.",
         version: version.to_owned(),
         license: ("MIT", "https://opensource.org/licenses/MIT"),
         servers: vec![
@@ -596,7 +596,7 @@ fn fixed_routes() -> Vec<Route> {
 fn tab_routes() -> Vec<Route> {
     vec![
         Route::get("/tabs/{key}/view", "tabs", "Serve the browser view of a shared tab")
-            .description("Returns the self-contained viewer page when the tab is shared, or a plain-text refusal otherwise. A signed share link (`?sig=`) or bearer credential authorizes it; legacy `?token=` links are refused.")
+            .description("Returns the self-contained viewer page when the tab is shared, or a plain-text refusal otherwise. Authorized by the tab's per-tab share token (`?token=`), the master bearer token, or a matching per-tab token header; a per-outbox-file HMAC `?sig=` never opens the viewer.")
             .text(200, "text/html", "The viewer page.")
             .described(403, "The tab is not shared or the token is wrong.")
             .unauthorized(),
@@ -635,9 +635,9 @@ fn tab_routes() -> Vec<Route> {
             .described(403, "The tab is locked or the credential cannot write to it.")
             .described(404, "No tab at that key.")
             .unauthorized(),
-        Route::post("/tabs/by-id/{id}/share", "tokens", "Return signed share links for a tab")
-            .description("Builds read-write and read-only viewer paths signed with the tab's per-tab HMAC secret. Links carry only the HMAC tags, never the user token; old token-based links are refused.")
-            .ok::<super::tokens::ShareLink>("Server-built signed viewer paths for the tab.")
+        Route::post("/tabs/by-id/{id}/share", "tokens", "Return share links for a tab")
+            .description("Mints (if needed) and returns the tab's own read-write and read-only viewer token paths. Links carry only the per-tab share token, never the master token; each outbox file link is signed separately with its own path-bound HMAC.")
+            .ok::<super::tokens::ShareLink>("Server-built token viewer paths for the tab.")
             .described(404, "No tab with that UUID.")
             .bearer_only()
             .unauthorized(),
@@ -675,12 +675,12 @@ fn tab_routes() -> Vec<Route> {
             .described(404, "No tab at that key.")
             .unauthorized(),
         Route::get("/tabs/{key}/files", "files", "Download or render a file from a tab's directory")
-            .description("Without `view`, raw bytes are served: inline with their content type for PDF, TXT, diff, patch, JPEG, JXL/JXPL, PNG and JPX files, and as an attachment otherwise. `download=1` forces an attachment. `view=html` renders Markdown, HTML or diff documents server-side; `view=pdf` renders a Markdown document to a PDF attachment. `inline=1` forces the inline content type for the inline set plus CSS/JS/WOFF2 subresources (never HTML/SVG/XML). A signed share link (`?sig=`) may read this route.")
+            .description("Without `view`, raw bytes are served: inline with their content type for PDF, TXT, diff, patch, JPEG, JXL/JXPL, PNG and JPX files, and as an attachment otherwise. `download=1` forces an attachment. `view=html` renders Markdown, HTML or diff documents server-side; `view=pdf` renders a Markdown document to a PDF attachment. `inline=1` forces the inline content type for the inline set plus CSS/JS/WOFF2 subresources (never HTML/SVG/XML). Accepted with the tab's share token (`?token=`) or, for a single outbox/inbox file on GET, with that file's own path-bound HMAC `?sig=` link (never valid for another path or tab action).")
             .query_str("path", "Path of the file inside the tab's directory (`outbox/…` or `inbox/…`).")
             .query("view", &json!({ "type": "string", "enum": ["html", "pdf"] }), "Render the document instead of returning raw bytes.")
             .query_bool("inline", "Serve raw bytes inline with their content type.")
             .query_bool("download", "Force an attachment even for inline-by-default file types.")
-            .query_str("sig", "Signed per-tab share-link tag; echoed into the rendered document links.")
+            .query_str("token", "Per-tab share token (sent by shared viewer links); per-file HMAC `sig` links are also accepted on GET for their one exact outbox/inbox path.")
             .binary(200, "The file's bytes as an attachment.")
             .media(200, "text/html", json!({ "type": "string" }), "Rendered Markdown or HTML document (`?view=html`).")
             .media(200, "application/pdf", json!({ "type": "string", "format": "binary" }), "PDF rendering (`?view=pdf`, Markdown only).")
@@ -694,7 +694,7 @@ fn tab_routes() -> Vec<Route> {
             .description("Same as `GET /tabs/{key}/files` with the path taken from the URL: raw bytes inline for PDF, TXT, diff, patch, JPEG, JXL/JXPL, PNG and JPX (attachment otherwise), `download=1` forces an attachment, `view=html` renders Markdown/HTML/diff, `view=pdf` renders Markdown to PDF.")
             .query_str("view", "`html` to render Markdown/HTML, `pdf` to render a PDF; omitted returns raw bytes.")
             .query_bool("inline", "Serve raw bytes inline with their content type.")
-            .query_str("sig", "Signed per-tab share-link tag.")
+            .query_str("token", "Per-tab share token; a per-file HMAC `sig` is also accepted on GET for its one exact outbox/inbox path.")
             .binary(200, "The file's bytes as an attachment.")
             .media(200, "text/html", json!({ "type": "string" }), "Rendered Markdown or HTML document (`?view=html`).")
             .media(200, "application/pdf", json!({ "type": "string", "format": "binary" }), "PDF rendering (`?view=pdf`, Markdown only).")

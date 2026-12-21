@@ -137,8 +137,8 @@ pub fn run(args: &[String]) -> i32 {
     };
     let ip = crate::api::local_ip();
     let port = http_port(&ep);
-    // Ask the daemon for the HMAC-signed viewer path; the user's token never
-    // appears in the link.
+    // Ask the daemon for the per-tab token viewer path; the user's master
+    // token never appears in the link.
     let link = match super::client::api_post_json_to(&ep, &format!("/tabs/by-id/{uuid}/share"), "{}".to_owned()) {
         Ok(v) => v,
         Err(e) => {

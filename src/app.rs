@@ -185,9 +185,12 @@ struct Tab {
     tab_env: std::collections::BTreeMap<String, String>,
     /// Free-form durable labels (`set-meta`); mirrors `TabState::meta`.
     meta: std::collections::BTreeMap<String, String>,
-    /// Per-tab HMAC link secret; share/outbox links carry only HMAC tags
-    /// derived from it, never the user token.
+    /// Per-tab HMAC secret signing each outbox file link individually.
     link_secret: std::sync::Arc<str>,
+    /// Per-tab random viewer tokens; share links carry `?token=<share token>`,
+    /// never the master token.
+    share_token_rw: std::sync::Arc<str>,
+    share_token_ro: std::sync::Arc<str>,
     /// Manual lock — user-toggled via right-click / `POST /lock`.
     ///
     /// **Gate authors:** call `tab.effective_locked()` (via
@@ -322,6 +325,8 @@ impl Tab {
             tab_env: ts.tab_env.clone(),
             meta: ts.meta.clone(),
             link_secret: ts.link_secret.as_str().into(),
+            share_token_rw: ts.share_token_rw.as_str().into(),
+            share_token_ro: ts.share_token_ro.as_str().into(),
             locked: ts.locked,
             schedule: ts.schedule.clone(),
             bg_color: ts.bg_color.clone(),
@@ -1459,6 +1464,7 @@ impl AppState {
             pending_context_changes: Vec::new(),
             pending_assignment_changes: Vec::new(),
             pending_token_rotations: Vec::new(),
+            pending_share_mints: Vec::new(),
             pending_schedule_changes: Vec::new(),
             pending_new_tabs: std::collections::VecDeque::new(),
             pending_limit_changes: Vec::new(),
@@ -2132,6 +2138,8 @@ impl AppState {
                     pinned_cols: tab.pinned_cols,
                     pinned_rows: tab.pinned_rows,
                     link_secret: tab.link_secret.to_string(),
+                    share_token_rw: tab.share_token_rw.to_string(),
+                    share_token_ro: tab.share_token_ro.to_string(),
                     locked: tab.locked,
                     schedule: tab.schedule.clone(),
                     bg_color: tab.bg_color.clone(),
@@ -2265,8 +2273,9 @@ impl AppState {
                 cursor: grid.cursor,
                 cols: grid.cols,
                 rows: grid.rows,
-                link_sig_rw: crate::tab_link_sig(&tab.link_secret, &tab.id, "rw").into(),
-                link_sig_ro: crate::tab_link_sig(&tab.link_secret, &tab.id, "ro").into(),
+                share_token_rw: tab.share_token_rw.clone(),
+                share_token_ro: tab.share_token_ro.clone(),
+                link_secret: tab.link_secret.clone(),
                 locked: ts.locked,
                 schedule: ts.schedule.clone(),
                 bg_color,
@@ -2478,17 +2487,24 @@ impl AppState {
         // staleness, then flips `api_hot` for the next tick.
         if api_consumers {
             let mut snapshot = self.api_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            // A rotation that landed since the runtime tabs were read above is
-            // queued here; keep the freshly rotated secret on the snapshot so
-            // this tick cannot briefly reinstate the revoked link before the
-            // drain below applies it to the runtime tab.
-            if !snapshot.pending_token_rotations.is_empty() {
-                for (tab_id, secret) in &snapshot.pending_token_rotations {
-                    for tab in &mut api_tabs {
-                        if &*tab.id == tab_id {
-                            tab.link_sig_rw = crate::tab_link_sig(secret, tab_id, "rw").into();
-                            tab.link_sig_ro = crate::tab_link_sig(secret, tab_id, "ro").into();
-                        }
+            // A rotation or token mint that landed since the runtime tabs were
+            // read above is queued here; keep it on the snapshot so this tick
+            // cannot briefly reinstate the revoked links or forget fresh share
+            // tokens before the drain below applies them to the runtime tab.
+            for (tab_id, secret) in &snapshot.pending_token_rotations {
+                for tab in &mut api_tabs {
+                    if &*tab.id == tab_id {
+                        tab.link_secret = secret.as_str().into();
+                        tab.share_token_rw = "".into();
+                        tab.share_token_ro = "".into();
+                    }
+                }
+            }
+            for (tab_id, rw, ro) in &snapshot.pending_share_mints {
+                for tab in &mut api_tabs {
+                    if &*tab.id == tab_id {
+                        tab.share_token_rw = rw.as_str().into();
+                        tab.share_token_ro = ro.as_str().into();
                     }
                 }
             }
@@ -2537,6 +2553,7 @@ impl AppState {
             let assignment_changes: Vec<(String, Option<crate::assignment::Assignment>)> =
                 snapshot.pending_assignment_changes.drain(..).collect();
             let token_rotations: Vec<(String, String)> = snapshot.pending_token_rotations.drain(..).collect();
+            let share_mints: Vec<(String, String, String)> = snapshot.pending_share_mints.drain(..).collect();
             let schedule_changes: Vec<(String, Option<crate::schedule::TabSchedule>)> =
                 snapshot.pending_schedule_changes.drain(..).collect();
             let limit_changes: Vec<(String, crate::TabResourceLimits, bool)> =
@@ -2666,12 +2683,19 @@ impl AppState {
             for (tab_id, secret) in token_rotations {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| *t.id == tab_id) {
                     tab.link_secret = secret.into();
+                    tab.share_token_rw = "".into();
+                    tab.share_token_ro = "".into();
                 }
             }
-            // A share token the API minted for a tab (`POST /tabs/by-id/<id>/share`):
-            // adopt it onto the runtime Tab so the next persist tick keeps it in
-            // tabs.json. The API already put it on the snapshot for the caller's
-            // instant use; this is what makes it survive.
+            // Share tokens minted by `POST /tabs/by-id/<id>/share`: adopt them
+            // onto the runtime Tab so the next persist tick keeps them.
+            for (tab_id, rw, ro) in share_mints {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| *t.id == tab_id) {
+                    tab.share_token_rw = rw.into();
+                    tab.share_token_ro = ro.into();
+                }
+            }
+            // Context changes — `None` clears it.
             for (tab_id, context) in context_changes {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| *t.id == tab_id) {
                     tab.context = context.map(std::sync::Arc::from);
@@ -3293,6 +3317,8 @@ impl AppState {
                     pinned_cols: tab.pinned_cols,
                     pinned_rows: tab.pinned_rows,
                     link_secret: tab.link_secret.to_string(),
+                    share_token_rw: tab.share_token_rw.to_string(),
+                    share_token_ro: tab.share_token_ro.to_string(),
                     locked: tab.locked,
                     bg_color: tab.bg_color.clone(),
                     badge: tab.badge.clone(),
@@ -3948,17 +3974,31 @@ impl AppState {
                             MouseButton::Left,
                             cx.listener(move |this, _ev: &MouseDownEvent, _window, cx| {
                                 // Built on click from the current routing table.
-                                // The link carries an HMAC tag derived from the
-                                // tab's own secret, never the master token.
+                                // The link carries the tab's own per-tab share
+                                // token, never the master token.
                                 let base = if share_base.is_empty() {
                                     format!("http://{}:{port}", api::local_ip())
                                 } else {
                                     share_base.clone()
                                 };
-                                let Some(tab) = this.tabs.iter().find(|tab| tab.id.as_ref() == &*tab_id) else {
+                                let Some(index) = this.tabs.iter().position(|tab| tab.id.as_ref() == &*tab_id) else {
                                     return;
                                 };
-                                let path = crate::tab_view_link(&tab.link_secret, tab_id.as_ref(), ro);
+                                let token = {
+                                    let tab = &mut this.tabs[index];
+                                    if ro {
+                                        if tab.share_token_ro.is_empty() {
+                                            tab.share_token_ro = crate::mint_link_secret().into();
+                                        }
+                                        tab.share_token_ro.clone()
+                                    } else {
+                                        if tab.share_token_rw.is_empty() {
+                                            tab.share_token_rw = crate::mint_link_secret().into();
+                                        }
+                                        tab.share_token_rw.clone()
+                                    }
+                                };
+                                let path = crate::tab_view_link(&token, tab_id.as_ref(), ro);
                                 let url = format!("{base}{path}");
                                 cx.write_to_clipboard(ClipboardItem::new_string(url));
                                 let toast_time = std::time::Instant::now();

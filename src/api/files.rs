@@ -149,11 +149,7 @@ pub(super) fn upload(
 /// With the name in the path there is nothing left to guess: the fallback name
 /// IS the filename, `Content-Disposition` agrees with it, and a plain
 /// `<a href download>` needs no JavaScript to work.
-pub(super) fn download_by_path(
-    request: &Request<'_>,
-    state: &Arc<Mutex<TabSnapshot>>,
-    share_sig: Option<&str>,
-) -> Result<Reply, Failure> {
+pub(super) fn download_by_path(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Reply, Failure> {
     // `/tabs/<key>/outbox/<rel>` → key, and `outbox/<rel>` as the sandbox path.
     let Some((left, rest)) = request.path.split_once("/outbox/") else {
         return Err(Failure::problem(404, "not a file path"));
@@ -169,20 +165,10 @@ pub(super) fn download_by_path(
     // The handler below is path-shaped (`…/files?path=…`), so the suffix is
     // re-attached here rather than passing a second "what to serve" argument
     // through it.
-    serve_path(
-        state,
-        &format!("{left}/files"),
-        &format!("outbox/{rel}"),
-        request,
-        share_sig,
-    )
+    serve_path(state, &format!("{left}/files"), &format!("outbox/{rel}"), request)
 }
 
-pub(super) fn download(
-    request: &Request<'_>,
-    state: &Arc<Mutex<TabSnapshot>>,
-    share_sig: Option<&str>,
-) -> Result<Reply, Failure> {
+pub(super) fn download(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Reply, Failure> {
     // Download a file from the tab's sandbox. `?path=…` must
     // resolve inside one of `FILE_SANDBOX_DIRS` (currently
     // `inbox/` + `outbox/`) of the tab's cwd — anything
@@ -197,7 +183,7 @@ pub(super) fn download(
     // is looked up as the literal `Fr%C3%A9d%C3%A9ric%20report.txt` and 404s —
     // which is exactly what the RFC 5987 test caught.
     let raw_path = super::url_decode(raw_path);
-    serve_path(state, request.path, &raw_path, request, share_sig)
+    serve_path(state, request.path, &raw_path, request)
 }
 
 /// Resolve, guard and read one sandbox file, then answer it conditionally.
@@ -206,7 +192,6 @@ fn serve_path(
     path: &str,
     raw_path: &str,
     request: &Request<'_>,
-    share_sig: Option<&str>,
 ) -> Result<Reply, Failure> {
     let Some((key_raw, is_uuid)) = parse_tab_key(path, "/files") else {
         return Err(Failure::problem(404, "invalid tab key"));
@@ -219,8 +204,8 @@ fn serve_path(
         return Err(Failure::problem(404, "tab index out of range"));
     };
     let cwd = t.cwd.clone();
-    let link_sig_rw = t.link_sig_rw.to_string();
-    let link_sig_ro = t.link_sig_ro.to_string();
+    let tab_id = t.id.to_string();
+    let link_secret = t.link_secret.to_string();
     drop(snap);
     let Some(cwd) = cwd else {
         return Err(Failure::problem(400, "tab has no known cwd"));
@@ -267,18 +252,13 @@ fn serve_path(
         let base_dir = relative
             .rsplit_once('/')
             .map_or_else(String::new, |(dir, _)| dir.to_owned());
-        let chosen_sig = match share_sig {
-            Some(sig) if !link_sig_ro.is_empty() && super::constant_time_eq(sig.as_bytes(), link_sig_ro.as_bytes()) => {
-                link_sig_ro
-            }
-            _ => link_sig_rw,
-        };
         let files_base = match request.path.split_once("/outbox/") {
             Some((_, rest)) => format!("{}files", "../".repeat(rest.matches('/').count() + 1)),
             None => "files".to_owned(),
         };
         let links = TabLinks {
-            sig: Some(chosen_sig.as_str()),
+            tab_id: &tab_id,
+            link_secret: &link_secret,
             files_base: &files_base,
         };
         if view == "html" {
@@ -410,9 +390,13 @@ fn serve_path(
     }
 }
 
-/// Builds the URLs a rendered tab document links to, carrying the share token.
+/// Builds the URLs a rendered tab document links to, signing each linked file
+/// with that file's own path-bound HMAC tag.
 struct TabLinks<'a> {
-    sig: Option<&'a str>,
+    /// Tab id bound into every per-file HMAC tag.
+    tab_id: &'a str,
+    /// Per-tab HMAC secret signing each linked outbox/inbox file.
+    link_secret: &'a str,
     /// Relative route prefix to the tab's `files` endpoint, computed from the
     /// URL the document is actually being viewed at: `files` under
     /// `…/tabs/<key>/files?path=…`, and `../files` (one `../` per outbox
@@ -446,11 +430,16 @@ pub(super) fn encode_token(value: &str) -> String {
 }
 
 impl TabLinks<'_> {
+    /// Build a link for one file, signed with that file's own HMAC tag.
+    ///
+    /// `path` is the sandbox-relative path (`outbox/report.md`), the same
+    /// string the outbox listing signs and the auth gate compares against.
     fn url(&self, path: &str, extra: &str) -> String {
+        let sig = crate::tab_file_sig(self.link_secret, self.tab_id, path);
         let mut url = format!("{}?path={}{extra}", self.files_base, encode_query(path));
-        if let Some(sig) = self.sig {
+        if !sig.is_empty() {
             url.push_str("&sig=");
-            url.push_str(&encode_token(sig));
+            url.push_str(&encode_token(&sig));
         }
         url
     }

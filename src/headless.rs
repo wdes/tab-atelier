@@ -124,8 +124,11 @@ struct HeadlessTab {
     /// Persisted to tabs.json so the size survives a restart.
     pinned_cols: Option<u16>,
     pinned_rows: Option<u16>,
-    /// Per-tab HMAC link secret (share/outbox links carry only sigs).
+    /// Per-tab HMAC secret signing each outbox file link individually.
     link_secret: String,
+    /// Per-tab random viewer tokens; share links carry `?token=<share token>`.
+    share_token_rw: String,
+    share_token_ro: String,
     /// Manual lock — user-toggled via right-click / `POST /lock`.
     /// **Gate authors:** read [`crate::schedule::LockState::effective_locked`]
     /// (via `tab.effective_locked()`) instead of this raw field.
@@ -731,6 +734,8 @@ fn spawn_pty_tab(
         pinned_cols: None,
         pinned_rows: None,
         link_secret,
+        share_token_rw: String::new(),
+        share_token_ro: String::new(),
         locked,
         schedule,
         bg_color,
@@ -944,6 +949,8 @@ pub fn run() -> std::io::Result<()> {
             ) {
                 t.limits = ts.limits.clone();
                 t.meta = ts.meta.clone();
+                t.share_token_rw.clone_from(&ts.share_token_rw);
+                t.share_token_ro.clone_from(&ts.share_token_ro);
                 t.agent_daemon = ts.agent_daemon;
                 t.badge.clone_from(&ts.badge);
                 // A flagged daemon tab relaunches its own subcommand, whatever
@@ -1046,6 +1053,7 @@ pub fn run() -> std::io::Result<()> {
         pending_context_changes: Vec::new(),
         pending_assignment_changes: Vec::new(),
         pending_token_rotations: Vec::new(),
+        pending_share_mints: Vec::new(),
         pending_schedule_changes: Vec::new(),
         pending_new_tabs: std::collections::VecDeque::new(),
         pending_limit_changes: Vec::new(),
@@ -1449,8 +1457,9 @@ fn refresh_snapshot(
             cursor: grid.cursor,
             cols: grid.cols,
             rows: grid.rows,
-            link_sig_rw: crate::tab_link_sig(&tab.link_secret, &tab.id, "rw").into(),
-            link_sig_ro: crate::tab_link_sig(&tab.link_secret, &tab.id, "ro").into(),
+            share_token_rw: tab.share_token_rw.as_str().into(),
+            share_token_ro: tab.share_token_ro.as_str().into(),
+            link_secret: tab.link_secret.as_str().into(),
             locked: tab.locked,
             schedule: tab.schedule.clone(),
             bg_color: crate::effective_tab_bg(tab.bg_color.as_deref(), folder.color.as_deref(), Some(global_bg)).into(),
@@ -1481,6 +1490,25 @@ fn refresh_snapshot(
         });
     }
     let mut snapshot = api_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Keep queued rotations/token mints visible on the snapshot until the
+    // drain in `drain_pending` applies them to the runtime tabs.
+    for (tab_id, secret) in &snapshot.pending_token_rotations {
+        for tab in &mut api_tabs {
+            if &*tab.id == tab_id {
+                tab.link_secret = secret.as_str().into();
+                tab.share_token_rw = "".into();
+                tab.share_token_ro = "".into();
+            }
+        }
+    }
+    for (tab_id, rw, ro) in &snapshot.pending_share_mints {
+        for tab in &mut api_tabs {
+            if &*tab.id == tab_id {
+                tab.share_token_rw = rw.as_str().into();
+                tab.share_token_ro = ro.as_str().into();
+            }
+        }
+    }
     snapshot.tabs = api_tabs;
     snapshot.active = active;
     // Every write is a (potential) content change now that the caller
@@ -1683,6 +1711,8 @@ fn persist(
             pinned_cols: tab.pinned_cols,
             pinned_rows: tab.pinned_rows,
             link_secret: tab.link_secret.clone(),
+            share_token_rw: tab.share_token_rw.clone(),
+            share_token_ro: tab.share_token_ro.clone(),
             locked: tab.locked,
             net_disabled: tab.net_disabled,
             net_allow_presets: tab.net_allow.presets.clone(),
@@ -1931,6 +1961,9 @@ fn respawn_tab_net(
             t.activate();
             t.flush_pending_restore();
         }
+        // A respawn (net/ssh toggle) keeps the tab's share tokens.
+        t.share_token_rw.clone_from(&tabs[idx].share_token_rw);
+        t.share_token_ro.clone_from(&tabs[idx].share_token_ro);
         tabs[idx] = t;
     }
 }
@@ -1968,6 +2001,7 @@ fn drain_pending(
     let assignment_changes: Vec<(String, Option<crate::assignment::Assignment>)> =
         s.pending_assignment_changes.drain(..).collect();
     let token_rotations: Vec<(String, String)> = s.pending_token_rotations.drain(..).collect();
+    let share_mints: Vec<(String, String, String)> = s.pending_share_mints.drain(..).collect();
     let schedule_changes: Vec<(String, Option<crate::schedule::TabSchedule>)> =
         s.pending_schedule_changes.drain(..).collect();
     let limit_changes: Vec<(String, crate::TabResourceLimits, bool)> = s.pending_limit_changes.drain(..).collect();
@@ -1994,6 +2028,7 @@ fn drain_pending(
         && bg_color_changes.is_empty()
         && context_changes.is_empty()
         && token_rotations.is_empty()
+        && share_mints.is_empty()
         && schedule_changes.is_empty()
         && limit_changes.is_empty()
         && default_limit_change.is_none()
@@ -2096,12 +2131,17 @@ fn drain_pending(
     for (tab_id, secret) in token_rotations {
         if let Some(t) = tabs.iter_mut().find(|t| *t.id == tab_id) {
             t.link_secret = secret;
+            t.share_token_rw.clear();
+            t.share_token_ro.clear();
         }
     }
-    // A share token the API minted (`POST /tabs/by-id/<id>/share`): adopt it so
-    // the next snapshot refresh keeps it. The API already set it on the
-    // snapshot for the caller's instant use; this is what makes it survive.
-    // Same path for the bg-color override.
+    for (tab_id, rw, ro) in share_mints {
+        if let Some(t) = tabs.iter_mut().find(|t| *t.id == tab_id) {
+            t.share_token_rw = rw;
+            t.share_token_ro = ro;
+        }
+    }
+    // Background-colour overrides — `None` clears, `Some` sets.
     for (tab_id, color) in bg_color_changes {
         if let Some(t) = tabs.iter_mut().find(|t| *t.id == tab_id) {
             t.bg_color = color;

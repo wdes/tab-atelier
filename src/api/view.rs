@@ -57,7 +57,7 @@ pub(super) fn run(
     // The request path ended in `/`, so the document sits one directory
     // deeper than the route match suggests.
     trailing_slash: bool,
-    share_sig: Option<&str>,
+    granted_token: Option<&str>,
 ) -> Result<Reply, Failure> {
     let Some((key_raw, is_uuid)) = parse_tab_key(request.path, "/view") else {
         return Err(Failure::problem(404, "invalid tab key"));
@@ -68,8 +68,7 @@ pub(super) fn run(
     };
     let t = &state_g.tabs[idx];
     let tab_name = t.name.clone();
-    let link_sig_rw = t.link_sig_rw.to_string();
-    let link_sig_ro = t.link_sig_ro.to_string();
+    let share_token_rw = t.share_token_rw.to_string();
     let tab_id = t.id.to_string();
     let tab_bg = if t.bg_color.is_empty() {
         crate::DEFAULT_TAB_BG_COLOR.to_string()
@@ -111,19 +110,24 @@ pub(super) fn run(
     } else {
         crate::DEFAULT_TAB_BG_COLOR
     };
-    // Server-built signed API URLs; the viewer JS never assembles one.
-    let sig = match share_sig {
-        Some(sig) if !link_sig_ro.is_empty() && super::constant_time_eq(sig.as_bytes(), link_sig_ro.as_bytes()) => {
-            link_sig_ro
-        }
-        _ => link_sig_rw,
+    // Server-built API URLs; the viewer JS never assembles one. The browser
+    // carries the per-tab viewer token, never an HMAC file sig and never the
+    // master token.
+    let token = granted_token
+        .map(ToOwned::to_owned)
+        .or_else(|| (!share_token_rw.is_empty()).then_some(share_token_rw))
+        .unwrap_or_default();
+    let query = if token.is_empty() {
+        String::new()
+    } else {
+        format!("?token={}", super::files::encode_token(&token))
     };
     let base = format!("{asset_prefix}tabs/by-id/{tab_id}/");
     let urls = serde_json::json!({
-        "outbox": format!("{base}outbox?sig={sig}"),
-        "inbox": format!("{base}inbox?sig={sig}"),
-        "files": format!("{base}files?sig={sig}"),
-        "ws": format!("{base}ws?sig={sig}"),
+        "outbox": format!("{base}outbox{query}"),
+        "inbox": format!("{base}inbox{query}"),
+        "files": format!("{base}files{query}"),
+        "ws": format!("{base}ws{query}"),
     });
     let urls_js = serde_json::to_string(&urls).unwrap_or_else(|_| "{}".to_owned());
     let html = VIEWER_HTML

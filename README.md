@@ -261,7 +261,7 @@ Selected routes:
 | `GET` | `/decisions/view?path=…` | Render Markdown (comrak), HTML, or a delta-style diff/patch (syntect syntax colours, line numbers) server-side with the download toolbar |
 | `GET` | `/decisions/pdf?path=…` | Render a Markdown document to a PDF attachment (markdown2pdf, dates taken from the source file) |
 | `DELETE` | `/tabs/{idx}` | Close a tab |
-| `POST` | `/tabs/rotate-tokens` | Rotate every tab's HMAC link secret (signed share/outbox links 401) — master only |
+| `POST` | `/tabs/rotate-tokens` | Rotate every tab's share tokens and per-file HMAC secret (all share/outbox links 401) — master only |
 | `POST` | `/master-token/reset` | Hot-swap the master API token (old token 401s) — master only |
 
 Bind addresses for both listeners are configurable in preferences (`api_addr`, `api_tls_addr`); pass `--read-only` to launch a second instance that serves the API but refuses every mutating verb.
@@ -278,7 +278,7 @@ So you can use the API and manage share access without hunting for the `api.toke
 tab-atelier token              # print the master API token (stdout) + URL hint (stderr)
 curl -s http://127.0.0.1:7890/tabs \
   -H "Authorization: Bearer $(tab-atelier token)"   # the token is stdout, so this is scriptable
-tab-atelier rotate-tokens      # rotate every tab's link secret -> existing signed share/outbox links 401
+tab-atelier rotate-tokens      # rotate every tab's share tokens + file-link secret -> existing share/outbox links 401
 tab-atelier reset-master-token # rotate the master token live (no restart) → old token 401s
 ```
 
