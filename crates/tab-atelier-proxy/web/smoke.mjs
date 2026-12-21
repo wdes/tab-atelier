@@ -348,6 +348,18 @@ check(/ada@example\.org/.test(text), "the account email appears");
 check(/\$0\.003/.test(text), "a model's cache-hit rate is drawn as $0.003, not rounded to $0.00");
 check(/\$0\.15/.test(text), "a model's input rate is drawn as $0.15");
 check(/5b91b78b/.test(text), "the session id appears in the users panel");
+// The energy tile is a per-class low–high range and its electricity cost, not a
+// single flat Wh/token figure. For the fixture's last-24h window (3k input, 600
+// output, 270k cache read) the range is 1.1–3.6 Wh and $0.0004–$0.0015 at
+// $0.40/kWh; the old flat 0.24 Wh/token assumption would have printed 65.6 Wh.
+check(
+  /1\.1–3\.6 Wh/.test(text),
+  "the energy tile shows the per-class low–high range (1.1–3.6 Wh)",
+);
+check(
+  /\$0\.0004–\$0\.0015 at \$0\.40\/kWh/.test(text),
+  "the energy tile prices the range at $0.40/kWh datacenter electricity",
+);
 
 // --- the conversation cost view ------------------------------------------------
 //

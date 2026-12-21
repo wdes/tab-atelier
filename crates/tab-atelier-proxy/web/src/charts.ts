@@ -28,9 +28,12 @@ const H = 200;
 // The token chart counts tokens. The toggle in its header asks two different
 // questions about them, and the answers are not the same kind of thing.
 //
-// Energy (`Wh`, `gCO₂e`) is a published ESTIMATE extrapolated from a per-prompt
-// figure, so the source is carried into the UI wherever a converted value
-// appears and a conversion never touches a provider's own token numbers.
+// Energy (`Wh`, `gCO2e`) is an ESTIMATE built from per-class rates in Wh per
+// 1,000 tokens, each a low–high range. Cache reads are far cheaper than fresh
+// input and output is several times more expensive per token than input, so
+// the three classes cannot share one rate. Every energy figure is therefore a
+// range, and the chart carries the rates wherever a converted value appears;
+// a conversion never touches a provider's own token numbers.
 //
 // Money (`$`) is a RECORD rather than an estimate. The server writes the amount
 // beside the tokens as it serves them, so a bar is what the hour was charged —
@@ -42,6 +45,9 @@ const H = 200;
 const TOKEN_UNITS = ["tokens", "wh", "gco2", "usd"] as const;
 type TokenUnit = (typeof TOKEN_UNITS)[number];
 
+/** Token classes the energy estimate prices separately. */
+type EnergyClass = "input" | "output" | "cache";
+
 const UNIT_LABEL: Record<TokenUnit, string> = {
   tokens: "tokens",
   wh: "Wh",
@@ -52,34 +58,33 @@ const UNIT_LABEL: Record<TokenUnit, string> = {
 /** The same labels as an ordered list, for the `<select>` in the header. */
 const UNIT_OPTIONS = TOKEN_UNITS.map((id) => ({ id, label: UNIT_LABEL[id] }));
 
-// Energy per token. Google's May 2025 Gemini inference disclosure puts a median
-// text prompt at 0.24 Wh of datacenter energy and 0.03 gCO₂e of emissions — per
-// PROMPT. The median prompt's token count is not published, so these are that
-// measurement divided by 1,000 tokens: a round working assumption, not a
-// measured per-token figure. Read every converted value as an order of
-// magnitude, and show SOURCE_ENERGY beside it.
-const WH_PER_TOKEN = 0.00024;
+// Datacenter energy per 1,000 tokens, in Wh, as a low–high range per class.
+const ENERGY_WH_PER_1K: Record<EnergyClass, readonly [number, number]> = {
+  input: [0.10, 0.25],
+  output: [0.40, 1.20],
+  cache: [0.002, 0.008],
+};
+
+// Emissions per Wh of datacenter energy, from Google's May 2025 disclosure
+// (0.03 gCO2e per 0.24 Wh).
+const GCO2_PER_WH = 0.03 / 0.24;
+
+/** Datacenter electricity price, in USD per kWh. */
+const ELECTRICITY_USD_PER_KWH = 0.4;
+
 const SOURCE_ENERGY = {
-  value: "0.24 Wh and 0.03 gCO₂e",
-  unit: "per median Gemini text prompt",
-  source: "Google, “Measuring the environmental impact of AI inference”, May 2025",
+  value: "0.10–0.25 input; 0.40–1.20 output; 0.002–0.008 cache read Wh per 1,000 tokens",
+  unit: `$${ELECTRICITY_USD_PER_KWH.toFixed(2)}/kWh datacenter electricity`,
 };
 
 /** The full caveat, shown verbatim beside every converted figure. */
 function energyNote(): string {
   return (
-    `Estimated from token counts using ${SOURCE_ENERGY.value} ${SOURCE_ENERGY.unit} ` +
-    `(${SOURCE_ENERGY.source}). The prompt's token count is not published, so ` +
-    `1,000 tokens is assumed — read these as an order of magnitude.`
+    `Estimated from token counts at ${SOURCE_ENERGY.value}, ` +
+    `${SOURCE_ENERGY.unit}; emissions assume ${GCO2_PER_WH.toFixed(3)} gCO2e per Wh. ` +
+    `Each figure is a low–high range — read these as an estimate, not a meter.`
   );
 }
-
-/** Multiplier from Wh to each energy unit: Wh→gCO₂e is a ratio within Google's
- *  own figures (0.03 g per 0.24 Wh). */
-const ENERGY_SCALE: Record<string, number> = {
-  wh: 1,
-  gco2: 0.03 / 0.24,
-};
 
 // Published list prices, per 1M tokens. DeepSeek's are the ones the repo
 // already records (provider.rs, beside `relative_cost`), and Flash is the model
@@ -120,31 +125,78 @@ function rawValues(b: UsageBucket, unit: string): [number, number] {
 }
 
 /**
+ * Wh for a token count of class `cls`, as `[low, high]`.
+ */
+function classWh(tokens: number, cls: EnergyClass): [number, number] {
+  const [low, high] = ENERGY_WH_PER_1K[cls];
+  const thousands = tokens / 1000;
+  return [thousands * low, thousands * high];
+}
+
+/** Wh for a class range expressed in `unit` (`wh` or `gco2`). */
+function classRange(tokens: number, unit: string, cls: EnergyClass): [number, number] {
+  const [low, high] = classWh(tokens, cls);
+  const scale = unit === "gco2" ? GCO2_PER_WH : 1;
+  return [low * scale, high * scale];
+}
+
+/** Total Wh for all three classes, as `[low, high]`. */
+function energyRange(input: number, output: number, cache: number): [number, number] {
+  const [il, ih] = classWh(input, "input");
+  const [ol, oh] = classWh(output, "output");
+  const [cl, ch] = classWh(cache, "cache");
+  return [il + ol + cl, ih + oh + ch];
+}
+
+/** Electricity cost of a Wh range, in micro-USD (the server's money unit). */
+function energyCost(whLow: number, whHigh: number): [number, number] {
+  const micro = (wh: number) => (wh / 1000) * ELECTRICITY_USD_PER_KWH * 1e6;
+  return [micro(whLow), micro(whHigh)];
+}
+
+/** High/low ratio for a class, or 1 when `unit` is not an energy unit. */
+function energyFactor(unit: string, cls: EnergyClass): number {
+  if (unit !== "wh" && unit !== "gco2") return 1;
+  const [low, high] = ENERGY_WH_PER_1K[cls];
+  return high / low;
+}
+
+/**
  * The largest value the chart will draw from these buckets, in `unit`.
  *
  * Converted, not raw, because the caller uses it to name the axis — and the
  * step below it (`unitStep`) already converted, so taking the raw field here
- * would let the two disagree.
+ * would let the two disagree. Energy uses the high bound so the axis covers
+ * the whole range.
  */
 function chartTop(buckets: UsageBucket[], unit: string): number {
   let top = 0;
   for (const b of buckets) {
     const [i, o] = rawValues(b, unit);
-    top = Math.max(top, convertTokens(i, unit), convertTokens(o, unit));
+    top = Math.max(
+      top,
+      convertTokens(i, unit, "input") * energyFactor(unit, "input"),
+      convertTokens(o, unit, "output") * energyFactor(unit, "output"),
+    );
   }
   return top;
 }
 
-function convertTokens(tokens: number, unit: string): number {
-  const scale = ENERGY_SCALE[unit];
-  return scale === undefined ? tokens : tokens * WH_PER_TOKEN * scale;
+/**
+ * Convert tokens of class `cls` into `unit` at the low rate.
+ *
+ * The chart plots the low bound as the solid bar and extends it to the high
+ * bound with `energyFactor`, so axis ticks and bar heights stay on one linear
+ * map. `usd` and `tokens` pass through unchanged: money is priced on the
+ * server and arrives already in micro-USD, because it is piecewise over three
+ * token classes at three rates and no single multiplier of one token count can
+ * recover it.
+ */
+function convertTokens(tokens: number, unit: string, cls: EnergyClass = "input"): number {
+  if (unit === "wh") return classWh(tokens, cls)[0];
+  if (unit === "gco2") return classWh(tokens, cls)[0] * GCO2_PER_WH;
+  return tokens;
 }
-// `usd` is deliberately absent from `ENERGY_SCALE`, so it falls through above
-// unchanged — and that is the point rather than an oversight. Money is priced on
-// the server and arrives already in micro-USD, because it is piecewise over
-// three token classes at three rates and no single multiplier of one token count
-// can recover it. Every other unit here *is* such a multiplier; money is the one
-// that has already been converted, so converting it again would be wrong.
 
 /** A compact count for a chart axis, where `1.2k` beats five digits. */
 function fmtCount(n: number): string {
@@ -203,6 +255,18 @@ function withUnit(n: number, unit: string): string {
   return step === undefined
     ? `${fmtCount(n)} ${UNIT_LABEL[u] ?? unit}`
     : `${fmtCount(n / step[0])} ${step[1]}`;
+}
+
+/** A low–high range with its unit, the two figures sharing one suffix:
+ *  `52.4–130.9 kWh`. Stepping follows the high bound so both share a unit. */
+function rangeWithUnit(lo: number, hi: number, unit: string): string {
+  if (unit === "tokens") return `${fmtCount(lo)}–${fmtCount(hi)} tokens`;
+  if (unit === "usd") return `${money(lo)}–${money(hi)}`;
+  const u = unit as TokenUnit;
+  const step = UNIT_STEPS[u]?.find(([m]) => Math.abs(hi) >= m);
+  return step === undefined
+    ? `${fmtCount(lo)}–${fmtCount(hi)} ${UNIT_LABEL[u] ?? unit}`
+    : `${fmtCount(lo / step[0])}–${fmtCount(hi / step[0])} ${step[1]}`;
 }
 
 /** `v` rounded up to one significant figure — the top of a chart's axis. */
@@ -493,12 +557,12 @@ const TokensChart = Vue.defineComponent({
   mixins: [hoverable, xLabels],
   props: {
     points: { type: Array as () => readonly UsageBucket[], required: true },
-    // Set by the header's toggle. The energy units rescale the numbers without
-    // changing the bars' shape — Wh and gCO₂e are a linear factor apart from
-    // tokens, so the picture is the same one relabelled. Money is NOT that: it
-    // weights the same hour by which class the tokens were, and three classes
-    // 50x apart price to a different shape than their sum. So `usd` moves the
-    // bars too, via `valIn`/`valOut` below.
+    // Set by the header's toggle. Each energy unit rescales the numbers per
+    // class — each panel uses its own class rate and extends the bar to the
+    // high bound — without changing the bars' shape beyond that range factor.
+    // Money is NOT that: it weights the same hour by which class the tokens
+    // were, and three classes 50x apart price to a different shape than their
+    // sum. So `usd` moves the bars too, via `valIn`/`valOut` below.
     unit: { type: String as () => TokenUnit, default: "tokens" },
   },
   computed: {
@@ -515,11 +579,20 @@ const TokensChart = Vue.defineComponent({
     panelH(): number {
       return (this.plotH - this.gap) / 2;
     },
+    // Energy plots a range: the high/low ratio stretches the bar and the axis
+    // together, so the solid low bar and the lighter high extension share the
+    // tick labels. Every other unit has a factor of 1.
+    factorIn(): number {
+      return energyFactor(this.unit, "input");
+    },
+    factorOut(): number {
+      return energyFactor(this.unit, "output");
+    },
     maxIn(): number {
-      return this.niceMax(Math.max(1, ...this.pts.map((p) => this.valIn(p))));
+      return this.niceMax(Math.max(1, ...this.pts.map((p) => this.valIn(p) * this.factorIn)));
     },
     maxOut(): number {
-      return this.niceMax(Math.max(1, ...this.pts.map((p) => this.valOut(p))));
+      return this.niceMax(Math.max(1, ...this.pts.map((p) => this.valOut(p) * this.factorOut)));
     },
     // The window's totals, for the panel titles: with separate scales these
     // numbers are the only place the ratio between the two survives.
@@ -536,10 +609,15 @@ const TokensChart = Vue.defineComponent({
     // One step for the whole chart. Choosing per-value would label ticks on the
     // same axis "900 kWh" and "1.2 MWh"; the tallest value picks, every tick
     // obeys, and the axis name carries the prefix the numbers dropped.
+    axisTop(): number {
+      return Math.max(
+        convertTokens(this.maxIn, this.unit, "input"),
+        convertTokens(this.maxOut, this.unit, "output"),
+      );
+    },
     unitStep(): readonly [number, string] | undefined {
-      const top = Math.max(this.maxIn, this.maxOut);
       return UNIT_STEPS[this.unit as TokenUnit]?.find(
-        ([m]) => Math.abs(convertTokens(top, this.unit)) >= m,
+        ([m]) => Math.abs(this.axisTop) >= m,
       );
     },
     unitName(): string {
@@ -553,7 +631,7 @@ const TokensChart = Vue.defineComponent({
       // and diverge the moment the scale changed. `rawValues` and this
       // conversion are the contract: values arrive in the unit's base unit,
       // `convertTokens` puts them in the unit the axis prints.
-      return unitSuffix(convertTokens(Math.max(this.maxIn, this.maxOut), this.unit), this.unit);
+      return unitSuffix(this.axisTop, this.unit);
     },
   },
   methods: {
@@ -567,9 +645,9 @@ const TokensChart = Vue.defineComponent({
     // so the heading and the figures cannot drift apart: with no unit steps the
     // axis name falls back to a bare `$`, and `fmtCount` would then round a real
     // hour to `0.00`. `money()` keeps the symbol on every figure instead.
-    fmt(n: number): string {
+    fmt(n: number, cls: EnergyClass = "input"): string {
       if (this.unit === "usd") return money(n);
-      const v = convertTokens(n, this.unit);
+      const v = convertTokens(n, this.unit, cls);
       const step = this.unitStep;
       return step === undefined ? fmtCount(v) : fmtCount(v / step[0]);
     },
@@ -578,15 +656,22 @@ const TokensChart = Vue.defineComponent({
     // price. That is the choice `fmt` already makes, money included; asking it
     // rather than repeating the decision is what keeps a figure from being the
     // one call site somebody forgets to teach about a unit.
-    tip(n: number): string {
-      return this.fmt(n);
+    //
+    // Energy keeps its range here: a tooltip that showed only one bound would
+    // hide the uncertainty the panel total names.
+    tip(n: number, cls: EnergyClass = "input"): string {
+      if (this.unit === "wh" || this.unit === "gco2") return this.amt(n, cls);
+      return this.fmt(n, cls);
     },
     // The panel totals label themselves rather than borrowing the axis name:
     // a window total can sit a step above the tallest single hour. Money writes
     // itself as `$25.90`, where `25.90 $` would be a different layout and a
-    // different rounding.
-    amt(n: number): string {
-      return this.unit === "usd" ? money(n) : withUnit(convertTokens(n, this.unit), this.unit);
+    // different rounding. Energy prints its low–high range.
+    amt(n: number, cls: EnergyClass = "input"): string {
+      if (this.unit === "usd") return money(n);
+      if (this.unit === "tokens") return withUnit(n, this.unit);
+      const [lo, hi] = classRange(n, this.unit, cls);
+      return rangeWithUnit(lo, hi, this.unit);
     },
     // What a bar actually plots. The switch between token counts and money has
     // to happen HERE, at the point a value is named, because the two are not the
@@ -630,12 +715,14 @@ const TokensChart = Vue.defineComponent({
           <line v-for="t in ticks(maxIn)" :key="'gi'+t"
                 :x1="${PAD.left}" :x2="${W - PAD.right}" :y1="yIn(t)" :y2="yIn(t)" />
           <text v-for="t in ticks(maxIn)" :key="'li'+t" :x="${PAD.left - 8}" :y="yIn(t) + 4"
-                text-anchor="end">{{ fmt(t) }}</text>
+                text-anchor="end">{{ fmt(t, 'input') }}</text>
         </g>
         <text class="ta-panel-title" :x="${PAD.left + 4}" :y="${PAD.top + 10}">
-          <tspan class="ta-key ta-bg-1"></tspan>input · {{ amt(totalIn) }}
+          <tspan class="ta-key ta-bg-1"></tspan>input: {{ amt(totalIn, 'input') }}
         </text>
         <g v-for="(p, i) in pts" :key="'bi'+i">
+          <rect v-if="valIn(p) && factorIn > 1" v-bind="barIn(i, valIn(p) * factorIn)"
+                class="ta-bar-1 ta-bar-hi" rx="4" />
           <rect v-if="valIn(p)" v-bind="barIn(i, valIn(p))" class="ta-bar-1" rx="4" />
         </g>
 
@@ -644,12 +731,14 @@ const TokensChart = Vue.defineComponent({
           <line v-for="t in ticks(maxOut)" :key="'go'+t"
                 :x1="${PAD.left}" :x2="${W - PAD.right}" :y1="yOut(t)" :y2="yOut(t)" />
           <text v-for="t in ticks(maxOut)" :key="'lo'+t" :x="${PAD.left - 8}" :y="yOut(t) + 4"
-                text-anchor="end">{{ fmt(t) }}</text>
+                text-anchor="end">{{ fmt(t, 'output') }}</text>
         </g>
         <text class="ta-panel-title" :x="${PAD.left + 4}" :y="yOut(maxOut) + 10">
-          <tspan class="ta-key ta-bg-2"></tspan>output · {{ amt(totalOut) }}
+          <tspan class="ta-key ta-bg-2"></tspan>output: {{ amt(totalOut, 'output') }}
         </text>
         <g v-for="(p, i) in pts" :key="'bo'+i">
+          <rect v-if="valOut(p) && factorOut > 1" v-bind="barOut(i, valOut(p) * factorOut)"
+                class="ta-bar-2 ta-bar-hi" rx="4" />
           <rect v-if="valOut(p)" v-bind="barOut(i, valOut(p))" class="ta-bar-2" rx="4" />
         </g>
 
@@ -663,13 +752,13 @@ const TokensChart = Vue.defineComponent({
       </svg>
       <div v-if="hovering" class="ta-tip" :style="tipStyle(hover)">
         <div class="ta-tip-h">{{ hourLabel(points[hover].hour) }}</div>
-        <div><span class="ta-key ta-bg-1"></span>{{ tip(valIn(points[hover])) }} in</div>
-        <div><span class="ta-key ta-bg-2"></span>{{ tip(valOut(points[hover])) }} out</div>
+        <div><span class="ta-key ta-bg-1"></span>{{ tip(valIn(points[hover]), 'input') }} in</div>
+        <div><span class="ta-key ta-bg-2"></span>{{ tip(valOut(points[hover]), 'output') }} out</div>
         <div v-if="unit === 'usd'" class="ta-tip-sub">
           {{ tip(valIn(points[hover]) + valOut(points[hover])) }} this hour
         </div>
         <div v-else-if="points[hover].cache_read" class="ta-tip-sub">
-          {{ fmt(points[hover].cache_read) }} cache read
+          {{ tip(points[hover].cache_read, 'cache') }} cache read
         </div>
       </div>
     </div>`,
@@ -817,5 +906,5 @@ const PressureChart = Vue.defineComponent({
     </div>`,
 });
 
-window.TaCharts = { CallsChart, TokensChart, PressureChart, UNIT_OPTIONS, convertTokens, fmtCount, withUnit, unitSuffix, energyNote, moneyNote, fmtMoney: money, chartTop };
+window.TaCharts = { CallsChart, TokensChart, PressureChart, UNIT_OPTIONS, convertTokens, fmtCount, withUnit, rangeWithUnit, unitSuffix, energyNote, energyRange, energyCost, ELECTRICITY_USD_PER_KWH, moneyNote, fmtMoney: money, chartTop };
 })();

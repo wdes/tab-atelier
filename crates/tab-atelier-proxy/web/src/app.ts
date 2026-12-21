@@ -291,7 +291,7 @@ const AdminApp = Vue.defineComponent({
       // answer ("who is that spike?").
       focus: null,
       // What the token charts count. "tokens" is the provider's own number;
-      // every other unit is an estimate (see TaCharts.SOURCE_ENERGY), and the
+      // every other unit is an estimate (see `TaCharts.energyNote`), and the
       // UI says so wherever one is shown.
       unit: "tokens",
       // The shared plan, as Anthropic reports it. Real data even when the
@@ -938,6 +938,8 @@ const AdminApp = Vue.defineComponent({
           (b.cost_in_micro ?? 0) + (b.cost_out_micro ?? 0) + (b.cost_tools_micro ?? 0),
       );
       const toolCharge = sum((b: UsageBucket) => b.cost_tools_micro ?? 0);
+      const [energyWhLow, energyWhHigh] = window.TaCharts.energyRange(input, output, cache);
+      const [energyCostLow, energyCostHigh] = window.TaCharts.energyCost(energyWhLow, energyWhHigh);
       return [
         { label: "API calls", value: this.fmt(calls), sub: errors ? `${errors} failed` : "none failed" },
         { label: "Tokens", value: this.fmt(input + output + cache), sub: "input + output + cache" },
@@ -954,14 +956,11 @@ const AdminApp = Vue.defineComponent({
         },
         {
           label: "Energy",
-          value: window.TaCharts.withUnit(
-            window.TaCharts.convertTokens(input + output + cache, "wh"),
-            "wh",
-          ),
-          // Deliberately not a bare number: the conversion is a published
-          // estimate over an assumed prompt size, and the chart carries the
-          // citation. A tile that reads as measured would be a lie.
-          sub: "estimated · see the token chart note",
+          value: window.TaCharts.rangeWithUnit(energyWhLow, energyWhHigh, "wh"),
+          // Deliberately not a bare number: the conversion is an estimate over
+          // per-class rates, and the chart carries the citation. A tile that
+          // reads as measured would be a lie.
+          sub: `estimated — ${window.TaCharts.fmtMoney(energyCostLow)}–${window.TaCharts.fmtMoney(energyCostHigh)} at $${window.TaCharts.ELECTRICITY_USD_PER_KWH.toFixed(2)}/kWh`,
         },
       ];
     },

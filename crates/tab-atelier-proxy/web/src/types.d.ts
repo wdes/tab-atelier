@@ -1146,19 +1146,27 @@ interface Window {
         PressureChart: import("vue").Component;
         /** Units the token chart can be shown in; `"tokens"` is the default. */
         UNIT_OPTIONS: { id: string; label: string }[];
-        /** Convert a token count into a unit; `"tokens"` passes through. */
-        convertTokens: (tokens: number, unit: string) => number;
+        /** Convert a token count of class `cls` into a unit; `"tokens"` passes through. */
+        convertTokens: (tokens: number, unit: string, cls?: "input" | "output" | "cache") => number;
         fmtCount: (n: number) => string;
         /** Format a quantity with its unit, magnitude folded in: `566.8 kWh`. */
         withUnit: (n: number, unit: string) => string;
+        /** Format a low–high range sharing one unit suffix: `52.4–130.9 kWh`. */
+        rangeWithUnit: (lo: number, hi: number, unit: string) => string;
         /**
          * The rendered unit for a series peaking at `max`: the base unit when a
          * bare number fits, else the next one up (`max` 566 800 Wh → `"kWh"`).
          * Carries the prefix, so callers must not print a separate suffix.
          */
         unitSuffix: (max: number, unit: string) => string;
-        /** The estimate's citation and caveat, shown beside converted figures. */
+        /** The estimate's rates and caveat, shown beside converted figures. */
         energyNote: () => string;
+        /** Total datacenter energy for the three token classes, in Wh, as `[low, high]`. */
+        energyRange: (input: number, output: number, cache: number) => [number, number];
+        /** Electricity cost of a Wh range, in micro-USD, as `[low, high]`. */
+        energyCost: (whLow: number, whHigh: number) => [number, number];
+        /** Datacenter electricity price, USD per kWh. */
+        ELECTRICITY_USD_PER_KWH: number;
         /** The price model's caveat, shown beside money figures. */
         moneyNote: () => string;
         /** Micro-USD as dollars: `25900000` renders as `$25.90`. */
