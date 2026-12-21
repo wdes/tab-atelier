@@ -16,7 +16,9 @@ operator's — each read and written directly, behind its own token:
 | Route | What it does |
 |---|---|
 | `GET /decisions[?includeArchived=true]` | the board, newest first |
-| `GET /decisions/file?path=…` | one linked file, confined to the outbox |
+| `GET /decisions/file?path=…` | one linked file, confined to the outbox (`&download=1` attaches it) |
+| `GET /decisions/view?path=…` | a Markdown or HTML document rendered server-side with download/PDF toolbar |
+| `GET /decisions/pdf?path=…` | the document rendered to a PDF attachment (markdown2pdf for `.md`, htmd + markdown2pdf for `.html`) |
 | `POST /decisions/<id>/read` | mark a decision read |
 | `POST /decisions/<id>/tranch` | rule a decision, with a verdict |
 | `POST /decisions/<id>/archive` | take a decision off the board |
@@ -66,7 +68,7 @@ tab-atelier-kiosk serve --listen 0.0.0.0:8282
 | `TAB_ATELIER_KIOSK_ADDR` | `0.0.0.0:8282` | where it listens |
 | `TAB_ATELIER_KIOSK_STATE` | `/var/lib/tab-atelier-kiosk` | state directory |
 | `TAB_ATELIER_DECISIONS` | `<state>/decisions.jsonl` | the journal |
-| `TAB_ATELIER_OUTBOX` | `<state>/outbox` | the tree `/decisions/file` serves from |
+| `TAB_ATELIER_OUTBOX` | `<state>/outbox` | the tree `/decisions/file`, `/decisions/view` and `/decisions/pdf` serve from |
 | `TAB_ATELIER_REMOTES` | `<state>/remotes.json` | the servers the Kiosk shows |
 | `TAB_ATELIER_INTENTIONS` | `<state>/intentions` | the intentions directory |
 | `TAB_ATELIER_KIOSK_TOKEN` | *(generated)* | the token the panes require |

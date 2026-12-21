@@ -185,6 +185,12 @@ fn get(addr: SocketAddr, path: &str) -> Response<ureq::Body> {
     send(Method::GET, addr, path, &[], Vec::new())
 }
 
+fn body_bytes(mut resp: Response<ureq::Body>) -> Vec<u8> {
+    let mut out = Vec::new();
+    resp.body_mut().as_reader().read_to_end(&mut out).expect("read body");
+    out
+}
+
 fn body_string(mut resp: Response<ureq::Body>) -> String {
     let mut out = String::new();
     resp.body_mut().as_reader().read_to_string(&mut out).expect("read body");
@@ -314,6 +320,7 @@ async fn the_decision_pane_requires_the_token() {
 /// The whole board round-trips over HTTP: list, read, rule, serve a linked file,
 /// and refuse everything that should be refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)]
 async fn the_board_is_read_and_ruled_through_http() {
     let dir = scratch_dir("pane-board");
     fs::write(
@@ -321,7 +328,12 @@ async fn the_board_is_read_and_ruled_through_http() {
         "{\"id\":\"a\",\"title\":\"Ship it?\"}\n{\"id\":\"b\",\"state\":\"archived\",\"title\":\"Old\"}\n",
     )
     .expect("write journal");
-    fs::write(dir.join("outbox/note.md"), "# note\n").expect("write note");
+    fs::write(dir.join("outbox/note.md"), "# note\n\n**fort** [suite](suite.md)\n").expect("write note");
+    fs::write(
+        dir.join("outbox/page.html"),
+        "<!DOCTYPE html><html><body><h1>Page</h1><p>texte</p></body></html>",
+    )
+    .expect("write html");
     let addr = spawn_kiosk_with(test_config(&dir, Some("t"))).await;
     let auth = ("authorization", "Bearer t");
 
@@ -350,7 +362,95 @@ async fn the_board_is_read_and_ruled_through_http() {
         vec![],
     );
     assert_eq!(note.status(), 200);
-    assert_eq!(body_string(note), "# note\n");
+    assert!(body_string(note).starts_with("# note\n"));
+
+    // The rendered viewer serves Markdown server-side, with the token carried
+    // into the toolbar links (download + PDF).
+    let viewed = send(
+        Method::GET,
+        addr,
+        &format!(
+            "/decisions/view?path={}&token=t",
+            urlencode(&dir.join("outbox/note.md").to_string_lossy())
+        ),
+        &[auth],
+        vec![],
+    );
+    assert_eq!(viewed.status(), 200);
+    assert!(
+        viewed
+            .headers()
+            .get("content-type")
+            .is_some_and(|v| v.to_str().unwrap_or("").contains("text/html"))
+    );
+    let viewed_body = body_string(viewed);
+    assert!(viewed_body.contains("<h1>note</h1>"));
+    assert!(viewed_body.contains("<strong>fort</strong>"));
+    assert!(viewed_body.contains("/decisions/file?path="));
+    assert!(viewed_body.contains("&amp;download=1"));
+    assert!(viewed_body.contains("/decisions/pdf?path="));
+    assert!(viewed_body.contains("&amp;token=t"));
+    assert!(viewed_body.contains("ta-tools"));
+
+    // HTML documents are served as HTML with the toolbar injected.
+    let page = send(
+        Method::GET,
+        addr,
+        &format!(
+            "/decisions/view?path={}",
+            urlencode(&dir.join("outbox/page.html").to_string_lossy())
+        ),
+        &[auth],
+        vec![],
+    );
+    assert_eq!(page.status(), 200);
+    let page_body = body_string(page);
+    assert!(page_body.contains("<h1>Page</h1>"));
+    assert!(page_body.contains("ta-tools"));
+
+    // The disk icon's raw attachment names the source file.
+    let download = send(
+        Method::GET,
+        addr,
+        &format!(
+            "/decisions/file?path={}&download=1",
+            urlencode(&dir.join("outbox/note.md").to_string_lossy())
+        ),
+        &[auth],
+        vec![],
+    );
+    assert_eq!(download.status(), 200);
+    assert!(
+        download
+            .headers()
+            .get("content-disposition")
+            .is_some_and(|v| v.to_str().unwrap_or("").contains("attachment; filename=\"note.md\""))
+    );
+
+    // Both document kinds render to a PDF attachment.
+    for (name, pdf_name) in [("note.md", "note.pdf"), ("page.html", "page.pdf")] {
+        let pdf = send(
+            Method::GET,
+            addr,
+            &format!(
+                "/decisions/pdf?path={}",
+                urlencode(&dir.join("outbox").join(name).to_string_lossy())
+            ),
+            &[auth],
+            vec![],
+        );
+        assert_eq!(pdf.status(), 200, "{name}");
+        assert_eq!(
+            pdf.headers().get("content-type").and_then(|v| v.to_str().ok()),
+            Some("application/pdf")
+        );
+        assert!(
+            pdf.headers()
+                .get("content-disposition")
+                .is_some_and(|v| v.to_str().unwrap_or("").contains(&format!("filename=\"{pdf_name}\"")))
+        );
+        assert!(body_bytes(pdf).starts_with(b"%PDF-"), "{name}");
+    }
 
     // ... and a real file OUTSIDE the outbox is refused, so the guarantee is the
     // confinement and not the file's existence.

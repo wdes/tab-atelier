@@ -24,13 +24,16 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
   for (const f of ["~/Dev/outbox/migration-notes.md", "~/Dev/outbox/_archive/2025-08/ra1c/rep.md", "/home/x/Dev/outbox/note.markdown"]) {
     assert.equal(classifyDecisionFile(f).kind, "doc", `${f} → servable doc`);
   }
+  for (const f of ["~/Dev/outbox/rapport.html", "~/Dev/outbox/archive/report.htm"]) {
+    assert.equal(classifyDecisionFile(f).kind, "doc", `${f} -> servable doc`);
+  }
 
   // ⭐ Cause-A (#kiosk file-link 404): decision `--files` land BARE (no ~/Dev prefix) —
   // `outbox/proposition.md`, `_archive/2026-09/rep.md`. The server (GET /decisions/file)
   // sandboxes to the outbox + its `_archive/` subtree, so a bare outbox/_archive .md IS
   // servable → kind "doc" → the viewer. Before the fix these fell through to a github blob
   // URL (the hosting fork) → 404 (outbox isn't in the repo). This block is RED before the fix.
-  for (const f of ["outbox/proposition.md", "_archive/2026-09/rep.md", "outbox/_archive/2025-08/ra1c/rep.markdown"]) {
+  for (const f of ["outbox/proposition.md", "_archive/2026-09/rep.md", "outbox/_archive/2025-08/ra1c/rep.markdown", "outbox/page.htm"]) {
     assert.equal(classifyDecisionFile(f).kind, "doc", `${f} → bare servable doc (cause-A)`);
   }
   // inbox/ is NOT in the outbox sandbox → stays kind "code" (copyable/text), never the viewer.
@@ -85,7 +88,7 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
 
   // ⭐ Acceptance 2: a servable doc keeps the sandboxed file-viewer link (200).
   const doc = decisionFileHtml("~/Dev/outbox/migration-notes.md", true);
-  assert.match(doc, /<a class="kk-file" href="\/decisions\/file\?path=/, "⭐ servable doc → the viewer (200)");
+  assert.match(doc, /<a class="kk-file" href="\/decisions\/view\?path=/, "servable doc -> the viewer (200)");
   assert.match(doc, /path=~%2FDev%2Foutbox%2Fmigration-notes.md/, "path URL-encoded in the query");
   assert.match(doc, /token=/, "carries the page token param when canRule");
   const docNoTok = decisionFileHtml("~/Dev/outbox/migration-notes.md", false);
@@ -114,7 +117,7 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
   assert.match(card, /<span class="kk-file-ref"[^>]*data-copy="src\/cli\/decision.rs:520"/, "source → copyable span in the card");
   assert.ok(!/github\.com/.test(card), "no dead github link in the card");
   // The doc: the viewer link.
-  assert.match(card, /<a class="kk-file" href="\/decisions\/file\?path=~%2FDev%2Foutbox%2Frep.md/, "doc → viewer link in the card");
+  assert.match(card, /<a class="kk-file" href="\/decisions\/view\?path=~%2FDev%2Foutbox%2Frep.md/, "doc -> viewer link in the card");
   // The 404-prone case is gone: no source path is wrapped in a /decisions/file href.
   assert.ok(!/decisions\/file\?path=src%2Fcli/.test(card), "⭐ the source is NOT served via /decisions/file (the incident)");
 }

@@ -14,8 +14,14 @@
 
 use std::path::{Path, PathBuf};
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use tab_atelier_api::marshal::Reply;
 use tab_atelier_api::problem;
+use tab_atelier_render::{
+    BackLink, DocumentKind, LinkResolver, Page, Toolbar, attachment_filename, document_kind, first_heading,
+    html_to_pdf, markdown_to_html, markdown_to_pdf, pdf_filename, prepare_html_document, render_markdown_page,
+    rewrite_markdown_for_pdf,
+};
 
 use crate::intent::Intentions;
 use crate::remotes::{Remote, RemoteError, Remotes};
@@ -107,12 +113,107 @@ impl Panes {
     /// `GET /decisions/file?path=` — one linked file, from inside the outbox.
     ///
     /// Raw bytes with the file's own content type, so not a JSON resource.
-    pub fn file(&self, path: &str) -> Reply {
-        match self.journal.read_file(path) {
-            Ok((bytes, content_type)) => {
-                Reply::bytes(200, bytes.into()).with_header("content-type", content_type.to_owned())
+    /// With `download` the response is an attachment carrying the source name.
+    pub fn file(&self, path: &str, download: bool) -> Reply {
+        match self.journal.read_file_at(path) {
+            Ok((resolved, bytes, content_type)) => {
+                let mut reply = Reply::bytes(200, bytes.into())
+                    .with_header("content-type", content_type.to_owned())
+                    .with_header("x-content-type-options", "nosniff".to_owned())
+                    .with_header("referrer-policy", "no-referrer".to_owned());
+                if download {
+                    let name = resolved.file_name().and_then(|name| name.to_str()).unwrap_or(path);
+                    reply = reply.with_header(
+                        "content-disposition",
+                        format!("attachment; filename=\"{}\"", attachment_filename(name)),
+                    );
+                }
+                reply
             }
             Err(error) => decision_error(&error),
+        }
+    }
+
+    /// `GET /decisions/view?path=` — a Markdown or HTML decision document
+    /// rendered server-side, with the download and PDF toolbar.
+    pub fn view(&self, path: &str, token: Option<&str>) -> Reply {
+        let document = match resolve_document(&self.journal, path) {
+            Ok(document) => document,
+            Err(reply) => return reply,
+        };
+        let token = token.filter(|token| !token.is_empty());
+        let links = KioskLinks {
+            journal: &self.journal,
+            token,
+        };
+        let toolbar = links.toolbar(&document.relative, "Download source", "Download PDF");
+        let back_href = token.map_or_else(
+            || "/kiosk".to_owned(),
+            |token| format!("/kiosk?token={}", encode_token(token)),
+        );
+        let back = BackLink {
+            href: back_href,
+            label: "Retour au kiosque".to_owned(),
+        };
+        match document.kind {
+            DocumentKind::Other => Reply::empty(302)
+                .with_header("location", links.raw(&document.relative))
+                .with_header("cache-control", "no-store".to_owned()),
+            DocumentKind::Markdown => {
+                let markdown = String::from_utf8_lossy(&document.bytes);
+                let body = markdown_to_html(&markdown, &document.base_dir, &links);
+                let title = first_heading(&markdown).unwrap_or_else(|| file_stem(&document.relative));
+                let html = render_markdown_page(&Page {
+                    title: &title,
+                    body_html: &body,
+                    toolbar: &toolbar,
+                    back: Some(&back),
+                });
+                html_reply(html)
+            }
+            DocumentKind::Html => {
+                let html = String::from_utf8_lossy(&document.bytes);
+                html_reply(prepare_html_document(&html, &document.base_dir, &links, &toolbar))
+            }
+        }
+    }
+
+    /// `GET /decisions/pdf?path=` — a decision document rendered to PDF.
+    pub fn pdf(&self, path: &str) -> Reply {
+        let document = match resolve_document(&self.journal, path) {
+            Ok(document) => document,
+            Err(reply) => return reply,
+        };
+        let rendered = match document.kind {
+            DocumentKind::Markdown => {
+                let markdown = String::from_utf8_lossy(&document.bytes);
+                let rewritten = rewrite_markdown_for_pdf(&markdown, &document.base_dir);
+                markdown_to_pdf(&rewritten, &document.root)
+            }
+            DocumentKind::Html => {
+                let html = String::from_utf8_lossy(&document.bytes);
+                html_to_pdf(&html, &document.base_dir, &document.root)
+            }
+            DocumentKind::Other => {
+                return tab_atelier_api::text(415, "not a document that can be rendered");
+            }
+        };
+        match rendered {
+            Ok(bytes) => Reply::bytes(200, bytes.into())
+                .with_header("content-type", "application/pdf".to_owned())
+                .with_header(
+                    "content-disposition",
+                    format!("attachment; filename=\"{}\"", pdf_filename(&document.relative)),
+                )
+                .with_header("x-content-type-options", "nosniff".to_owned())
+                .with_header("cache-control", "no-store".to_owned()),
+            Err(tab_atelier_render::RenderError::TooLarge { .. }) => {
+                tab_atelier_api::text(413, "document is too large to render")
+            }
+            Err(error) => {
+                eprintln!("tab-atelier-kiosk: document rendering failed for {path:?}: {error}");
+                tab_atelier_api::text(500, "the document could not be rendered to PDF")
+            }
         }
     }
 
@@ -352,3 +453,109 @@ fn decision_error(error: &DecisionError) -> Reply {
 
 // The token gate's own tests live with the guard, in `crate::auth`: the gate is
 // the `Actor<KioskAuth>` guard now, not a check the panes make themselves.
+
+fn encode_query(value: &str) -> String {
+    // Keep RFC 3986 unreserved characters readable (`suite.md`, not
+    // `suite%2Emd`); everything else, `/` included, is percent-encoded.
+    const SET: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+    utf8_percent_encode(value, SET).to_string()
+}
+
+fn encode_token(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
+        {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn file_stem(relative: &str) -> String {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_owned()
+}
+
+struct ResolvedDocument {
+    relative: String,
+    bytes: Vec<u8>,
+    kind: DocumentKind,
+    root: PathBuf,
+    base_dir: String,
+}
+
+fn resolve_document(journal: &Journal, raw: &str) -> Result<ResolvedDocument, Reply> {
+    let (resolved, bytes, _content_type) = match journal.read_file_at(raw) {
+        Ok(read) => read,
+        Err(error) => return Err(decision_error(&error)),
+    };
+    let root = match journal.outbox_root() {
+        Ok(root) => root,
+        Err(error) => return Err(decision_error(&error)),
+    };
+    let relative = match resolved.strip_prefix(&root) {
+        Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
+        Err(_) => return Err(decision_error(&DecisionError::NotFound)),
+    };
+    let base_dir = relative
+        .rsplit_once('/')
+        .map_or_else(String::new, |(dir, _)| dir.to_owned());
+    let kind = document_kind(&relative);
+    Ok(ResolvedDocument {
+        relative,
+        bytes,
+        kind,
+        root,
+        base_dir,
+    })
+}
+
+fn html_reply(html: String) -> Reply {
+    Reply::bytes(200, html.into())
+        .with_header("content-type", "text/html; charset=utf-8".to_owned())
+        .with_header("referrer-policy", "no-referrer".to_owned())
+        .with_header("x-content-type-options", "nosniff".to_owned())
+        .with_header("x-frame-options", "DENY".to_owned())
+        .with_header("cache-control", "no-store".to_owned())
+}
+
+/// Builds the URLs a rendered decision document links to, carrying the token.
+struct KioskLinks<'a> {
+    journal: &'a Journal,
+    token: Option<&'a str>,
+}
+
+impl KioskLinks<'_> {
+    fn url(&self, route: &str, relative_to_outbox: &str, extra: &str) -> String {
+        let path = self.journal.route_path(relative_to_outbox);
+        let mut url = format!("/decisions/{route}?path={}{extra}", encode_query(&path));
+        if let Some(token) = self.token {
+            url.push_str("&token=");
+            url.push_str(&encode_token(token));
+        }
+        url
+    }
+
+    fn toolbar(&self, relative: &str, download_title: &str, pdf_title: &str) -> Toolbar {
+        Toolbar {
+            download_href: self.url("file", relative, "&download=1"),
+            download_title: download_title.to_owned(),
+            pdf_href: self.url("pdf", relative, ""),
+            pdf_title: pdf_title.to_owned(),
+        }
+    }
+}
+
+impl LinkResolver for KioskLinks<'_> {
+    fn view(&self, path: &str) -> String {
+        self.url("view", path, "")
+    }
+
+    fn raw(&self, path: &str) -> String {
+        self.url("file", path, "")
+    }
+}

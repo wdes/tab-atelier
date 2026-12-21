@@ -24,15 +24,15 @@ const HOST = "https://kiosk.example.net";
   assert.ok(u.startsWith(HOST), "starts with the given host");
   assert.match(u, /path=outbox\/rapport\.md/, "carries the report path (slashes kept readable)");
   assert.match(u, /[?&]token=TKN123/, "the page token is preserved (reusing viewerUrlWithToken)");
-  assert.match(u, /\/decisions\/file\?path=/, "= the host + the relative viewer route");
+  assert.match(u, /\/decisions\/view\?path=/, "= the host + the relative viewer route");
 
   // No token → viewerUrlWithToken passthrough (no token param), still absolute + pathed.
   const noTok = toRemoteLink("outbox/x.md", "", HOST);
-  assert.ok(noTok.startsWith(`${HOST}/decisions/file?path=outbox/x.md`), "tokenless → still absolute + pathed");
+  assert.ok(noTok.startsWith(`${HOST}/decisions/view?path=outbox/x.md`), "tokenless -> still absolute + pathed");
   assert.ok(!/token=/.test(noTok), "no token param when token is empty");
 
   // A trailing slash on the host is normalized.
-  assert.ok(toRemoteLink("outbox/a.md", "T", "https://other.example.org/").startsWith("https://other.example.org/decisions/file"), "trailing slash on host is normalized");
+  assert.ok(toRemoteLink("outbox/a.md", "T", "https://other.example.org/").startsWith("https://other.example.org/decisions/view"), "trailing slash on host is normalized");
 
   // We do NOT parse the local loopback/LAN address — a leading ./ or / is dropped, segments encoded.
   assert.match(toRemoteLink("./outbox/mon rapport.md", "T", HOST), /path=outbox\/mon%20rapport\.md/, "leading ./ dropped, spaces encoded, slash kept");
@@ -51,11 +51,11 @@ const HOST = "https://kiosk.example.net";
 {
   const item = reportItemHtml({ name: "rapport-x.md", path: "outbox/rapport-x.md" }, true, HOST);
   // The LOCAL viewer link stays intact.
-  assert.match(item, /<a class="kk-file" href="\/decisions\/file\?path=outbox%2Frapport-x.md&amp;token=/, "local /decisions/file viewer link intact");
+  assert.match(item, /<a class="kk-file" href="\/decisions\/view\?path=outbox%2Frapport-x.md&amp;token=/, "local /decisions/view viewer link intact");
   assert.match(item, /data-local-path="outbox\/rapport-x.md"/, "the local-path seam is preserved");
   // An "Ouvrir en distant" link pointing at the configured host.
   assert.match(item, /<a class="kk-remote-link"[^>]*>Ouvrir en distant</, "an 'Ouvrir en distant' remote link is built");
-  assert.ok(item.includes(`class="kk-remote-link" href="${HOST}/decisions/file?path=outbox/rapport-x.md`), "the remote link is the absolute configured viewer URL");
+  assert.ok(item.includes(`class="kk-remote-link" href="${HOST}/decisions/view?path=outbox/rapport-x.md`), "the remote link is the absolute configured viewer URL");
   assert.match(item, /rel="noopener noreferrer"/, "no-referrer on the remote link (the ?token= must not leak via Referer)");
 
   // Read-only (no page token) → no useless tokenless remote link built.

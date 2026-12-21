@@ -1,7 +1,7 @@
 // Self-check for the PURE render/fold logic of the kiosk three-tab panel:
 //   (a) Décisions — the shell wraps the existing decisions list unchanged;
 //   (b) Rapports  — reportsView unwraps the read-model; reportItemHtml renders a LOCAL viewer
-//       link (the sandboxed /decisions/file route) + the remote-link seam;
+//       link (the sandboxed /decisions/view route) + the remote-link seam;
 //   (c) Grille d'intention — intentMarkdown folds {intent, rows[]} to a markdown artefact.
 // Run: node assets/kiosk.tabs.test.mjs
 import assert from "node:assert/strict";
@@ -50,7 +50,7 @@ import { kioskHtml, reportsView, reportItemHtml, reportsHtml, intentMarkdown } f
   const item = reportItemHtml({ name: "rapport-x.md", path: "outbox/rapport-x.md" }, true);
   // A LOCAL viewer link (the sandboxed route the decisions' docs use), with the page token param
   // (href is HTML-escaped, so `&` reads `&amp;`; the token VALUE is empty under node — no location).
-  assert.match(item, /<a class="kk-file" href="\/decisions\/file\?path=outbox%2Frapport-x.md&amp;token=/, "local /decisions/file viewer link + token param");
+  assert.match(item, /<a class="kk-file" href="\/decisions\/view\?path=outbox%2Frapport-x.md&amp;token=/, "local /decisions/view viewer link + token param");
   assert.match(item, />rapport-x.md</, "the report name is shown");
   // ⭐ The LOCAL path is exposed as the remote-link seam; the seam is now FILLED (see
   // kiosk.remote-link.test.mjs) with an "Ouvrir en distant" link ALONGSIDE the

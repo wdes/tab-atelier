@@ -2036,6 +2036,18 @@ fn handle_connection<S: Read + Write>(
             "POST" => write_reply(stream, decisions_route::append(&envelope).into()),
             _ => method_not_allowed(stream),
         },
+        "/decisions/file" => match method.as_str() {
+            "GET" => write_reply(stream, decisions_route::file(&envelope)),
+            _ => method_not_allowed(stream),
+        },
+        "/decisions/view" => match method.as_str() {
+            "GET" => write_reply(stream, decisions_route::view(&envelope)),
+            _ => method_not_allowed(stream),
+        },
+        "/decisions/pdf" => match method.as_str() {
+            "GET" => write_reply(stream, decisions_route::pdf(&envelope)),
+            _ => method_not_allowed(stream),
+        },
         "/env" => match method.as_str() {
             "GET" => write_reply(stream, env::list_global().into()),
             "POST" => write_reply(stream, env::set_global(&envelope, state).into()),
@@ -6991,6 +7003,87 @@ mod tests {
             Some("nosniff"),
             "nosniff guards against in-browser rendering of uploaded HTML"
         );
+    }
+
+    #[test]
+    fn outbox_documents_render_as_html_and_pdf_and_inline_raw_serves_content_type() {
+        let (port, state, token) = spawn_server();
+        let cwd = make_cwd_with_outbox(&[
+            ("report.md", b"# Rapport\n\n**fort**\n\n![img](chart.png)\n"),
+            ("chart.png", b"\x89PNG\r\n\x1a\n"),
+            (
+                "page.html",
+                b"<!DOCTYPE html><html><body><h1>Page</h1><img src=\"chart.png\"></body></html>",
+            ),
+            ("note.txt", b"plain"),
+        ]);
+        let tab_id = {
+            let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            s.tabs[0].cwd = Some(cwd.path().to_string_lossy().into());
+            s.invalidate_tabs();
+            s.tabs[0].id.clone()
+        };
+        // Markdown viewed as HTML: server-rendered page with rewritten image URL and toolbar.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/report.md?view=html HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 200"), "got: {h}");
+        assert!(
+            header_value(&h, "content-type")
+                .unwrap_or_default()
+                .contains("text/html")
+        );
+        let html = String::from_utf8_lossy(&b);
+        assert!(html.contains("<strong>fort</strong>"));
+        assert!(html.contains("ta-tools"));
+        assert!(html.contains(&format!("/tabs/by-id/{tab_id}/files?path=outbox%2Fchart.png")));
+        // HTML document: original markup kept, toolbar injected.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/page.html?view=html HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 200"), "got: {h}");
+        let page = String::from_utf8_lossy(&b);
+        assert!(page.contains("<h1>Page</h1>"));
+        assert!(page.contains("ta-tools"));
+        // Both kinds render to PDF; the attachment is named after the source.
+        for (name, pdf_name) in [("report.md", "report.pdf"), ("page.html", "page.pdf")] {
+            let raw = request_bytes(
+                port,
+                &format!("GET /tabs/0/outbox/{name}?view=pdf HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+            );
+            let (h, b) = split_response(&raw);
+            assert!(h.starts_with("HTTP/1.1 200"), "{name}: got {h}");
+            assert_eq!(header_value(&h, "content-type"), Some("application/pdf"));
+            assert_eq!(
+                header_value(&h, "content-disposition"),
+                Some(format!("attachment; filename=\"{pdf_name}\"").as_str())
+            );
+            assert!(b.starts_with(b"%PDF-"), "{name} did not start with %PDF-");
+        }
+        // Inline raw subresource: real content type, no attachment header.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/report.md?inline=1 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, _b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 200"), "got: {h}");
+        assert!(
+            header_value(&h, "content-type")
+                .unwrap_or_default()
+                .contains("text/markdown")
+        );
+        assert!(header_value(&h, "content-disposition").is_none());
+        // Non-document files cannot be viewed as documents.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/note.txt?view=html HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, _b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 415"), "got: {h}");
     }
 
     #[test]

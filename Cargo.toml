@@ -1,6 +1,6 @@
 [workspace]
 members = [
-    "crates/tab-atelier-catalog", "crates/tab-atelier-decisions", "crates/catbus-agent", "crates/tab-atelier-briefs", "crates/tab-atelier-pace", "crates/tab-atelier-web", "crates/tab-atelier-api", "crates/tab-atelier-proxy", "crates/tab-atelier-kiosk"]
+    "crates/tab-atelier-catalog", "crates/tab-atelier-decisions", "crates/catbus-agent", "crates/tab-atelier-briefs", "crates/tab-atelier-pace", "crates/tab-atelier-web", "crates/tab-atelier-api", "crates/tab-atelier-render", "crates/tab-atelier-proxy", "crates/tab-atelier-kiosk"]
 # tab-atelier-proxy and tab-atelier-kiosk are deliberately NOT default members: they are
 # servers shipped as separate .debs, and building the desktop should not build them.
 # `cargo build -p <server-crate>` when you want one.
@@ -196,6 +196,8 @@ rustix = { version = "1", features = ["process"] }
 tab-atelier-briefs = { path = "crates/tab-atelier-briefs" }
 tab-atelier-pace = { path = "crates/tab-atelier-pace" }
 tab-atelier-web = { path = "crates/tab-atelier-web" }
+percent-encoding = "2"
+tab-atelier-render = { path = "crates/tab-atelier-render" }
 tab-atelier-api = { path = "crates/tab-atelier-api" }
 # The decision journal: the daemon appends to the same file the Kiosk serves, so a
 # project can post a decision without going through the UI — and both agree on the
@@ -503,7 +505,7 @@ maintainer-scripts = "assets/headless-debian/"
 # cgroup, so no userspace-NAT (`passt`) dependency.
 # `bubblewrap` provides `bwrap`, used to give a net-off tab its own empty
 # network namespace (`no_internet_command`); it runs unprivileged.
-depends = "$auto, libgcc-s1, adduser, init-system-helpers, nftables, bubblewrap, catbus-agent (>= 0.7.0~)"
+depends = "$auto, libgcc-s1, adduser, init-system-helpers, nftables, bubblewrap, fonts-dejavu-core, catbus-agent (>= 0.7.0~)"
 # `openssh-client` provides `ssh-agent`/`ssh-add` for the optional per-tab
 # ssh-agent feature (`tab-atelier-headless ssh-agent <tab>`). Only a
 # Recommends — a box that never uses per-tab agents doesn't need it, and the

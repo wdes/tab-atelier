@@ -812,6 +812,107 @@ paths:
           description: Invalid decision.
         '401':
           description: Missing or invalid credential.
+  /decisions/file:
+    get:
+      tags:
+      - decisions
+      summary: Download a file the journal references
+      operationId: get_decisions_file
+      description: Returns the file's bytes with its extension's content type, confined to the journal's outbox directory. With `download=1` the response is an attachment carrying the original file name.
+      parameters:
+      - name: path
+        in: query
+        required: false
+        description: Path of the file inside the outbox.
+        schema:
+          type: string
+      - name: download
+        in: query
+        required: false
+        description: 'Send `Content-Disposition: attachment` instead of inline.'
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: The file's bytes, content type taken from the extension.
+        '404':
+          description: No such file in the outbox.
+        '401':
+          description: Missing or invalid credential.
+  /decisions/view:
+    get:
+      tags:
+      - decisions
+      summary: View a Markdown or HTML decision document
+      operationId: get_decisions_view
+      description: Renders Markdown with comrak or serves an HTML document with a download/PDF toolbar injected. Relative links and images are rewritten to `/decisions/file`/`/decisions/view` (or `/decisions/pdf`), carrying the `token` query parameter when the caller supplied one. Other extensions redirect to `/decisions/file`.
+      parameters:
+      - name: path
+        in: query
+        required: false
+        description: Path of the document inside the outbox.
+        schema:
+          type: string
+      - name: token
+        in: query
+        required: false
+        description: Optional credential, echoed into the toolbar links for browser navigation.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The rendered document page.
+          content:
+            text/html:
+              schema:
+                type: string
+        '302':
+          description: The file is not Markdown or HTML; redirects to `/decisions/file`.
+        '400':
+          description: Missing `path`.
+        '404':
+          description: No such file in the outbox.
+        '401':
+          description: Missing or invalid credential.
+  /decisions/pdf:
+    get:
+      tags:
+      - decisions
+      summary: Download a Markdown or HTML decision document as PDF
+      operationId: get_decisions_pdf
+      description: Markdown is rendered with markdown2pdf and HTML is converted to Markdown with htmd first, then rendered with markdown2pdf; remote images are fetched by markdown2pdf. Relative assets resolve inside the outbox. Oversized documents answer 413.
+      parameters:
+      - name: path
+        in: query
+        required: false
+        description: Path of the document inside the outbox.
+        schema:
+          type: string
+      - name: token
+        in: query
+        required: false
+        description: Optional credential (accepted like any other query token).
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The rendered PDF attachment, named after the source file.
+          content:
+            application/pdf:
+              schema:
+                type: string
+        '400':
+          description: Missing `path`.
+        '404':
+          description: No such file in the outbox.
+        '413':
+          description: The document exceeds the render size limit.
+        '415':
+          description: Not a Markdown or HTML document.
+        '500':
+          description: The PDF engine failed.
+        '401':
+          description: Missing or invalid credential.
   /env:
     get:
       tags:
@@ -1629,13 +1730,41 @@ paths:
     get:
       tags:
       - files
-      summary: Download a file from a tab's directory
+      summary: Download or render a file from a tab's directory
       operationId: get_tabs_by_key_files
+      description: Without `view`, the file's bytes are returned as an attachment. `view=html` renders a Markdown or HTML document server-side with a download/PDF toolbar; `view=pdf` renders it to a PDF attachment. `inline=1` serves raw bytes with their real content type instead of an attachment, for subresources of a rendered document. A share token may read this route.
       parameters:
-      - name: name
+      - name: path
         in: query
         required: false
-        description: Base name of the file inside the tab's directory.
+        description: Path of the file inside the tab's directory (`outbox/…` or `inbox/…`).
+        schema:
+          type: string
+      - name: view
+        in: query
+        required: false
+        description: Render the document instead of returning raw bytes.
+        schema:
+          type: string
+          enum:
+          - html
+          - pdf
+      - name: inline
+        in: query
+        required: false
+        description: Serve raw bytes inline with their content type instead of as an attachment.
+        schema:
+          type: boolean
+      - name: download
+        in: query
+        required: false
+        description: Accepted for symmetry; raw responses are attachments unless `inline=1`.
+        schema:
+          type: boolean
+      - name: token
+        in: query
+        required: false
+        description: Credential carried through browser navigation; echoed into rendered links.
         schema:
           type: string
       - name: key
@@ -1646,29 +1775,55 @@ paths:
           type: string
       responses:
         '200':
-          description: The file's bytes.
+          description: The file's bytes as an attachment.
           content:
             application/octet-stream:
               schema:
                 type: string
                 format: binary
+            text/html:
+              schema:
+                type: string
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         '400':
-          description: Missing or unsafe file name.
+          description: Missing or unsafe path, or an unknown `view` value.
         '404':
           description: No such file in the tab's directory.
+        '413':
+          description: The document is too large to render.
+        '415':
+          description: '`?view=` on a file that is not Markdown or HTML.'
+        '500':
+          description: The PDF renderer failed.
         '401':
           description: Missing or invalid credential.
   /tabs/{key}/outbox/{name}:
     get:
       tags:
       - files
-      summary: Download a named file from the outbox
+      summary: Download or render a named file from the outbox
       operationId: get_tabs_by_key_outbox_by_name
+      description: 'Same as `GET /tabs/{key}/files` with the path taken from the URL: raw attachment by default, `view=html` renders Markdown/HTML, `view=pdf` downloads a PDF, `inline=1` serves the real content type.'
       parameters:
-      - name: path
+      - name: view
         in: query
         required: false
-        description: Path of the file to read; confined to the tab's directory.
+        description: '`html` to render Markdown/HTML, `pdf` to render a PDF; omitted returns raw bytes.'
+        schema:
+          type: string
+      - name: inline
+        in: query
+        required: false
+        description: Serve raw bytes inline with their content type.
+        schema:
+          type: boolean
+      - name: token
+        in: query
+        required: false
+        description: Credential carried through browser navigation.
         schema:
           type: string
       - name: key
@@ -1685,16 +1840,29 @@ paths:
           type: string
       responses:
         '200':
-          description: The file's bytes.
+          description: The file's bytes as an attachment.
           content:
             application/octet-stream:
               schema:
                 type: string
                 format: binary
+            text/html:
+              schema:
+                type: string
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         '400':
-          description: Missing or unsafe path.
+          description: Unsafe path or unknown `view` value.
         '404':
           description: No such file.
+        '413':
+          description: The document is too large to render.
+        '415':
+          description: '`?view=` on a file that is not Markdown or HTML.'
+        '500':
+          description: The PDF renderer failed.
         '401':
           description: Missing or invalid credential.
   /tabs/{key}/outbox:

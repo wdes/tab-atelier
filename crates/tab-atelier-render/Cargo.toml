@@ -1,0 +1,16 @@
+[package]
+name = "tab-atelier-render"
+version = "0.7.0-dev"
+edition = "2024"
+license = "MPL-2.0"
+description = "Server-side rendering of Markdown and HTML documents to HTML pages and PDF"
+publish = false
+
+[dependencies]
+comrak = "1.4"
+lol_html = "3"
+log = "0.4"
+markdown2pdf = { version = "1.6.4", features = ["fetch", "svg"] }
+material-design-icons = "7.4.48"
+percent-encoding = "2"
+htmd = "0.8"

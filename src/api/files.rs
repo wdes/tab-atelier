@@ -204,6 +204,7 @@ fn serve_path(
         return Err(Failure::problem(404, "tab index out of range"));
     };
     let cwd = t.cwd.clone();
+    let tab_id = t.id.clone();
     drop(snap);
     let Some(cwd) = cwd else {
         return Err(Failure::problem(400, "tab has no known cwd"));
@@ -226,6 +227,77 @@ fn serve_path(
     let Ok(bytes) = std::fs::read(&canonical) else {
         return Err(Failure::problem(404, "file not found"));
     };
+    if let Some(view_raw) = request.query_value("view") {
+        let view = super::url_decode(view_raw);
+        if view != "html" && view != "pdf" {
+            return Err(Failure::problem(400, "unknown ?view= (expected html or pdf)"));
+        }
+        let cwd_str: &str = &cwd;
+        let root = std::fs::canonicalize(cwd_str).unwrap_or_else(|_| std::path::PathBuf::from(cwd_str));
+        let relative = canonical
+            .strip_prefix(&root)
+            .map_err(|_| Failure::problem(403, "file is outside the tab directory"))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let kind = tab_atelier_render::document_kind(&relative);
+        if kind == tab_atelier_render::DocumentKind::Other {
+            return Err(Failure::problem(415, "not a Markdown or HTML document"));
+        }
+        let base_dir = relative
+            .rsplit_once('/')
+            .map_or_else(String::new, |(dir, _)| dir.to_owned());
+        let links = TabLinks {
+            tab_id: &tab_id,
+            token: request.query_value("token").filter(|token| !token.is_empty()),
+        };
+        if view == "html" {
+            let toolbar = links.toolbar(&relative, "Download source", "Download PDF");
+            if kind == tab_atelier_render::DocumentKind::Markdown {
+                let markdown = String::from_utf8_lossy(&bytes);
+                let body = tab_atelier_render::markdown_to_html(&markdown, &base_dir, &links);
+                let title = tab_atelier_render::first_heading(&markdown).unwrap_or_else(|| file_stem(&relative));
+                let page = tab_atelier_render::render_markdown_page(&tab_atelier_render::Page {
+                    title: &title,
+                    body_html: &body,
+                    toolbar: &toolbar,
+                    back: None,
+                });
+                return Ok(html_page_reply(page));
+            }
+            let html = String::from_utf8_lossy(&bytes);
+            return Ok(html_page_reply(tab_atelier_render::prepare_html_document(
+                &html, &base_dir, &links, &toolbar,
+            )));
+        }
+        let rendered = if kind == tab_atelier_render::DocumentKind::Markdown {
+            let markdown = String::from_utf8_lossy(&bytes);
+            let rewritten = tab_atelier_render::rewrite_markdown_for_pdf(&markdown, &base_dir);
+            tab_atelier_render::markdown_to_pdf(&rewritten, &root)
+        } else {
+            let html = String::from_utf8_lossy(&bytes);
+            tab_atelier_render::html_to_pdf(&html, &base_dir, &root)
+        };
+        return match rendered {
+            Ok(pdf) => Ok(Reply::bytes(200, bytes::Bytes::from(pdf))
+                .with_header("content-type", "application/pdf".to_owned())
+                .with_header(
+                    "content-disposition",
+                    format!(
+                        "attachment; filename=\"{}\"",
+                        tab_atelier_render::pdf_filename(&relative)
+                    ),
+                )
+                .with_header("x-content-type-options", "nosniff".to_owned())
+                .with_header("cache-control", "no-store".to_owned())),
+            Err(tab_atelier_render::RenderError::TooLarge { .. }) => {
+                Err(Failure::problem(413, "document is too large to render"))
+            }
+            Err(error) => {
+                log::warn!("API: document rendering failed for {relative:?}: {error}");
+                Err(Failure::problem(500, "the document could not be rendered to PDF"))
+            }
+        };
+    }
     let display_name = canonical.file_name().and_then(|s| s.to_str()).unwrap_or("download");
     info!("API: served {} bytes from {}", bytes.len(), canonical.display());
     // See DOWNLOAD_GZIP_MAX — no gzip for big binary downloads.
@@ -251,19 +323,100 @@ fn serve_path(
         .filter(|c| c.is_ascii() && *c != '"' && *c != '\\')
         .collect();
     let etag = format!("{:08x}", crate::crc32(&bytes));
-    Ok(cached(
-        200,
-        "application/octet-stream",
-        bytes::Bytes::from(bytes),
-        &etag,
-        client,
-    )
-    .with_header(
-        "content-disposition",
-        format!("attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{percent}"),
-    )
-    // `nosniff` so a browser never second-guesses `application/octet-stream`
-    // from the file's leading bytes — an uploaded HTML file must download, not
-    // render as a page on this origin.
-    .with_header("x-content-type-options", "nosniff".to_owned()))
+    let inline = request
+        .query_value("inline")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    let content_type = if inline {
+        tab_atelier_web::assets::content_type(&canonical)
+    } else {
+        "application/octet-stream"
+    };
+    let reply = cached(200, content_type, bytes::Bytes::from(bytes), &etag, client)
+        // `nosniff` so a browser never second-guesses `application/octet-stream`
+        // from the file's leading bytes — an uploaded HTML file must download, not
+        // render as a page on this origin.
+        .with_header("x-content-type-options", "nosniff".to_owned());
+    if inline {
+        Ok(reply)
+    } else {
+        Ok(reply.with_header(
+            "content-disposition",
+            format!("attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{percent}"),
+        ))
+    }
+}
+
+/// Builds the URLs a rendered tab document links to, carrying the share token.
+struct TabLinks<'a> {
+    tab_id: &'a str,
+    token: Option<&'a str>,
+}
+
+fn encode_query(value: &str) -> String {
+    // Keep RFC 3986 unreserved characters readable (`suite.md`, not
+    // `suite%2Emd`); everything else, `/` included, is percent-encoded.
+    const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    percent_encoding::utf8_percent_encode(value, SET).to_string()
+}
+
+fn encode_token(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
+        {
+            out.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+impl TabLinks<'_> {
+    fn url(&self, path: &str, extra: &str) -> String {
+        let mut url = format!("/tabs/by-id/{}/files?path={}{extra}", self.tab_id, encode_query(path));
+        if let Some(token) = self.token {
+            url.push_str("&token=");
+            url.push_str(&encode_token(token));
+        }
+        url
+    }
+
+    fn toolbar(&self, relative: &str, download_title: &str, pdf_title: &str) -> tab_atelier_render::Toolbar {
+        tab_atelier_render::Toolbar {
+            download_href: self.url(relative, "&download=1"),
+            download_title: download_title.to_owned(),
+            pdf_href: self.url(relative, "&view=pdf"),
+            pdf_title: pdf_title.to_owned(),
+        }
+    }
+}
+
+impl tab_atelier_render::LinkResolver for TabLinks<'_> {
+    fn view(&self, path: &str) -> String {
+        self.url(path, "&view=html")
+    }
+
+    fn raw(&self, path: &str) -> String {
+        self.url(path, "&inline=1")
+    }
+}
+
+fn file_stem(relative: &str) -> String {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_owned()
+}
+
+fn html_page_reply(html: String) -> Reply {
+    Reply::bytes(200, bytes::Bytes::from(html))
+        .with_header("content-type", "text/html; charset=utf-8".to_owned())
+        .with_header("referrer-policy", "no-referrer".to_owned())
+        .with_header("x-content-type-options", "nosniff".to_owned())
+        .with_header("x-frame-options", "DENY".to_owned())
+        .with_header("cache-control", "no-store".to_owned())
 }

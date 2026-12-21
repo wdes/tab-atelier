@@ -26,7 +26,7 @@ import { kioskView, boardDecisions, decisionCardHtml, kioskHtml, renderDetail } 
   assert.match(open, /kk-key">reco<\/span> GO/, "reco line");
   assert.match(open, /kk-key">effort<\/span> 5m/, "effort line");
   // a SERVABLE DOC (.md under the outbox zone) links through the SANDBOXED route.
-  assert.match(open, /<a class="kk-file" href="\/decisions\/file\?path=/, "servable doc routes through /decisions/file?path=");
+  assert.match(open, /<a class="kk-file" href="\/decisions\/view\?path=/, "servable doc routes through /decisions/view?path=");
   assert.ok(!/href="~\/Dev\/outbox\/x.md"/.test(open), "the raw outbox path is NOT used as the href (would 401)");
   assert.match(open, /path=~%2FDev%2Foutbox%2Fx.md/, "the path is URL-encoded in the query");
 

@@ -343,6 +343,45 @@ impl Journal {
         Ok((bytes, tab_atelier_web::assets::content_type(&resolved)))
     }
 
+    /// Like [`Self::read_file`], plus the file's canonical path on disk.
+    ///
+    /// Renderers need the path to compute the document's directory (for
+    /// relative links and images) while keeping the same outbox confinement.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::read_file`].
+    pub fn read_file_at(&self, raw: &str) -> Result<(PathBuf, Vec<u8>, &'static str), DecisionError> {
+        let root = fs::canonicalize(&self.outbox).map_err(|_| DecisionError::Unavailable)?;
+        let resolved = fs::canonicalize(self.resolve(raw)).map_err(|_| DecisionError::NotFound)?;
+        if !resolved.starts_with(&root) {
+            return Err(DecisionError::NotFound);
+        }
+        let bytes = fs::read(&resolved).map_err(|_| DecisionError::NotFound)?;
+        let content_type = tab_atelier_web::assets::content_type(&resolved);
+        Ok((resolved, bytes, content_type))
+    }
+
+    /// The outbox as a canonical path: the sandbox root renderers resolve
+    /// relative links and images inside.
+    ///
+    /// # Errors
+    ///
+    /// [`DecisionError::Unavailable`] when the outbox directory is missing.
+    pub fn outbox_root(&self) -> Result<PathBuf, DecisionError> {
+        fs::canonicalize(&self.outbox).map_err(|_| DecisionError::Unavailable)
+    }
+
+    /// Formats a path relative to the outbox as the `?path=` value
+    /// [`Self::read_file`] accepts (relative to the journal's directory: the
+    /// outbox's parent, so `outbox/x.md` means the same file on both routes).
+    #[must_use]
+    pub fn route_path(&self, relative_to_outbox: &str) -> String {
+        let parent = self.outbox.parent().unwrap_or_else(|| Path::new(""));
+        let anchor = self.outbox.strip_prefix(parent).unwrap_or(&self.outbox);
+        anchor.join(relative_to_outbox).to_string_lossy().replace('\\', "/")
+    }
+
     /// Turns a path as a journal writes it into one on disk.
     ///
     /// A `~/…` path expands against `$HOME`; an absolute one is taken as written;

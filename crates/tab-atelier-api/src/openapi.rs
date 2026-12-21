@@ -270,7 +270,7 @@ impl SchemaSpec {
 struct ResponseSpec {
     status: u16,
     description: &'static str,
-    content: Option<(String, SchemaSpec)>,
+    content: Vec<(String, SchemaSpec)>,
 }
 
 /// One documented operation on a server that declares its own routes.
@@ -370,7 +370,7 @@ impl Route {
         self.responses.push(ResponseSpec {
             status,
             description,
-            content: Some(("application/json".to_owned(), SchemaSpec::Derived(schema_fn::<T>))),
+            content: vec![("application/json".to_owned(), SchemaSpec::Derived(schema_fn::<T>))],
         });
         self
     }
@@ -381,7 +381,7 @@ impl Route {
         self.responses.push(ResponseSpec {
             status,
             description,
-            content: None,
+            content: Vec::new(),
         });
         self
     }
@@ -392,7 +392,7 @@ impl Route {
         self.responses.push(ResponseSpec {
             status,
             description,
-            content: Some((media.to_owned(), SchemaSpec::Raw(json!({ "type": "string" })))),
+            content: vec![(media.to_owned(), SchemaSpec::Raw(json!({ "type": "string" })))],
         });
         self
     }
@@ -403,11 +403,29 @@ impl Route {
         self.responses.push(ResponseSpec {
             status,
             description,
-            content: Some((
+            content: vec![(
                 "application/octet-stream".to_owned(),
                 SchemaSpec::Raw(json!({ "type": "string", "format": "binary" })),
-            )),
+            )],
         });
+        self
+    }
+
+    /// Add another media type to an existing status (or declare a new
+    /// response when no entry with that status exists yet). Used for routes
+    /// whose response content depends on a query flag (`?view=html|pdf`).
+    #[must_use]
+    pub fn media(mut self, status: u16, media: &'static str, schema: Value, description: &'static str) -> Self {
+        let content = (media.to_owned(), SchemaSpec::Raw(schema));
+        if let Some(existing) = self.responses.iter_mut().find(|r| r.status == status) {
+            existing.content.push(content);
+        } else {
+            self.responses.push(ResponseSpec {
+                status,
+                description,
+                content: vec![content],
+            });
+        }
         self
     }
 
@@ -417,7 +435,7 @@ impl Route {
         self.responses.push(ResponseSpec {
             status: 401,
             description: "Missing or invalid credential.",
-            content: None,
+            content: Vec::new(),
         });
         self
     }
@@ -428,7 +446,7 @@ impl Route {
         self.responses.push(ResponseSpec {
             status: 403,
             description: "The credential is valid but not allowed here.",
-            content: None,
+            content: Vec::new(),
         });
         self
     }
@@ -531,9 +549,11 @@ impl Route {
         for response in &self.responses {
             let mut body = Map::new();
             body.insert("description".into(), json!(response.description));
-            if let Some((media, schema)) = &response.content {
+            if !response.content.is_empty() {
                 let mut content = Map::new();
-                content.insert(media.clone(), json!({ "schema": schema.resolve(schemas) }));
+                for (media, schema) in &response.content {
+                    content.insert(media.clone(), json!({ "schema": schema.resolve(schemas) }));
+                }
                 body.insert("content".into(), Value::Object(content));
             }
             responses.insert(response.status.to_string(), Value::Object(body));

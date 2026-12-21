@@ -92,9 +92,23 @@ fn decisions(panes: &State<Panes>, _actor: Actor<KioskAuth>, includeArchived: Op
 ///
 /// The bytes and their content type come from the file itself, so this one is
 /// not a JSON resource and is exempt from the `OpenAPI` figure.
-#[get("/decisions/file?<path>")]
-fn decision_file(panes: &State<Panes>, _actor: Actor<KioskAuth>, path: String) -> Reply {
-    panes.file(&path)
+#[get("/decisions/file?<path>&<download>")]
+fn decision_file(panes: &State<Panes>, _actor: Actor<KioskAuth>, path: String, download: Option<String>) -> Reply {
+    let download = download.is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    panes.file(&path, download)
+}
+
+/// `GET /decisions/view?<path>&<token>` — a Markdown or HTML decision document
+/// rendered server-side, with the download and PDF toolbar.
+#[get("/decisions/view?<path>&<token>")]
+fn decision_view(panes: &State<Panes>, _actor: Actor<KioskAuth>, path: String, token: Option<String>) -> Reply {
+    panes.view(&path, token.as_deref())
+}
+
+/// `GET /decisions/pdf?<path>&<token>` — a decision document rendered to PDF.
+#[get("/decisions/pdf?<path>")]
+fn decision_pdf(panes: &State<Panes>, _actor: Actor<KioskAuth>, path: String) -> Reply {
+    panes.pdf(&path)
 }
 
 /// `POST /decisions/<id>/read` — mark a decision read.
@@ -413,7 +427,16 @@ pub fn all() -> (
     ];
     // The exempt routes are mounted the same way; they simply have no
     // `#[openapi]` for the document to carry.
-    let opaque = routes![index, kiosk, manage, asset, decision_file, remote_tab_view];
+    let opaque = routes![
+        index,
+        kiosk,
+        manage,
+        asset,
+        decision_file,
+        decision_view,
+        decision_pdf,
+        remote_tab_view
+    ];
     let mut routes = documented;
     routes.extend(opaque);
     (routes, spec)
@@ -455,6 +478,16 @@ pub fn exempt() -> Vec<tab_atelier_api::Exempt> {
             method: Method::Get,
             path: "/decisions/file",
             reason: "a decision's linked file, relayed as its own bytes",
+        },
+        tab_atelier_api::Exempt {
+            method: Method::Get,
+            path: "/decisions/view",
+            reason: "a rendered Markdown or HTML document page with its download toolbar",
+        },
+        tab_atelier_api::Exempt {
+            method: Method::Get,
+            path: "/decisions/pdf",
+            reason: "a rendered PDF attachment",
         },
         tab_atelier_api::Exempt {
             method: Method::Get,

@@ -824,8 +824,18 @@
         // how `…/files?path=…` became `files.bin`. With the name in the path
         // the fallback is already right, and Content-Disposition agrees.
         const segs = `outbox/${relPath}`.split("/").map(encodeURIComponent).join("/");
-        a.href = `${BASE}${segs}${TOKEN ? "?token=" + encodeURIComponent(TOKEN) : ""}`;
-        a.download = f.name;
+        const tokenQuery = TOKEN ? "token=" + encodeURIComponent(TOKEN) : "";
+        // Markdown and HTML documents open in the server-rendered viewer
+        // (with download/PDF toolbar); everything else keeps downloading.
+        const viewable = /\.(md|markdown|html|htm)$/i.test(f.name || relPath);
+        if (viewable) {
+          a.href = `${BASE}${segs}?view=html${tokenQuery ? "&" + tokenQuery : ""}`;
+          a.target = "_blank";
+          a.rel = "noopener";
+        } else {
+          a.href = `${BASE}${segs}${tokenQuery ? "?" + tokenQuery : ""}`;
+          a.download = f.name;
+        }
         a.draggable = true;
         a.addEventListener("dragstart", (ev) => {
           ev.dataTransfer.setData("text/plain", absPath);
@@ -833,10 +843,10 @@
           ev.dataTransfer.effectAllowed = "copyLink";
         });
         a.innerHTML = `${htmlEscape(f.name)}<div class="meta">${meta}</div>`;
-        // No click interception. It is a plain `<a href download>`: the
-        // browser saves it, drag-to-desktop works, modifier-clicks work, and
-        // a WebView's own downloader handles it. The JS blob path that used
-        // to run here bought a progress bar and cost the filename.
+        // No click interception. Plain anchors: documents open the rendered
+        // viewer, other files download, drag-to-desktop works, and a
+        // WebView's own downloader handles it. The JS blob path that used to
+        // run here bought a progress bar and cost the filename.
         return a;
       }
       // Inbox row: draggable absolute path, click-to-copy. Not a download

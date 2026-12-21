@@ -256,7 +256,10 @@ Selected routes:
 | `POST` | `/tabs/by-id/{tab_id}/status` | Publish agent state — see [Agent state](#agent-state) |
 | `POST` | `/tabs/by-id/{tab_id}/context` | Set/clear the tab's context label (PR/task) — see [Tab context](#tab-context) |
 | `POST` | `/tabs/{idx}/files?name=…` | Upload bytes into `<cwd>/inbox/<name>` (see [Remote tabs](#remote-tabs)) |
-| `GET` | `/tabs/{idx}/files?path=…` | Download from the tab's `inbox/` or `outbox/` sandbox |
+| `GET` | `/tabs/{idx}/files?path=…` | Download from the tab's `inbox/` or `outbox/` sandbox; `&view=html` renders Markdown/HTML server-side (toolbar with source download and PDF), `&view=pdf` downloads the PDF, `&inline=1` serves raw bytes with their real content type |
+| `GET` | `/decisions/file?path=…` | Download a file the decisions journal references, confined to `TAB_ATELIER_OUTBOX` (`&download=1` attaches it) |
+| `GET` | `/decisions/view?path=…` | Render a Markdown (comrak) or HTML document server-side with the download/PDF toolbar |
+| `GET` | `/decisions/pdf?path=…` | Render a Markdown or HTML document to a PDF attachment (markdown2pdf; HTML via htmd then markdown2pdf) |
 | `DELETE` | `/tabs/{idx}` | Close a tab |
 | `POST` | `/tabs/rotate-tokens` | Revoke all per-tab share tokens (share links 401) — master only |
 | `POST` | `/master-token/reset` | Hot-swap the master API token (old token 401s) — master only |

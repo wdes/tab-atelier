@@ -16,6 +16,11 @@ export function viewerUrlWithToken(url, token) {
   return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
 }
 
+// The READABLE viewer for a linked document: /decisions/view renders Markdown
+// and HTML server-side with a download/PDF toolbar. /decisions/file stays the
+// raw bytes for downloads and subresources.
+export const VIEWER_URL = "/decisions/view";
+
 // The share-token the daemon gated this page on (master or the global kiosk
 // token), carried in the page URL's `?token=` exactly like the tab viewer
 // (main.js). Sent as `Authorization: Bearer` on every fetch so a remote,
@@ -169,7 +174,7 @@ export const REMOTE_BASE = (function () {
 
 // Pure: compose the shareable REMOTE viewer URL for a LOCAL report path. We do NOT parse the local
 // loopback/LAN address — we prefix the fixed remote host onto the SAME relative viewer path
-// (/decisions/file?path=…) + the page token, reusing viewerUrlWithToken (auth = the PO tunnel's job,
+// (/decisions/view?path=…) + the page token, reusing viewerUrlWithToken (auth = the PO tunnel's job,
 // not ours). Segment-encoded (keeps slashes readable, encodes spaces/specials). Empty path → "".
 export function toRemoteLink(localPath, token = TOKEN, base = REMOTE_BASE) {
   const path = String(localPath == null ? "" : localPath).trim().replace(/^\.?\//, "");
@@ -178,7 +183,7 @@ export function toRemoteLink(localPath, token = TOKEN, base = REMOTE_BASE) {
   // looks like it works and silently points back at the local machine.
   if (!path || !String(base == null ? "" : base).trim()) return "";
   const enc = path.split("/").map(encodeURIComponent).join("/");
-  return base.replace(/\/$/, "") + viewerUrlWithToken("/decisions/file?path=" + enc, token);
+  return base.replace(/\/$/, "") + viewerUrlWithToken(VIEWER_URL + "?path=" + enc, token);
 }
 
 // A decision's files[] mixes reference kinds that must NOT
@@ -210,7 +215,7 @@ export function classifyDecisionFile(f) {
     raw.startsWith("~/Dev/outbox/") ||
     /(?:^|\/)Dev\/outbox\//.test(raw) ||
     /(?:^|\/)(?:outbox|_archive)\//.test(bare);
-  const isDoc = /\.(?:md|markdown)$/i.test(bare);
+  const isDoc = /\.(?:md|markdown|html|htm)$/i.test(bare);
   if (inOutbox && isDoc) return { kind: "doc", path: raw, label: raw };
   // Code-source ref → a clickable repo blob link when a base is configured (the default),
   // else honest copyable text. Never the 404 viewer link.
@@ -223,7 +228,7 @@ export function classifyDecisionFile(f) {
 export function decisionFileHtml(f, canRule) {
   const c = classifyDecisionFile(f);
   if (c.kind === "doc") {
-    const href = `/decisions/file?path=${encodeURIComponent(c.path)}${canRule ? `&token=${encodeURIComponent(TOKEN)}` : ""}`;
+    const href = `${VIEWER_URL}?path=${encodeURIComponent(c.path)}${canRule ? `&token=${encodeURIComponent(TOKEN)}` : ""}`;
     return `<a class="kk-file" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(c.label)}</a>`;
   }
   if (c.kind === "url") {
@@ -413,7 +418,7 @@ export function reportsView(readModel) {
   return Array.isArray(readModel) ? readModel : [];
 }
 
-// Onglet (b) — one report row: a LOCAL viewer link (the same sandboxed /decisions/file route the
+// Onglet (b) — one report row: a LOCAL viewer link (the same sandboxed /decisions/view route the
 // decisions' docs use) PLUS a remote-link "Ouvrir en distant" link — the same viewer path composed onto
 // the configured remote host so it can be opened off-LAN. The remote link is gated on a
 // page token (canRule): behind the tunnel the token is required, so a tokenless remote link is useless.
@@ -423,7 +428,7 @@ export function reportsView(readModel) {
 export function reportItemHtml(report, canRule, base = REMOTE_BASE) {
   const path = String((report && report.path) || "");
   const name = String((report && report.name) || path);
-  const href = `/decisions/file?path=${encodeURIComponent(path)}${canRule ? `&token=${encodeURIComponent(TOKEN)}` : ""}`;
+  const href = `${VIEWER_URL}?path=${encodeURIComponent(path)}${canRule ? `&token=${encodeURIComponent(TOKEN)}` : ""}`;
   const remote = canRule ? toRemoteLink(path, TOKEN, base) : "";
   // rel=noreferrer so the ?token= never leaks to a third party via the Referer header (design pt 3).
   const remoteLink = remote
@@ -1083,7 +1088,7 @@ async function postIntent(el) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const out = await res.json();
-    const href = `/decisions/file?path=${encodeURIComponent(out.path || "")}&token=${encodeURIComponent(TOKEN)}`;
+    const href = `${VIEWER_URL}?path=${encodeURIComponent(out.path || "")}&token=${encodeURIComponent(TOKEN)}`;
     setMsg(`intention posée ✓ — <a class="kk-file kk-intent-created" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(String(out.name || ""))}</a>`, "ok");
   } catch (err) {
     setMsg(`échec : ${escapeHtml(err.message)}`, "err");
