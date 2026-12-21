@@ -5,6 +5,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use serde::Serialize;
+use tab_atelier_api::schemars;
+use tab_atelier_api::schemars::JsonSchema;
 
 use log::{debug, error, info};
 
@@ -31,6 +33,7 @@ mod relay;
 mod rename;
 mod resize;
 mod schedule;
+mod spec;
 mod ssh_agent;
 mod status;
 mod tab_props;
@@ -98,28 +101,22 @@ const ICON_PNG_512: &[u8] = include_bytes!("../assets/icons/icon-512.png");
 const FAVICON_SVG: &str = include_str!("../assets/tab-atelier.svg");
 const SITE_WEBMANIFEST: &str = include_str!("../assets/site.webmanifest");
 const ROBOTS_TXT: &str = include_str!("../assets/robots.txt");
-/// `OpenAPI` 3.1 description of this API, embedded as a fallback. The
-/// canonical copy is the `.deb` docs file (see [`openapi_spec`]); this
-/// build-time embed only backs uninstalled (dev / `cargo run`) runs.
+/// The generated document's committed snapshot (`version: 0.0.0`).
+///
+/// It is the input the package build renames to the versioned docs file, and
+/// the tests compare it with what [`spec`] renders so the snapshot cannot rot
+/// silently. Regenerate with `UPDATE_OPENAPI=1 cargo test openapi_yaml` after
+/// changing a route.
+#[cfg(test)]
 const OPENAPI_YAML: &str = include_str!("../assets/openapi.yaml");
 
-/// The `OpenAPI` spec to serve at `GET /openapi.yaml`, with the
-/// `version: 0.0.0` placeholder rewritten to the running build's version.
+/// The `OpenAPI` spec served at `GET /openapi.yaml`.
 ///
-/// Read from the installed Debian docs file so the served copy and the
-/// `/usr/share/doc` copy are one and the same — the systemd unit binds
-/// `/usr` read-only into the sandbox, so the service can read it. Falls
-/// back to the embedded copy when not installed (dev runs, tests).
+/// Rendered from the route declarations in [`spec`] at the running build's
+/// version, so the served copy and the shipped docs are one document and no
+/// installed file has to be found at runtime.
 fn openapi_spec() -> String {
-    const DOC_PATHS: [&str; 2] = [
-        "/usr/share/doc/tab-atelier/openapi.yaml",
-        "/usr/share/doc/tab-atelier-headless/openapi.yaml",
-    ];
-    let raw = DOC_PATHS
-        .iter()
-        .find_map(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_else(|| OPENAPI_YAML.to_string());
-    raw.replacen("version: 0.0.0", &format!("version: {}", env!("CARGO_PKG_VERSION")), 1)
+    spec::yaml(env!("CARGO_PKG_VERSION"))
 }
 
 /// Short git commit hash baked in at build time by `build.rs`.
@@ -213,7 +210,7 @@ fn resolve_tab_idx(state: &TabSnapshot, key_raw: &str, is_uuid: bool) -> Option<
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 struct TabInfo {
     index: usize,
     /// Stable per-tab UUID. Exposed so any client polling /tabs can
@@ -351,7 +348,7 @@ struct TabInfo {
 }
 
 /// One DNS-entries-view row for the `/tabs` response.
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 struct DnsEntryInfo {
     domain: String,
     allowed: bool,
@@ -373,7 +370,7 @@ const fn is_zero_u64(n: &u64) -> bool {
 /// mobile remote from having to guess these values (it used to read
 /// the *phone's* own battery, which made no sense — the user wants
 /// the workstation's stats).
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, JsonSchema)]
 struct HostInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     battery_percent: Option<u8>,
@@ -383,7 +380,7 @@ struct HostInfo {
     watts: Option<f64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 struct ApiResponse {
     app: &'static str,
     host: HostInfo,
@@ -5282,10 +5279,9 @@ mod tests {
         // dispatcher does not serve — the document promising something that 404s.
         //
         // The OTHER direction — a route the dispatcher serves that the document omits
-        // — is NOT checked here, and this comment used to claim it was. The spec
-        // covers 24 paths while the dispatcher serves some forty route entries, so
-        // that direction has a real gap; `the_spec_loses_no_ground` measures it as a
-        // ratchet rather than pretending it is closed.
+        // — is measured by `the_spec_loses_no_ground` against a zero baseline: the
+        // document is generated from the route table in `spec`, so every routed
+        // path must have a declaration there.
         //
         // It probes the REAL routing rather than comparing against a second
         // list of route strings: a hand-kept list is one more thing to forget,
@@ -5301,7 +5297,11 @@ mod tests {
         for path in documented_paths() {
             // A documented template reaches the router as a concrete path; any
             // value works because the handler only resolves it after routing.
-            let concrete = path.replace("{idx}", "0").replace("{id}", "tab-a");
+            let concrete = path
+                .replace("{idx}", "0")
+                .replace("{id}", "tab-a")
+                .replace("{key}", "0")
+                .replace("{name}", "file.txt");
             // GET is the method every documented path supports at least for a
             // refusal; a POST-only path still routes and refuses.
             let response = request(port, &format!("GET {concrete} HTTP/1.1\r\n\r\n"));
@@ -5320,26 +5320,12 @@ mod tests {
     fn the_spec_loses_no_ground() {
         // The reverse of `every_documented_path_actually_routes`, as a ratchet.
         //
-        // The spec documents 24 paths; the dispatcher serves many more. That gap is
-        // real and was invisible: the test above only proves the documented ones
-        // route, so a new route could be added without any document at all and
-        // nothing noticed. Fifteen route entries are in that state today.
-        //
-        // Growing openapi.yaml is not the fix — the plan is to *delete* it when the
-        // dispatcher becomes Rocket routes with a derived document. So the gap is
-        // pinned rather than closed: a new undocumented route fails this test, which
-        // forces the author to either document it or add it here with the reason.
-        // Both documenting and deleting the spec reduce the number.
+        // The document is generated from the declarations in `spec`, so every
+        // routed path has to be declared there: the baseline is zero and a new
+        // route arm without a declaration fails this test.
         //
         // The routes are read out of this file's own source, not a second list —
         // a hand-kept list is the thing that drifts.
-        // The baseline, frozen at the day this ratchet was written. If a route gained
-        // a doc entry, this number goes DOWN and the constant should follow — the
-        // assert below is `<=`, so a lower count passes and nudges you to tighten it.
-        //
-        // At the top, before any statement: an item after a statement is in scope from
-        // the start of the block anyway, which reads as a lie about where it applies.
-        const KNOWN_UNDOCUMENTED: usize = 16;
         const SERVED: &str = include_str!("api.rs");
         let documented: Vec<String> = documented_paths()
             .into_iter()
@@ -5382,10 +5368,8 @@ mod tests {
         undocumented.dedup();
 
         assert!(
-            undocumented.len() <= KNOWN_UNDOCUMENTED,
-            "{} routes are served but absent from openapi.yaml, baseline {KNOWN_UNDOCUMENTED}.\n\
-             Document the new one, or lower the baseline if you removed a route.\n\
-             Currently undocumented: {undocumented:?}",
+            undocumented.is_empty(),
+            "{} routes are served but absent from src/api/spec.rs: {undocumented:?}",
             undocumented.len()
         );
     }
@@ -5436,20 +5420,22 @@ mod tests {
         }
     }
 
-    /// Every path `assets/openapi.yaml` declares.
+    /// Every path the generated document declares.
     fn documented_paths() -> Vec<String> {
-        // A deliberate textual read, not a YAML parse: this test exists to
-        // catch a divergence between the document and the router, and a parser
-        // would accept a document the server cannot serve. Only the two-space
-        // `  /path:` lines under `paths:` are route declarations.
-        OPENAPI_YAML
-            .lines()
-            .filter_map(|line| {
-                let path = line.strip_prefix("  /")?;
-                let (path, _) = path.split_once(':')?;
-                Some(format!("/{path}"))
-            })
-            .collect()
+        spec::document("0.0.0").paths.keys().cloned().collect()
+    }
+
+    #[test]
+    fn openapi_yaml_is_the_generated_document() {
+        let generated = spec::yaml("0.0.0");
+        if std::env::var_os("UPDATE_OPENAPI").is_some() {
+            std::fs::write("assets/openapi.yaml", &generated).expect("write the generated document");
+            return;
+        }
+        assert_eq!(
+            OPENAPI_YAML, generated,
+            "assets/openapi.yaml has drifted from the route table; regenerate it with UPDATE_OPENAPI=1 cargo test openapi_yaml"
+        );
     }
 
     #[test]
@@ -5782,7 +5768,7 @@ mod tests {
         let resp = request(port, "GET /openapi.yaml HTTP/1.1\r\n\r\n");
         assert_eq!(status_code(&resp), 200);
         assert!(resp.contains("openapi: 3.1"), "is an openapi doc");
-        // The 0.0.0 placeholder is rewritten to the running build version.
+        // The snapshot placeholder 0.0.0 is replaced by the running version.
         assert!(
             resp.contains(&format!("version: {}", env!("CARGO_PKG_VERSION"))),
             "version substituted"
@@ -5797,11 +5783,10 @@ mod tests {
 
     #[test]
     fn openapi_embedded_documents_all_control_routes() {
-        // Assert on the EMBEDDED spec (source of truth for the shipped
-        // build), not the HTTP-served copy: openapi_spec() prefers an
-        // installed /usr/share/doc/*/openapi.yaml when present, so the
-        // served copy on a dev box with an old package is stale. This
-        // guards that every control route we wire has a contract entry.
+        // Assert on the committed snapshot of the generated document; the
+        // HTTP-served copy is the same document rendered at the running
+        // version. This guards that every control route we wire has a
+        // declaration in `spec`.
         for route in [
             "/tabs/rotate-tokens",
             "/master-token/reset",

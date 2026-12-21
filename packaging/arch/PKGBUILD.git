@@ -64,6 +64,11 @@ package_catbus-agent-git() {
     "$pkgdir/usr/share/doc/catbus-agent/catbus-headless.md"
   install -Dm644 crates/catbus-agent/examples/tools.json \
     "$pkgdir/usr/share/doc/catbus-agent/tools.json"
+  # The generated OpenAPI document, staged under its versioned build name by
+  # build.rs (cargo build above ran it).
+  for openapi in dist/openapi/tab-atelier-*-openapi.yml; do
+    install -Dm644 "$openapi" "$pkgdir/usr/share/doc/catbus-agent/$(basename "$openapi")"
+  done
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/catbus-agent/LICENSE"
 }
 

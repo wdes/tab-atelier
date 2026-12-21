@@ -69,7 +69,7 @@ api.rs:139-152 + :184-191 a botched edit spliced two doc comments together: the 
 
 ### `src/api/assets.rs`
 
-6 findings: no Vary+shared ETag across gzip/identity under immutable caching; openapi_spec() re-reads disk per unauth request (no LazyLock); immutable max-age on term-symbols.woff2 which has no version/query cache key; woff2+PNGs gzipped pre-auth (woff2 grows +38B); duplicated allowlist with _ => MAIN_CSS catch-all defeating exhaustiveness; api-catalog arm bypasses respond_with_etag (no ETag/304)
+6 findings: no Vary+shared ETag across gzip/identity under immutable caching; openapi_spec() re-reads disk per unauth request (no LazyLock — now generated in memory instead); immutable max-age on term-symbols.woff2 which has no version/query cache key; woff2+PNGs gzipped pre-auth (woff2 grows +38B); duplicated allowlist with _ => MAIN_CSS catch-all defeating exhaustiveness; api-catalog arm bypasses respond_with_etag (no ETag/304)
 
 ### `src/api/catbus.rs`
 

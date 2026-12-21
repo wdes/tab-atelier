@@ -44,3 +44,6 @@ __pycache__/
 # local build output from the retired Slint client, including its signing key,
 # which is exactly what the rule above is for.
 /android/
+
+# Generated packaging staging (the versioned OpenAPI document); never committed.
+/dist/

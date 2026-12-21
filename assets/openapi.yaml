@@ -1,938 +1,2840 @@
 openapi: 3.1.0
 info:
-  title: tab-atelier local API
-  # The `version` line is rewritten to the running build's version when
-  # served from `GET /openapi.yaml`; the shipped file carries 0.0.0.
+  title: tab-atelier daemon API
+  description: 'Control surface of a running tab-atelier daemon: tabs, tokens, claims, schedules, files and the fleet graph. Every route needs the daemon token as a bearer credential unless the route''s own notes say otherwise; a share token reaches only the read routes of its own tab.'
   version: 0.0.0
-  description: >
-    Local HTTP API of tab-atelier / tab-atelier-headless. Exposes the tab
-    list, scrollback, input, agent state, share-link management and token
-    rotation. Served on the loopback/LAN bind addresses configured in
-    preferences (`api_addr`, `api_tls_addr`).
   license:
-    name: MPL-2.0
-    url: https://mozilla.org/MPL/2.0/
-servers:
-  - url: http://127.0.0.1:7890
-    description: HTTP listener (default api_addr)
-  - url: https://127.0.0.1:7891
-    description: TLS listener (self-signed by default; api_tls_addr)
-security:
-  - bearerAuth: []
-  - shareToken: []
-tags:
-  - name: tabs
-    description: Tab list, I/O and per-tab state
-  - name: tokens
-    description: Master token + share-link token management
-  - name: logs
-    description: Recent daemon log records (loopback callers only)
-  - name: relay
-    description: Relay-LLM mode toggle + endpoint/egress config (routes Anthropic calls through a remote)
+    name: MIT
+    url: https://opensource.org/licenses/MIT
 paths:
-  /claims:
-    get:
-      tags: [claims]
-      summary: List live leases
-      description: >
-        Every lease currently held on this host, with the wall-clock instant
-        each expires. Lapsed entries are never returned, so a caller does not
-        have to filter by time itself.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Live leases
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  claims:
-                    type: array
-                    items: { $ref: "#/components/schemas/Claim" }
-                  now_ms:
-                    type: integer
-                    format: int64
-                    description: The daemon's clock, so a client can compute remaining time without trusting its own.
-    post:
-      tags: [claims]
-      summary: Take or renew a lease
-      description: >
-        Mutual exclusion over a named key — the primitive that keeps two agents
-        off the same task. Granted when the key is free, its lease has lapsed,
-        or the same holder is renewing (idempotent, so an agent can refresh on
-        a timer without tracking ownership).
-
-
-        Answers **409 with the current holder** when someone else has it, so a
-        refused agent can choose different work instead of spinning.
-
-
-        It is a lease, not a lock: it expires. Agent tabs die constantly, and a
-        lock without expiry in a fleet of ephemeral holders is a deadlock
-        generator. Every grant carries a strictly increasing `fence`, so a
-        stalled holder that comes back can be told apart from the live one.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [key, holder]
-              properties:
-                key: { type: string, maxLength: 200, example: "task:cov:src/api.rs" }
-                holder: { type: string, maxLength: 100, example: "tab-7f3a" }
-                ttl_ms:
-                  type: integer
-                  format: int64
-                  default: 300000
-                  description: Clamped to [1s, 6h].
-      responses:
-        "200":
-          description: Granted (or renewed)
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  granted: { type: boolean, enum: [true] }
-                  claim: { $ref: "#/components/schemas/Claim" }
-                  now_ms: { type: integer, format: int64 }
-        "409":
-          description: Held by someone else — the body names them
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  granted: { type: boolean, enum: [false] }
-                  claim: { $ref: "#/components/schemas/Claim" }
-        "400": { description: Missing/invalid key or holder }
-  /claims/release:
-    post:
-      tags: [claims]
-      summary: Give a lease back early
-      description: >
-        Only the holder may release; a lapsed holder cannot release the key out
-        from under whoever took it next. Releasing something you no longer hold
-        answers 200 with `released:false` rather than an error — that is what a
-        late agent does, and it should be a no-op, not a failure.
-
-
-        A POST rather than `DELETE /claims/{key}` because keys contain slashes
-        (they are task ids and file paths).
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [key, holder]
-              properties:
-                key: { type: string }
-                holder: { type: string }
-      responses:
-        "200":
-          description: Whether a lease was actually removed
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  released: { type: boolean }
-        "400": { description: Missing key or holder }
-  /fleet:
-    get:
-      tags: [fleet]
-      summary: The fleet as a graph — who is working on what, and where
-      description: >
-        A join of three things that each know part of the answer: the
-        blackboard (what work exists, who was awarded it), the lease registry
-        (what is actually held right now) and the tab list (which agents are
-        alive here), plus the learned federation directory.
-
-
-        `works_on` edges carry `leased` and `expires_in_ms`. An award with no
-        live lease is the interesting state — the agent said it was working and
-        then stopped holding the work, having died or thought past its expiry —
-        so it is a field rather than something a renderer has to infer.
-
-
-        Agents with no tab on this host appear with `status: elsewhere`: in a
-        federated fleet most agents are on another machine, and omitting them
-        would render work assigned to nobody.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Nodes and edges
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  nodes:
-                    type: array
-                    items: { $ref: "#/components/schemas/FleetNode" }
-                  edges:
-                    type: array
-                    items: { $ref: "#/components/schemas/FleetEdge" }
-  /decisions:
-    get:
-      tags: [decisions]
-      summary: The decisions waiting for a person
-      description: >
-        The decision journal, as the Kiosk renders it: things a person has to
-        rule on, read from the same file the Kiosk serves.
-
-
-        Reachable by remote peers, who may read what another machine is waiting
-        on. Appending is not: an append can replace an open decision, so a peer
-        that could write here would be editing our queue rather than merging
-        into it.
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: includeArchived
-          in: query
-          required: false
-          schema: { type: boolean }
-          description: >
-            Include archived decisions. Ruled ones are always listed — they carry the
-            verdict, which is the record. `archived` is the state that means "done
-            being looked at".
-      responses:
-        "200":
-          description: The decisions, oldest first
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  decisions:
-                    type: array
-                    items: { type: object }
-    post:
-      tags: [decisions]
-      summary: Put a decision on the board
-      description: >
-        Idempotent by `id`, because a producer that re-runs — a cron, a crashed
-        hook, a retry after a timeout — will post the same decision more than
-        once and cannot know whether the last attempt landed.
-
-
-        The answer says which of four things happened: `appended` (new),
-        `already-present` (byte-identical), `already-ruled` (the id was settled,
-        and the verdict was left alone) or `updated` (an open decision whose
-        content changed, replaced rather than duplicated).
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [id]
-              properties:
-                id: { type: string }
-                state: { type: string }
-                title: { type: string }
-                project: { type: string }
-                whyGated: { type: string }
-                reco: { type: string }
-      responses:
-        "200":
-          description: What the append did
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  result:
-                    type: string
-                    enum: [appended, already-present, already-ruled, updated]
-                  wrote: { type: boolean }
-                  id: { type: string }
-  /blackboard:
-    get:
-      tags: [blackboard]
-      summary: Read blackboard entries
-      description: >
-        The shared append-only log every tab reads, and the medium the
-        contract-net verbs (announce/bid/award/done) travel on.
-
-
-        Reachable by remote peers as well as local callers, because gossip is
-        an exchange between daemons: the log is a grow-only set, so a peer can
-        add entries but can never remove, rewrite or reorder ours.
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: since
-          in: query
-          required: false
-          schema: { type: integer, minimum: 0 }
-          description: >
-            Position in this host's file to resume from. A position, not a
-            logical clock — the merge is a set union and does not need one.
-      responses:
-        "200":
-          description: Entries, oldest first
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  entries:
-                    type: array
-                    items: { $ref: "#/components/schemas/BlackboardEntry" }
-                  next:
-                    type: integer
-                    description: Pass as `since` next time.
-                  origin:
-                    type: string
-                    description: Which host answered.
-    post:
-      tags: [blackboard]
-      summary: Merge a peer's entries
-      description: >
-        Union by entry id — idempotent, commutative and associative. Two hosts
-        that exchange batches in any order, any number of times, converge on
-        the same board without agreeing on anything first (Shapiro et al.,
-        CRDTs, 2011). Entries without an id cannot be de-duplicated and are
-        dropped rather than accumulating a copy per exchange.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [entries]
-              properties:
-                entries:
-                  type: array
-                  maxItems: 5000
-                  items: { $ref: "#/components/schemas/BlackboardEntry" }
-      responses:
-        "200":
-          description: How many entries were new
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  merged: { type: integer }
-                  received: { type: integer }
-        "400": { description: "Body is not an object with an `entries` array" }
-        "413": { description: Batch larger than 5000 entries }
-  /logs:
-    get:
-      tags: [logs]
-      summary: Tail the running daemon's log ring
-      description: >
-        The last N records the daemon logged (INFO and above, whatever the
-        console filter is), for diagnosing a running instance without journald
-        access or a pre-configured file sink. Bounded and lossy — a live tail,
-        not an audit log.
-
-
-        **Loopback only.** Refused with 403 unless the peer address is
-        127.0.0.1/::1, because the API binds 0.0.0.0 by default and the records
-        carry tab names, working directories and error strings. The peer
-        address is the gate; `X-Forwarded-For` is not consulted.
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: lines
-          in: query
-          required: false
-          schema: { type: integer, minimum: 0, default: 200 }
-          description: How many of the most recent lines to return (capped at the ring size).
-      responses:
-        "200":
-          description: Recent log lines, oldest first
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  lines:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        ts_ms: { type: integer, format: int64, description: "Unix milliseconds" }
-                        level: { type: string, example: INFO }
-                        target: { type: string, example: tab_atelier::headless }
-                        msg: { type: string }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { description: Caller is not on the loopback interface }
   /tabs:
     get:
-      tags: [tabs]
-      summary: List tabs
-      description: cwd, name, output preview, agent state, viewers, watts/cpu/uptime.
+      tags:
+      - tabs
+      summary: List open tabs and host power
+      operationId: get_tabs
+      description: The same response is served at `/`. Answers `304` when the caller's `If-None-Match` still matches. Indices are positions in this list and move as tabs open and close; each tab's `id` is stable.
       responses:
-        "200":
-          description: Tab list
+        '200':
+          description: Every open tab with its index, name, working directory, state and metadata, plus host power figures.
           content:
             application/json:
               schema:
-                type: object
                 properties:
+                  app:
+                    description: Application name reported by the daemon.
+                    type: string
+                  host:
+                    $ref: '#/components/schemas/HostSummary'
                   tabs:
                     type: array
-                    items: { $ref: "#/components/schemas/Tab" }
-                  active: { type: integer }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+                    items:
+                      $ref: '#/components/schemas/TabSummary'
+                description: The `GET /tabs` envelope.
+                type: object
+                required:
+                - app
+                - host
+                - tabs
+        '304':
+          description: Not modified; the caller's cached body is still current.
+        '401':
+          description: Missing or invalid credential.
     post:
-      tags: [tabs]
-      summary: Create a tab
-      description: >
-        Creates a new tab and waits for the owner (desktop render pass or
-        headless drain tick) to have created it, then answers with its uuid.
-        The optional body roots it at a directory and applies meta labels at
-        creation. With no body it inherits the active tab's cwd. Each request
-        carries its own hints, so a creation can never be paired with the wrong
-        cwd or labels. The wait has NO timeout: it ends when the tab exists,
-        when creation fails, or when the server stops. On the desktop that
-        render pass can be long-delayed while the window is minimized, so a
-        caller should carry its own deadline.
+      tags:
+      - tabs
+      summary: Create a tab and wait for its UUID
+      operationId: post_tabs
+      description: The reply carries the new tab's UUID, minted by the owner before this call returns; there is no polling and no queueing reply. An empty body inherits the active tab's working directory.
       requestBody:
         required: false
         content:
           application/json:
             schema:
-              type: object
               properties:
                 cwd:
-                  type: string
-                  description: Absolute path to root the new tab at. Omitted ⇒ inherit the active tab's.
+                  description: Working directory the tab starts in. Omit it (or send an empty body) to inherit the active tab's directory.
+                  type:
+                  - string
+                  - 'null'
                 meta:
-                  type: object
-                  additionalProperties: { type: string }
-                  description: >
-                    Labels applied to the tab AT CREATION — the same map
-                    POST /tabs/by-id/{id}/meta writes afterwards. Keys are
-                    lower-cased to [a-z0-9_-] (32 chars max), values 256 chars
-                    max, the map 16 keys max. An invalid map is a 400 and nothing
-                    is queued.
+                  description: Labels stored on the new tab (`key=value` pairs). Names are normalised by the daemon before the tab opens.
+                  type:
+                  - object
+                  - 'null'
+                  additionalProperties:
+                    type: string
+              description: Request body for `POST /tabs`.
+              type: object
+            description: Working directory and initial labels. Omit the body to inherit the active tab's directory.
       responses:
-        "200":
-          description: Tab created
+        '200':
+          description: The tab is open; `id` is its stable UUID.
           content:
             application/json:
               schema:
-                type: object
-                required: [id]
                 properties:
-                  id: { type: string, format: uuid }
+                  id:
+                    description: The tab's uuid — the handle a caller uses afterwards (rename, input, activate).
+                    type: string
                   cwd:
-                    type: [string, "null"]
-                    description: Directory the tab was actually rooted at (null when nothing resolved).
+                    description: 'The cwd this creation landed on, always present and `null` when the tab inherited one. Not skipped: "which directory did I get" is the whole question a creation reply answers, and an absent key would read as "unchanged" rather than "none".'
+                    type:
+                    - string
+                    - 'null'
                   meta:
+                    description: The labels the tab was created with; empty when none.
                     type: object
-                    additionalProperties: { type: string }
-                    description: The labels accepted, normalised.
-        "400": { description: Invalid meta key/value, or meta over the 16-key cap }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "500": { description: Creation failed, or the owner never created the tab }
-  /tabs/{idx}/output:
+                    additionalProperties:
+                      type: string
+                description: 'What a creation answers: the uuid the owner minted and the cwd the tab was actually rooted at.'
+                type: object
+                required:
+                - id
+                - meta
+        '400':
+          description: Invalid JSON, an unknown directory, or an invalid label.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/usage:
     get:
-      tags: [tabs]
-      summary: Tab scrollback
-      parameters:
-        - $ref: "#/components/parameters/idx"
-        - name: since
-          in: query
-          schema: { type: integer }
-          description: Return only bytes after this offset (delta patching).
-        - name: crc
-          in: query
-          schema: { type: string }
+      tags:
+      - tabs
+      summary: Per-tab resource and token usage
+      operationId: get_tabs_usage
+      description: One entry per open tab with its CPU, memory and token counters. Answers `304` when `If-None-Match` matches.
       responses:
-        "200": { description: Scrollback text, content: { text/plain: {} } }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /tabs/{idx}/input:
-    post:
-      tags: [tabs]
-      summary: Send raw bytes to the tab's PTY
-      requestBody:
-        required: true
-        content:
-          application/octet-stream: { schema: { type: string, format: binary } }
-      responses:
-        "200": { description: Queued }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "423": { description: Tab is locked }
-  /tabs/{idx}/activate:
-    post:
-      tags: [tabs]
-      summary: Switch to a tab
-      parameters: [ { $ref: "#/components/parameters/idx" } ]
-      responses:
-        "200": { description: OK }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /tabs/by-id/{id}/rename:
-    post:
-      tags: [tabs]
-      summary: Rename a tab
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, required: [name], properties: { name: { type: string } } }
-      responses:
-        "200": { description: Renamed }
-        "400": { description: Empty name }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: No tab with that id }
-  /tabs/{idx}:
-    delete:
-      tags: [tabs]
-      summary: Close a tab
-      parameters: [ { $ref: "#/components/parameters/idx" } ]
-      responses:
-        "200": { description: Closed }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /tabs/by-id/{id}/status:
-    post:
-      tags: [tabs]
-      summary: Publish agent state (drives the desktop LED)
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                state: { type: string, enum: [thinking, waiting, error, idle] }
-                label: { type: string }
-                sessionId: { type: string }
-                agentKind: { type: string }
-                planMode: { type: boolean }
-      responses:
-        "200": { description: OK }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /tabs/by-id/{id}/context:
-    post:
-      tags: [tabs]
-      summary: Set/clear the tab context label (PR/task)
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties: { context: { type: [string, "null"], maxLength: 2000 } }
-      responses:
-        "200": { description: OK }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /tabs/by-id/{id}/bg-color:
-    post:
-      tags: [tabs]
-      summary: Set/clear the per-tab background colour
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties: { color: { type: [string, "null"], example: "#002451" } }
-      responses:
-        "200": { description: OK }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /tabs/by-id/{id}/schedule:
-    post:
-      tags: [tabs]
-      summary: Off-hours auto-lock (OSM opening_hours rule + IANA tz)
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                rule: { type: [string, "null"], example: "Mo-Fr 09:00-18:00" }
-                tz: { type: string, example: "Europe/Paris" }
-      responses:
-        "200": { description: OK }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /tabs/by-id/{id}/net:
-    post:
-      tags: [tabs]
-      summary: Turn the tab's internet off/on (bubblewrap netns jail)
-      description: >
-        Cut or restore a tab's network. `disabled:true` respawns the tab's
-        shell inside a bubblewrap network namespace (loopback only);
-        `disabled:false` respawns it without the jail. Omitting the body
-        toggles. The shell restarts to apply, so the change is not
-        instantaneous. Turning net off when bubblewrap (`bwrap`) isn't
-        installed on the host is refused with 412.
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties: { disabled: { type: boolean } }
-      responses:
-        "200":
-          description: New state
+        '200':
+          description: Usage sample for every open tab.
           content:
             application/json:
               schema:
-                type: object
-                properties: { net_disabled: { type: boolean } }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: Tab not found }
-        "412": { description: bubblewrap (bwrap) is not installed }
-  /tabs/by-id/{id}/net-allow:
-    post:
-      tags: [tabs]
-      summary: Restrict a tab to an allowlist (filtering proxy)
-      description: >
-        Put the tab into allowlist mode — it may reach only the listed
-        presets / domains / CIDRs, enforced by a per-tab filtering CONNECT
-        proxy injected via `HTTPS_PROXY` (and, on the privileged headless
-        service, nftables). A non-empty config also clears net-off (mutually
-        exclusive). An empty/absent body clears allowlist mode (tab returns
-        to unrestricted). The shell respawns to apply. Presets today:
-        `claude-code`, `cloudflare`.
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                presets: { type: array, items: { type: string, enum: [claude-code, cloudflare] } }
-                domains: { type: array, items: { type: string }, example: ["api.anthropic.com", "*.example.com"] }
-                cidrs: { type: array, items: { type: string }, example: ["104.16.0.0/13"] }
-      responses:
-        "200":
-          description: New state
-          content:
-            application/json:
-              schema:
-                type: object
-                properties: { allowlist_active: { type: boolean } }
-        "400": { description: Unknown preset or invalid CIDR }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: Tab not found }
-  /tabs/by-id/{id}/ssh-agent:
-    post:
-      tags: [tabs]
-      summary: Give the tab its own ssh-agent
-      description: >
-        Enable or disable a per-tab `ssh-agent` so the tab holds a distinct
-        SSH identity (or none) from other tabs. `enabled:true` respawns the
-        shell with a dedicated `SSH_AUTH_SOCK`; an optional `key` path is
-        auto-loaded with `ssh-add` (must be passphrase-less — encrypted keys
-        are the user's job to `ssh-add` inside the tab). `enabled:false`
-        respawns without the socket and reaps the agent. The shell restarts to
-        apply, so the change is not instantaneous. Headless-daemon only — the
-        desktop GUI refuses with 501. Under the hardened systemd unit a `key`
-        path must be visible inside the daemon's mount namespace (e.g. under
-        `/var/lib/tab-atelier`).
-      parameters: [ { $ref: "#/components/parameters/id" } ]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                enabled: { type: boolean, default: true }
-                key: { type: string, nullable: true, example: "/var/lib/tab-atelier/id_ed25519" }
-      responses:
-        "200":
-          description: New state
-          content:
-            application/json:
-              schema:
-                type: object
-                properties: { ssh_agent: { type: boolean } }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { description: Tab not found }
-        "501": { description: Not supported on the desktop GUI (headless daemon only) }
-  /tabs/by-id/{id}/view:
-    get:
-      tags: [tabs]
-      summary: HTML share-link viewer (xterm.js)
-      description: >
-        Browser-facing terminal viewer. Authenticate with `?token=<share or
-        master token>` (add `&ro=1` for a read-only link). A revoked or
-        invalid token returns a 401 — an HTML page for browsers, JSON
-        otherwise (content-negotiated on `Accept`).
-      parameters:
-        - $ref: "#/components/parameters/id"
-        - name: token
-          in: query
-          schema: { type: string }
-        - name: ro
-          in: query
-          schema: { type: integer, enum: [1] }
-      responses:
-        "200": { description: HTML viewer, content: { text/html: {} } }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+                items:
+                  $ref: '#/components/schemas/UsageTab'
+                type: array
+        '304':
+          description: Not modified.
+        '401':
+          description: Missing or invalid credential.
   /tabs/rotate-tokens:
     post:
-      tags: [tokens]
-      summary: Revoke all per-tab share tokens
-      description: >
-        Clears every tab's share_token_rw/ro — all outstanding share links
-        401 immediately; a fresh token is minted on the next share. The
-        master API token is untouched. Master token only.
+      tags:
+      - tokens
+      summary: Rotate the daemon, read-write and master tokens
+      operationId: post_tabs_rotate_tokens
+      description: Writes fresh tokens and persists them. Callers holding the old token see their next request refused; the reply carries the new ones once.
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       responses:
-        "200":
-          description: Revoked
-          content:
-            application/json:
-              schema: { type: object, properties: { revoked: { type: integer } } }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /master-token/reset:
-    post:
-      tags: [tokens]
-      summary: Hot-swap the master API token
-      description: >
-        Generates a fresh master token, persists it to api.token, and
-        publishes it live — every client/link carrying the OLD master token
-        401s on its next request, no daemon restart. Master token only.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: New token
-          content:
-            application/json:
-              schema: { type: object, properties: { token: { type: string } } }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "500": { description: Could not persist token }
-  /relay-mode:
-    post:
-      tags: [relay]
-      summary: Toggle relay-LLM mode live
-      description: >
-        Enable/disable relay mode without a restart (the CLI `relay on|off`).
-        The owner mirrors it onto RELAY_MODE and persists; claude tabs spawned
-        afterwards route their Anthropic calls through the configured remote
-        endpoint. Master token only.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [on]
-              properties: { on: { type: boolean } }
-      responses:
-        "200":
-          description: Queued
-          content:
-            application/json:
-              schema: { type: object, properties: { queued: { type: string } } }
-        "400": { description: Body must be {"on":true|false} }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-  /relay-config:
-    get:
-      tags: [relay]
-      summary: Read relay config
-      description: >
-        Current relay mode, egress role and target endpoint URL (the CLI
-        `relay status`). Master token only.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Relay config
+        '200':
+          description: The rotated token set.
           content:
             application/json:
               schema:
-                type: object
                 properties:
-                  mode: { type: boolean }
-                  egress: { type: boolean }
-                  target: { type: string, nullable: true }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+                  revoked:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                description: How many tabs had tokens revoked.
+                type: object
+                required:
+                - revoked
+        '401':
+          description: Missing or invalid credential.
+  /master-token/reset:
     post:
-      tags: [relay]
-      summary: Set relay endpoint and/or egress role
-      description: >
-        Set the relay endpoint (`relay via <label|id>`; empty string clears)
-        and/or the egress role (`relay egress`). Any subset of the fields.
-        The owner resolves the endpoint against the saved remotes, persists
-        and re-installs. Master token only.
+      tags:
+      - tokens
+      summary: Reset the master token
+      operationId: post_master_token_reset
+      description: Issues a new master token, invalidating the previous one. The new token is returned exactly once.
       security:
-        - bearerAuth: []
+      - bearerAuth: []
+      responses:
+        '200':
+          description: The new master token.
+          content:
+            application/json:
+              schema:
+                properties:
+                  token:
+                    type: string
+                description: The new master token, returned once so `tab-atelier token` can re-read it.
+                type: object
+                required:
+                - token
+        '401':
+          description: Missing or invalid credential.
+  /limits/default:
+    post:
+      tags:
+      - tabs
+      summary: Set the default per-tab resource limits
+      operationId: post_limits_default
+      description: Applies to tabs that have no per-tab override. Send `{"clear":true}` to remove the default.
+      security:
+      - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
               properties:
-                endpoint: { type: string, description: "Remote label or id; empty string clears" }
-                egress: { type: boolean }
+                clear:
+                  description: Drop the override and fall back to the inherited default.
+                  type:
+                  - boolean
+                  - 'null'
+                memory_max:
+                  description: Memory cap (for example `2G`).
+                  type:
+                  - string
+                  - 'null'
+                cpu_quota_percent:
+                  description: CPU quota, percent of one core.
+                  type:
+                  - integer
+                  - 'null'
+                  format: uint32
+                  minimum: 0.0
+                tasks_max:
+                  description: Maximum number of tasks in the tab's cgroup.
+                  type:
+                  - integer
+                  - 'null'
+                  format: uint64
+                  minimum: 0.0
+              description: Request body for `POST /limits/default` and `POST /tabs/by-id/{id}/limits`.
+              type: object
+            description: Limits to apply as the default, or `clear` to drop them.
       responses:
-        "200":
-          description: Queued
+        '200':
+          description: Accepted; the owner applies the change on its next tick.
           content:
             application/json:
-              schema: { type: object, properties: { queued: { type: string } } }
-        "400": { description: Invalid JSON body }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: The acknowledgement a queued limit change answers.
+                type: object
+                required:
+                - queued
+        '400':
+          description: Invalid limit syntax.
+        '401':
+          description: Missing or invalid credential.
+  /agent-only:
+    post:
+      tags:
+      - tabs
+      summary: Choose the agent new tabs launch with
+      operationId: post_agent_only
+      description: Mirrored onto the persisted setting and applied to tabs opened afterwards; existing tabs are untouched.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                agent:
+                  description: Agent new tabs launch with (the name `agent-only` accepts), or `off` for a plain shell.
+                  type: string
+              description: Request body for `POST /agent-only`.
+              type: object
+              required:
+              - agent
+            description: Agent name, or `off` for a plain shell.
+      responses:
+        '200':
+          description: Accepted; the owner persists the choice.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: The acknowledgement a queued toggle answers.
+                type: object
+                required:
+                - queued
+        '400':
+          description: Missing or unknown agent name.
+        '401':
+          description: Missing or invalid credential.
+  /relay-mode:
+    post:
+      tags:
+      - relay
+      summary: Turn relay mode on or off
+      operationId: post_relay_mode
+      description: Controls whether claude tabs opened afterwards route their Anthropic calls through the configured remote.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                on:
+                  description: Whether new claude tabs route through the configured remote.
+                  type: boolean
+              description: Request body for `POST /relay-mode`.
+              type: object
+              required:
+              - on
+            description: '`{"on": true|false}`.'
+      responses:
+        '200':
+          description: Accepted; the owner persists the mode.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: The acknowledgement a queued relay change answers.
+                type: object
+                required:
+                - queued
+        '400':
+          description: Missing `on`.
+        '401':
+          description: Missing or invalid credential.
+  /relay-config:
+    get:
+      tags:
+      - relay
+      summary: Read the relay configuration
+      operationId: get_relay_config
+      description: 'What `relay status` shows: whether relay mode is on, whether this host is an egress, and the configured remote''s URL when one exists.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: The current relay configuration.
+          content:
+            application/json:
+              schema:
+                properties:
+                  mode:
+                    type: boolean
+                  egress:
+                    type: boolean
+                  target:
+                    type:
+                    - string
+                    - 'null'
+                description: |-
+                  The relay's current configuration, as `relay status` shows it.
+
+                  `target` is the URL of the configured remote, and it is `None` rather than `""` when there is none — a caller deciding whether to route through a remote should not have to know that an empty string means absent.
+                type: object
+                required:
+                - egress
+                - mode
+        '401':
+          description: Missing or invalid credential.
+    post:
+      tags:
+      - relay
+      summary: Change the relay endpoint or egress role
+      operationId: post_relay_config
+      description: Either field, or both; the owner resolves the endpoint, persists the change and re-installs the relay.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                endpoint:
+                  description: Remote label, id, or `""` to clear the endpoint.
+                  type:
+                  - string
+                  - 'null'
+                egress:
+                  description: Whether this host may serve as a relay egress.
+                  type:
+                  - boolean
+                  - 'null'
+              description: Request body for `POST /relay-config`.
+              type: object
+            description: The fields to change.
+      responses:
+        '200':
+          description: Accepted; the owner applies the change.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: The acknowledgement a queued relay change answers.
+                type: object
+                required:
+                - queued
+        '400':
+          description: Invalid JSON body.
+        '401':
+          description: Missing or invalid credential.
+  /logs:
+    get:
+      tags:
+      - logs
+      summary: Tail the daemon log ring
+      operationId: get_logs
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: lines
+        in: query
+        required: false
+        description: How many recent lines to return; defaults to 200 and is capped at the ring's capacity.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: The most recent log lines, oldest first.
+          content:
+            application/json:
+              schema:
+                properties:
+                  lines:
+                    description: The most recent lines, oldest first.
+                    type: array
+                    items:
+                      type: string
+                description: The log tail returned by `GET /logs`.
+                type: object
+                required:
+                - lines
+        '403':
+          description: Only a loopback client or a master token may read the log.
+        '401':
+          description: Missing or invalid credential.
+  /claims:
+    get:
+      tags:
+      - claims
+      summary: List held resource claims
+      operationId: get_claims
+      responses:
+        '200':
+          description: Every live claim with the server's clock.
+          content:
+            application/json:
+              schema:
+                properties:
+                  claims:
+                    description: Grants currently held.
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Claim'
+                  now_ms:
+                    description: The server's clock when the list was built.
+                    type: integer
+                    format: uint64
+                    minimum: 0.0
+                description: The list returned by `GET /claims`.
+                type: object
+                required:
+                - claims
+                - now_ms
+        '401':
+          description: Missing or invalid credential.
+    post:
+      tags:
+      - claims
+      summary: Claim a resource
+      operationId: post_claims
+      description: Grants the claim for `ttl_ms`, or answers `409` with the existing holder so the caller can retarget instead of retrying.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                key:
+                  description: Resource name the caller wants exclusive use of.
+                  type: string
+                holder:
+                  description: Who is claiming it; shown to whoever is refused.
+                  type: string
+                ttl_ms:
+                  description: How long the claim should live, in milliseconds. The registry's default applies when omitted.
+                  type:
+                  - integer
+                  - 'null'
+                  format: uint64
+                  minimum: 0.0
+              description: Request body for `POST /claims`.
+              type: object
+              required:
+              - holder
+              - key
+            description: Resource key, holder name and optional lifetime.
+      responses:
+        '200':
+          description: Claim granted.
+          content:
+            application/json:
+              schema:
+                properties:
+                  granted:
+                    type: boolean
+                  claim:
+                    $ref: '#/components/schemas/Claim'
+                  now_ms:
+                    type: integer
+                    format: uint64
+                    minimum: 0.0
+                description: |-
+                  A grant or a refusal, both of which carry the claim that decides it.
+
+                  The refusal case is why `granted` and the holder travel together: an agent refused a task can pick different work instead of spinning, which is the difference between a fleet that spreads out and one that queues behind a single key. The status differs (200 / 409), the shape does not.
+                type: object
+                required:
+                - claim
+                - granted
+                - now_ms
+        '409':
+          description: Already held; the body names the current holder.
+          content:
+            application/json:
+              schema:
+                properties:
+                  granted:
+                    type: boolean
+                  claim:
+                    $ref: '#/components/schemas/Claim'
+                  now_ms:
+                    type: integer
+                    format: uint64
+                    minimum: 0.0
+                description: |-
+                  A grant or a refusal, both of which carry the claim that decides it.
+
+                  The refusal case is why `granted` and the holder travel together: an agent refused a task can pick different work instead of spinning, which is the difference between a fleet that spreads out and one that queues behind a single key. The status differs (200 / 409), the shape does not.
+                type: object
+                required:
+                - claim
+                - granted
+                - now_ms
+        '400':
+          description: Missing or empty field.
+        '401':
+          description: Missing or invalid credential.
+  /claims/release:
+    post:
+      tags:
+      - claims
+      summary: Release a resource claim
+      operationId: post_claims_release
+      description: Releasing a claim you no longer hold is a no-op, not an error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                key:
+                  description: Resource name to release.
+                  type: string
+                holder:
+                  description: The holder releasing it; releasing a claim you do not hold is a no-op.
+                  type: string
+              description: Request body for `POST /claims/release`.
+              type: object
+              required:
+              - holder
+              - key
+            description: Resource key and holder name.
+      responses:
+        '200':
+          description: Release acknowledged.
+          content:
+            application/json:
+              schema:
+                properties:
+                  released:
+                    type: boolean
+                description: Whether a release actually released anything.
+                type: object
+                required:
+                - released
+        '400':
+          description: Missing or empty field.
+        '401':
+          description: Missing or invalid credential.
+  /fleet:
+    get:
+      tags:
+      - fleet
+      summary: Fleet graph of tabs and their relationships
+      operationId: get_fleet
+      description: Nodes are tabs and agents; edges are the relationships between them (parent/child, assignment, shared project).
+      responses:
+        '200':
+          description: The current fleet graph.
+          content:
+            application/json:
+              schema:
+                properties:
+                  nodes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Node'
+                  edges:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Edge'
+                description: Nodes + edges, ready to render.
+                type: object
+                required:
+                - edges
+                - nodes
+        '401':
+          description: Missing or invalid credential.
+  /blackboard:
+    get:
+      tags:
+      - blackboard
+      summary: Read the shared team board
+      operationId: get_blackboard
+      parameters:
+      - name: since
+        in: query
+        required: false
+        description: Only notes from this position onward; `0` returns the whole board.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Notes on this host's board.
+          content:
+            application/json:
+              schema:
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Note'
+                  next:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                  origin:
+                    type: string
+                description: A slice of the board, with where the next pull should resume.
+                type: object
+                required:
+                - entries
+                - next
+                - origin
+        '401':
+          description: Missing or invalid credential.
+    post:
+      tags:
+      - blackboard
+      summary: Merge notes into the shared team board
+      operationId: post_blackboard
+      description: Notes already present (by id) are left untouched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                entries:
+                  description: Notes to merge into the host's board. A note already present (by id) is left as it is.
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Note'
+              description: Request body for `POST /blackboard`.
+              type: object
+              required:
+              - entries
+            description: Notes to merge.
+      responses:
+        '200':
+          description: Merge result.
+          content:
+            application/json:
+              schema:
+                properties:
+                  merged:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                  received:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                description: 'What a merge changed: how much arrived, and how much of it was new.'
+                type: object
+                required:
+                - merged
+                - received
+        '400':
+          description: Invalid JSON body.
+        '401':
+          description: Missing or invalid credential.
+  /decisions:
+    get:
+      tags:
+      - decisions
+      summary: List decisions
+      operationId: get_decisions
+      parameters:
+      - name: includeArchived
+        in: query
+        required: false
+        description: Include ruled decisions that left the board.
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Open decisions, plus archived ones when asked.
+          content:
+            application/json:
+              schema:
+                properties:
+                  decisions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Decision'
+                description: The decisions a caller asked for.
+                type: object
+                required:
+                - decisions
+        '401':
+          description: Missing or invalid credential.
+    post:
+      tags:
+      - decisions
+      summary: Append a decision
+      operationId: post_decisions
+      description: The body is the decision itself. Re-posting an id that already exists is idempotent, and re-posting a ruled decision reports it without writing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                id:
+                  description: Stable handle. Also what `/decisions/<id>/<verb>` addresses.
+                  type: string
+                project:
+                  description: Free-form project name, used to group the board.
+                  type:
+                  - string
+                  - 'null'
+                state:
+                  description: One of the `STATE_*` values. Defaults to `open` when a line omits it.
+                  default: open
+                  type: string
+                title:
+                  description: The bold line on the card.
+                  type:
+                  - string
+                  - 'null'
+                verdict:
+                  description: The ruling, once there is one.
+                  type:
+                  - string
+                  - 'null'
+                summary:
+                  description: Two or three lines under the title.
+                  type:
+                  - string
+                  - 'null'
+                detail:
+                  description: The long form, behind the `(+)` toggle.
+                  type:
+                  - string
+                  - 'null'
+                whyGated:
+                  description: Why the decision reached a person at all.
+                  type:
+                  - string
+                  - 'null'
+                reco:
+                  description: The recommendation.
+                  type:
+                  - string
+                  - 'null'
+                effort:
+                  description: How much work the decision implies.
+                  type:
+                  - string
+                  - 'null'
+                files:
+                  description: 'Files the card links: outbox paths the Kiosk can serve, or code refs.'
+                  type: array
+                  items:
+                    type: string
+              description: |-
+                One decision, as the interface reads it.
+
+                Every field but `id` is optional: the interface feature-detects each one and renders what is there, so a decision written by hand with just a title is a decision, not a parse error.
+              type: object
+              required:
+              - id
+            description: The decision to append.
+      responses:
+        '200':
+          description: Append result.
+          content:
+            application/json:
+              schema:
+                properties:
+                  result:
+                    description: One of `appended`, `already-present`, `already-ruled`, `updated`.
+                    type: string
+                  wrote:
+                    description: Whether the journal changed, so a producer can tell "did something" from "was already done" without diffing the file.
+                    type: boolean
+                  id:
+                    type: string
+                description: What an append did, in the words the CLI prints.
+                type: object
+                required:
+                - id
+                - result
+                - wrote
+        '400':
+          description: Invalid decision.
+        '401':
+          description: Missing or invalid credential.
+  /env:
+    get:
+      tags:
+      - env
+      summary: Read the global environment
+      operationId: get_env
+      responses:
+        '200':
+          description: Global variables and which tabs override them.
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+        '401':
+          description: Missing or invalid credential.
+    post:
+      tags:
+      - env
+      summary: Change the global environment
+      operationId: post_env
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                set:
+                  description: Variables to set.
+                  type:
+                  - object
+                  - 'null'
+                  additionalProperties:
+                    type: string
+                unset:
+                  description: Variables to unset.
+                  type:
+                  - array
+                  - 'null'
+                  items:
+                    type: string
+                respawn:
+                  description: Respawn the tab's shell so the change applies immediately.
+                  type:
+                  - boolean
+                  - 'null'
+              description: Request body for `POST /env` and `POST /tabs/{key}/env`.
+              type: object
+            description: Variables to set or unset, and whether to respawn.
+      responses:
+        '200':
+          description: Accepted; the owner applies the change.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: The acknowledgement a queued change answers.
+                type: object
+                required:
+                - queued
+        '400':
+          description: Invalid JSON body.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/catbus:
+    get:
+      tags:
+      - catbus
+      summary: Read the tab's agent chat session
+      operationId: get_tabs_by_key_catbus
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The tab's catbus session summary.
+          content:
+            application/json:
+              schema:
+                properties:
+                  session_id:
+                    type: string
+                  agent_pid:
+                    type: integer
+                    format: uint32
+                    minimum: 0.0
+                  cwd:
+                    type: string
+                  file:
+                    type: string
+                description: The tab's agent chat session summary.
+                type: object
+                required:
+                - agent_pid
+                - cwd
+                - file
+                - session_id
+        '404':
+          description: No catbus session for this tab.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/catbus/message:
+    post:
+      tags:
+      - catbus
+      summary: Queue a message for the tab's agent
+      operationId: post_tabs_by_key_catbus_message
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                text:
+                  description: Message text to queue for the tab's agent.
+                  type: string
+              description: Request body for `POST /tabs/{key}/catbus/message`.
+              type: object
+              required:
+              - text
+            description: Message text.
+      responses:
+        '200':
+          description: Accepted; the reply carries the message sequence number.
+          content:
+            application/json:
+              schema:
+                properties:
+                  session_id:
+                    type: string
+                  reply:
+                    type: string
+                description: The agent's answer to a forwarded prompt.
+                type: object
+                required:
+                - reply
+                - session_id
+        '400':
+          description: Invalid JSON body.
+        '404':
+          description: No catbus session for this tab.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/catbus/messages:
+    get:
+      tags:
+      - catbus
+      summary: Read messages from the tab's agent chat
+      operationId: get_tabs_by_key_catbus_messages
+      parameters:
+      - name: since
+        in: query
+        required: false
+        description: Only messages after this sequence number.
+        schema:
+          type: integer
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Message tail and the absolute count.
+          content:
+            application/json:
+              schema:
+                properties:
+                  session_id:
+                    type: string
+                  total:
+                    description: Absolute count, so a caller resuming with `?since=N` can tell how far behind it is.
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                  messages:
+                    description: The messages themselves.
+                    type: array
+                    items: true
+                description: The parsed conversation, and how much of it there was.
+                type: object
+                required:
+                - messages
+                - session_id
+                - total
+        '404':
+          description: No catbus session for this tab.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/view:
+    get:
+      tags:
+      - tabs
+      summary: Serve the browser view of a shared tab
+      operationId: get_tabs_by_key_view
+      description: Returns the self-contained viewer page when the tab is shared, or a plain-text refusal otherwise. A share token may arrive as `?token=`.
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The viewer page.
+          content:
+            text/html:
+              schema:
+                type: string
+        '403':
+          description: The tab is not shared or the token is wrong.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/output:
+    get:
+      tags:
+      - tabs
+      summary: Read a snapshot of the tab's terminal output
+      operationId: get_tabs_by_key_output
+      parameters:
+      - name: lines
+        in: query
+        required: false
+        description: Number of trailing lines to return.
+        schema:
+          type: integer
+      - name: since
+        in: query
+        required: false
+        description: Sequence number of the last line the caller already has, for append-only patching.
+        schema:
+          type: integer
+      - name: crc
+        in: query
+        required: false
+        description: Checksum of the lines the caller already has, for append-only patching.
+        schema:
+          type: string
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The tab's recent output. With a JSON `Accept` header the same snapshot is served as JSON with its line count and checksum.
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/env:
+    get:
+      tags:
+      - env
+      summary: Read a tab's environment
+      operationId: get_tabs_by_key_env
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The tab's effective environment.
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+    post:
+      tags:
+      - env
+      summary: Change a tab's environment
+      operationId: post_tabs_by_key_env
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                set:
+                  description: Variables to set.
+                  type:
+                  - object
+                  - 'null'
+                  additionalProperties:
+                    type: string
+                unset:
+                  description: Variables to unset.
+                  type:
+                  - array
+                  - 'null'
+                  items:
+                    type: string
+                respawn:
+                  description: Respawn the tab's shell so the change applies immediately.
+                  type:
+                  - boolean
+                  - 'null'
+              description: Request body for `POST /env` and `POST /tabs/{key}/env`.
+              type: object
+            description: Variables to set or unset, and whether to respawn.
+      responses:
+        '200':
+          description: Accepted; the owner applies the change.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: The acknowledgement a queued change answers.
+                type: object
+                required:
+                - queued
+        '400':
+          description: Invalid JSON body.
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}:
+    delete:
+      tags:
+      - tabs
+      summary: Close a tab
+      operationId: delete_tabs_by_key
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The tab is closing.
+          content:
+            application/json:
+              schema:
+                properties:
+                  closed:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                description: Which tab was queued for closing.
+                type: object
+                required:
+                - closed
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/meta:
+    post:
+      tags:
+      - tabs
+      summary: Set or clear a tab label
+      operationId: post_tabs_by_key_meta
+      description: Labels are free-form key/value pairs shown in the GUI, the kiosk and `GET /tabs`. A `null` value removes the label.
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                key:
+                  description: Label name to set or clear.
+                  type: string
+                value:
+                  description: Label value; `null` removes the label.
+                  type:
+                  - string
+                  - 'null'
+              description: Request body for `POST /tabs/{key}/meta`.
+              type: object
+              required:
+              - key
+            description: Label to set or remove.
+      responses:
+        '200':
+          description: Accepted; the owner persists the label.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    description: Which piece of work was queued.
+                    type: string
+                description: 'The `{"queued": "..."}` answer of a route that hands work to the owner.'
+                type: object
+                required:
+                - queued
+        '400':
+          description: Missing key or invalid JSON body.
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/input:
+    post:
+      tags:
+      - tabs
+      summary: Send raw input to a tab
+      operationId: post_tabs_by_key_input
+      description: Writes the body to the tab's PTY. Refused while the tab is locked.
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+              format: binary
+            description: Bytes to send to the tab.
+      responses:
+        '200':
+          description: Bytes were queued to the tab.
+          content:
+            application/json:
+              schema:
+                properties:
+                  sent:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                description: How many bytes were queued for the tab.
+                type: object
+                required:
+                - sent
+        '403':
+          description: The tab is locked or the credential cannot write to it.
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/share:
+    post:
+      tags:
+      - tokens
+      summary: Mint a share token for a tab
+      operationId: post_tabs_by_id_by_id_share
+      description: A share token reaches only the read routes of its tab (`view`, `output`, `stream`).
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The minted share token.
+          content:
+            application/json:
+              schema:
+                properties:
+                  rw:
+                    type: string
+                description: A tab's RW share token.
+                type: object
+                required:
+                - rw
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/resize:
+    post:
+      tags:
+      - tabs
+      summary: Pin a tab's terminal size
+      operationId: post_tabs_by_id_by_id_resize
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                clear:
+                  description: Clear any pinned size instead of setting one.
+                  type:
+                  - boolean
+                  - 'null'
+                cols:
+                  description: Columns to pin.
+                  type:
+                  - integer
+                  - 'null'
+                  format: uint16
+                  minimum: 0.0
+                rows:
+                  description: Rows to pin.
+                  type:
+                  - integer
+                  - 'null'
+                  format: uint16
+                  minimum: 0.0
+              description: Request body for `POST /tabs/by-id/{id}/resize`.
+              type: object
+            description: Size to pin, or `clear` to release a pinned size.
+      responses:
+        '200':
+          description: Accepted; the owner resizes the PTY.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: 'What a resize answers: the acknowledgement every queued route gives.'
+                type: object
+                required:
+                - queued
+        '400':
+          description: Invalid size.
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/limits:
+    post:
+      tags:
+      - tabs
+      summary: Set or clear a tab's resource limits
+      operationId: post_tabs_by_id_by_id_limits
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                clear:
+                  description: Drop the override and fall back to the inherited default.
+                  type:
+                  - boolean
+                  - 'null'
+                memory_max:
+                  description: Memory cap (for example `2G`).
+                  type:
+                  - string
+                  - 'null'
+                cpu_quota_percent:
+                  description: CPU quota, percent of one core.
+                  type:
+                  - integer
+                  - 'null'
+                  format: uint32
+                  minimum: 0.0
+                tasks_max:
+                  description: Maximum number of tasks in the tab's cgroup.
+                  type:
+                  - integer
+                  - 'null'
+                  format: uint64
+                  minimum: 0.0
+              description: Request body for `POST /limits/default` and `POST /tabs/by-id/{id}/limits`.
+              type: object
+            description: Limits to apply, or `clear` to fall back to the default.
+      responses:
+        '200':
+          description: Accepted; the owner applies the limits.
+          content:
+            application/json:
+              schema:
+                properties:
+                  queued:
+                    type: string
+                description: The acknowledgement a queued limit change answers.
+                type: object
+                required:
+                - queued
+        '400':
+          description: Invalid limit syntax.
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/rename:
+    post:
+      tags:
+      - tabs
+      summary: Rename a tab
+      operationId: post_tabs_by_id_by_id_rename
+      description: 'Takes the tab''s UUID, the handle `POST /tabs` returns; a numeric index is refused because it shifts under the caller. A bare body is the name, a JSON body is `{"name": "..."}`.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {}
+            description: '`{"name": "..."}`.'
+      responses:
+        '200':
+          description: Renamed; the reply repeats the index and new name.
+          content:
+            application/json:
+              schema:
+                properties:
+                  renamed:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                  name:
+                    type: string
+                description: 'What a rename answers: the index it applied to and the name it took.'
+                type: object
+                required:
+                - name
+                - renamed
+        '400':
+          description: Missing or empty name.
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/status:
+    post:
+      tags:
+      - tabs
+      summary: Report an agent's activity state for a tab
+      operationId: post_tabs_by_id_by_id_status
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                state:
+                  description: '`idle`, `thinking`, `waiting` or `error`.'
+                  type: string
+                label:
+                  description: Short indicator label; `__clear__` detaches a stored session.
+                  type:
+                  - string
+                  - 'null'
+                agentKind:
+                  description: Which agent reported this (kept so a wrapped agent can be recognised).
+                  type:
+                  - string
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/status`.
+              type: object
+              required:
+              - state
+            description: State, optional label, and which agent is reporting.
+      responses:
+        '200':
+          description: State recorded.
+          content:
+            application/json:
+              schema:
+                properties:
+                  ok:
+                    type:
+                    - boolean
+                    - 'null'
+                  cleared:
+                    type:
+                    - boolean
+                    - 'null'
+                description: |-
+                  The acknowledgement: either `{"ok":true}` or, on a detach, `{"cleared":true}`.
+
+                  Two keys in one type rather than two types, because it is one route with one meaning and the shape was already this on the wire — a script that reads `cleared` must keep working, and a caller that only checks for a 200 does not care which arrived. Exactly one of the two is ever serialized.
+                type: object
+        '400':
+          description: Missing `state` or unknown value.
+        '404':
+          description: Missing tab id.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/files:
+    post:
+      tags:
+      - files
+      summary: Upload a file into a tab's directory
+      operationId: post_tabs_by_key_files
+      parameters:
+      - name: name
+        in: query
+        required: false
+        description: Base name to store the file under; path separators are refused.
+        schema:
+          type: string
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+            description: The file's bytes.
+      responses:
+        '200':
+          description: Stored; the reply carries the sanitised name and size.
+          content:
+            application/json:
+              schema:
+                properties:
+                  path:
+                    description: Absolute, for a caller on the same host.
+                    type: string
+                  relpath:
+                    description: Relative to the tab's cwd, for anything addressable through this API.
+                    type: string
+                  bytes:
+                    type: integer
+                    format: uint
+                    minimum: 0.0
+                description: Where an upload landed.
+                type: object
+                required:
+                - bytes
+                - path
+                - relpath
+        '400':
+          description: Missing or unsafe file name.
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+    get:
+      tags:
+      - files
+      summary: Download a file from a tab's directory
+      operationId: get_tabs_by_key_files
+      parameters:
+      - name: name
+        in: query
+        required: false
+        description: Base name of the file inside the tab's directory.
+        schema:
+          type: string
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The file's bytes.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing or unsafe file name.
+        '404':
+          description: No such file in the tab's directory.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/outbox/{name}:
+    get:
+      tags:
+      - files
+      summary: Download a named file from the outbox
+      operationId: get_tabs_by_key_outbox_by_name
+      parameters:
+      - name: path
+        in: query
+        required: false
+        description: Path of the file to read; confined to the tab's directory.
+        schema:
+          type: string
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      - name: name
+        in: path
+        required: true
+        description: A file name inside the tab's directory; path separators are refused.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The file's bytes.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing or unsafe path.
+        '404':
+          description: No such file.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/outbox:
+    get:
+      tags:
+      - files
+      summary: List the tab's outbox
+      operationId: get_tabs_by_key_outbox
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Files in the tab's outbox.
+          content:
+            application/json:
+              schema:
+                properties:
+                  files:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FileEntry'
+                  dir:
+                    type: string
+                description: The listing, or an empty one when the tab has no cwd or the directory is not inside it.
+                type: object
+                required:
+                - dir
+                - files
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/{key}/inbox:
+    get:
+      tags:
+      - files
+      summary: List the tab's inbox
+      operationId: get_tabs_by_key_inbox
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: 'Tab selector: either a numeric index or a UUID.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Files in the tab's inbox.
+          content:
+            application/json:
+              schema:
+                properties:
+                  files:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FileEntry'
+                  dir:
+                    type: string
+                description: The listing, or an empty one when the tab has no cwd or the directory is not inside it.
+                type: object
+                required:
+                - dir
+                - files
+        '404':
+          description: No tab at that key.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/lock:
+    post:
+      tags:
+      - tabs
+      summary: Lock or unlock a tab
+      operationId: post_tabs_by_id_by_id_lock
+      description: A locked tab refuses `input` until unlocked. Effective now and across restarts.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                on:
+                  description: '`true` locks the tab against input, `false` unlocks it.'
+                  type: boolean
+              description: Request body for `POST /tabs/by-id/{id}/lock`.
+              type: object
+              required:
+              - on
+            description: The lock state to store.
+      responses:
+        '200':
+          description: The lock state now in force.
+          content:
+            application/json:
+              schema:
+                properties:
+                  locked:
+                    type: boolean
+                description: The new lock state, echoed so a caller can see the toggle it did not name.
+                type: object
+                required:
+                - locked
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/net:
+    post:
+      tags:
+      - tabs
+      summary: Cut or restore a tab's network
+      operationId: post_tabs_by_id_by_id_net
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                on:
+                  description: '`false` (the default when omitted) cuts the tab''s network off; `true` restores it.'
+                  type:
+                  - boolean
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/net`.
+              type: object
+            description: '`{"on": false}` cuts the network off; `true` restores it.'
+      responses:
+        '200':
+          description: The network state now in force.
+          content:
+            application/json:
+              schema:
+                properties:
+                  net_disabled:
+                    type: boolean
+                description: The resulting airgap state.
+                type: object
+                required:
+                - net_disabled
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/net-allow:
+    post:
+      tags:
+      - tabs
+      summary: Set a tab's network allowlist
+      operationId: post_tabs_by_id_by_id_net_allow
+      description: Admits the listed presets, domains and CIDRs while blocking the rest. An empty or absent set clears allowlist mode. Requires the headless daemon's nftables support.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                presets:
+                  description: Named allowlist presets to admit.
+                  type:
+                  - array
+                  - 'null'
+                  items:
+                    type: string
+                domains:
+                  description: Domains to admit.
+                  type:
+                  - array
+                  - 'null'
+                  items:
+                    type: string
+                cidrs:
+                  description: CIDR ranges to admit.
+                  type:
+                  - array
+                  - 'null'
+                  items:
+                    type: string
+              description: Request body for `POST /tabs/by-id/{id}/net-allow`.
+              type: object
+            description: The allowlist to install.
+      responses:
+        '200':
+          description: The allowlist now in force.
+          content:
+            application/json:
+              schema:
+                properties:
+                  allowlist_active:
+                    type: boolean
+                description: Whether allowlist mode is now on.
+                type: object
+                required:
+                - allowlist_active
+        '400':
+          description: Unknown preset or invalid CIDR.
+        '404':
+          description: No tab with that UUID.
+        '501':
+          description: The desktop GUI build cannot enforce per-tab allowlists.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/ssh-agent:
+    post:
+      tags:
+      - tabs
+      summary: Expose or hide the SSH agent in a tab
+      operationId: post_tabs_by_id_by_id_ssh_agent
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                enabled:
+                  description: Whether the tab sees the user's forwarded SSH agent.
+                  type:
+                  - boolean
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/ssh-agent`.
+              type: object
+            description: Whether the tab sees the user's forwarded agent.
+      responses:
+        '200':
+          description: The agent setting now in force.
+          content:
+            application/json:
+              schema:
+                properties:
+                  ssh_agent:
+                    type: boolean
+                description: Whether the agent is now on, echoing what was asked for.
+                type: object
+                required:
+                - ssh_agent
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/schedule:
+    post:
+      tags:
+      - tabs
+      summary: Set an off-hours auto-lock schedule
+      operationId: post_tabs_by_id_by_id_schedule
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                rule:
+                  description: Off-hours auto-lock rule (for example `Mo-Fr 09:00-18:00`); `null` or absent clears the schedule.
+                  type:
+                  - string
+                  - 'null'
+                tz:
+                  description: IANA time zone the rule is read in; required when `rule` is set.
+                  type:
+                  - string
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/schedule`.
+              type: object
+            description: Rule and time zone to store, or an empty body to clear it.
+      responses:
+        '200':
+          description: The stored schedule.
+          content:
+            application/json:
+              schema:
+                properties:
+                  rule:
+                    type:
+                    - string
+                    - 'null'
+                  tz:
+                    type:
+                    - string
+                    - 'null'
+                description: 'The schedule as stored, or a bare `{"rule": null}` when it was cleared.'
+                type: object
+        '400':
+          description: Unparseable rule or missing time zone.
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/bg-color:
+    post:
+      tags:
+      - tabs
+      summary: Set or clear a tab's colour override
+      operationId: post_tabs_by_id_by_id_bg_color
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                color:
+                  description: '`#RRGGBB` to set the tab''s colour override, `null` to clear it.'
+                  type:
+                  - string
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/bg-color`.
+              type: object
+            description: Hex colour to set, `null` to clear it.
+      responses:
+        '200':
+          description: The stored override.
+          content:
+            application/json:
+              schema:
+                properties:
+                  color:
+                    type:
+                    - string
+                    - 'null'
+                description: |-
+                  The colour that was stored, or `null` when it was cleared.
+
+                  A separate type per route rather than one struct with three optional fields: the answer to a `bg-color` call is always about the colour, and a caller that had to work out which key to read would be reading a union it never asked for. Each field is `Option` because clearing is a real answer distinct from "unchanged", and `null` is how the API has always spelled a clear.
+                type: object
+        '400':
+          description: Invalid hex colour.
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/badge:
+    post:
+      tags:
+      - tabs
+      summary: Set or clear a tab's badge text
+      operationId: post_tabs_by_id_by_id_badge
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                badge:
+                  description: Short badge text to set, `null` to clear it.
+                  type:
+                  - string
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/badge`.
+              type: object
+            description: Badge to set, `null` to clear it.
+      responses:
+        '200':
+          description: The stored badge.
+          content:
+            application/json:
+              schema:
+                properties:
+                  badge:
+                    type:
+                    - string
+                    - 'null'
+                description: The badge that was stored, after `sanitize_badge` normalised it.
+                type: object
+        '400':
+          description: Invalid badge text.
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/context:
+    post:
+      tags:
+      - tabs
+      summary: Set or clear a tab's free-text context
+      operationId: post_tabs_by_id_by_id_context
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                context:
+                  description: Free-text context (the PR or task the tab is working on), `null` or an empty body to clear it.
+                  type:
+                  - string
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/context`.
+              type: object
+            description: Context to store, `null` or empty body to clear it.
+      responses:
+        '200':
+          description: The stored context.
+          content:
+            application/json:
+              schema:
+                properties:
+                  context:
+                    type:
+                    - string
+                    - 'null'
+                description: The context that was stored, after the length cap and the blank trim.
+                type: object
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
+  /tabs/by-id/{id}/assignment:
+    post:
+      tags:
+      - tabs
+      summary: Set or clear a tab's assignment
+      operationId: post_tabs_by_id_by_id_assignment
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Stable per-tab UUID; it survives renames and other tabs opening or closing.
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              properties:
+                assignment:
+                  description: Assignment string to store (for example `build/`), `null` or an empty body to clear it.
+                  type:
+                  - string
+                  - 'null'
+              description: Request body for `POST /tabs/by-id/{id}/assignment`.
+              type: object
+            description: Assignment to store, `null` or empty body to clear it.
+      responses:
+        '200':
+          description: The parsed assignment that was stored.
+          content:
+            application/json:
+              schema:
+                properties:
+                  assignment:
+                    anyOf:
+                    - $ref: '#/components/schemas/Assignment'
+                    - type: 'null'
+                description: |-
+                  The assignment that was stored, already parsed into its parts.
+
+                  Answered as the parsed object rather than the string that was sent, so a caller sending `"build/"` sees that the role is empty instead of having to parse its own echo back.
+                type: object
+        '404':
+          description: No tab with that UUID.
+        '401':
+          description: Missing or invalid credential.
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Master API token (`tab-atelier token`) or, on /tabs/by-id/*, a per-tab share token.
+      description: The daemon's bearer token, from its state directory.
     shareToken:
-      type: apiKey
-      in: query
-      name: token
-      description: Per-tab share token (or master token) as a query parameter — used by share links.
-  parameters:
-    idx:
-      name: idx
-      in: path
-      required: true
-      schema: { type: integer }
-      description: Tab index. Most by-index routes also accept the UUID form under /tabs/by-id/{id}/…
-    id:
-      name: id
-      in: path
-      required: true
-      schema: { type: string, format: uuid }
-      description: Stable per-tab UUID.
+      type: http
+      scheme: bearer
+      description: A per-tab share token; it reaches only the read routes of that tab.
   responses:
     Unauthorized:
-      description: Invalid or missing token. HTML page for browsers (Accept text/html), JSON otherwise.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
+      description: Missing or invalid credential.
     Forbidden:
-      description: Share token is read-only.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
+      description: The credential is valid but not allowed here.
   schemas:
-    Error:
+    HostSummary:
+      description: Host-wide stats reported alongside the tab list.
       type: object
-      properties: { error: { type: string } }
-    Claim:
-      type: object
-      description: One lease over a named key.
       properties:
-        key: { type: string, example: "task:cov:src/api.rs" }
-        holder:
-          type: string
-          description: Opaque identity — by convention a tab name or uuid.
-          example: "tab-7f3a"
-        granted_ms: { type: integer, format: int64 }
-        expires_ms: { type: integer, format: int64 }
-        fence:
+        battery_percent:
+          description: Battery percentage of the workstation, when one is discharging.
+          type:
+          - integer
+          - 'null'
+          format: uint8
+          minimum: 0.0
+        watts:
+          description: Instantaneous total power draw across all tabs, in watts.
+          type:
+          - number
+          - 'null'
+          format: double
+    TabSummary:
+      description: |-
+        One row of `GET /tabs`.
+
+        Declared here rather than borrowed from the daemon's private list structs because two of its fields are compiled out without the `energy` feature; the document must be the same on every build, so it describes the full wire shape.
+      type: object
+      required:
+      - active
+      - connections
+      - dns
+      - id
+      - index
+      - locked
+      - meta
+      - name
+      - net_allow_cidrs
+      - net_allow_domains
+      - net_allow_presets
+      - net_disabled
+      - output_crc
+      - output_len
+      - preview
+      - tx_bytes
+      - tx_denied_bytes
+      - uptime_secs
+      - viewers
+      properties:
+        index:
+          description: Position in the list (the `{key}` index routes take).
           type: integer
-          format: int64
-          description: >
-            Strictly increasing across every grant this host makes, including
-            renewals. A holder presenting an older fence is presenting a claim
-            it has already lost.
-    FleetNode:
-      type: object
-      properties:
+          format: uint
+          minimum: 0.0
         id:
+          description: Stable UUID; survives renames and other tabs opening or closing.
           type: string
-          description: "Unique in the graph: `host:<name>`, `agent:<name>`, `task:<id>`."
-          example: "task:cov:src/api.rs"
-        kind: { type: string, enum: [host, agent, task] }
-        label: { type: string, description: What to draw on it. }
-        status:
+        name:
           type: string
-          description: >
-            Task lifecycle (open/bidding/awarded/done/failed), an agent's
-            reported state, `elsewhere` for an agent with no tab here, or
-            self/peer on a host.
-        uuid:
-          type: string
-          description: For agents, the tab uuid, so a viewer can link to the tab.
-    FleetEdge:
-      type: object
-      properties:
-        from: { type: string }
-        to: { type: string }
-        kind:
-          type: string
-          enum: [runs_on, announced, bid, works_on, home, peer]
-        label: { type: string, description: A bid's cost, where applicable. }
-        leased:
+        cwd:
+          type:
+          - string
+          - 'null'
+        active:
           type: boolean
-          description: >
-            On `works_on`: whether a live lease still backs the award. False
-            means the agent stopped holding the work.
-        expires_in_ms:
+        locked:
+          description: Effective lock state (manual lock or a closed schedule window).
+          type: boolean
+        lock_reason:
+          description: '`manual` or `schedule`, only when locked.'
+          type:
+          - string
+          - 'null'
+        schedule_rule:
+          description: OSM `opening_hours` rule on the tab, if a schedule is set.
+          type:
+          - string
+          - 'null'
+        schedule_tz:
+          description: IANA time zone of the schedule rule.
+          type:
+          - string
+          - 'null'
+        preview:
+          description: Last non-empty line of the cached output buffer.
+          type: string
+        uptime_secs:
+          description: Cumulative active time in seconds.
+          type: number
+          format: double
+        cpu_percent:
+          description: CPU usage percentage, in builds with the energy feature.
+          type:
+          - number
+          - 'null'
+          format: double
+        watts:
+          description: Instantaneous power draw in watts, when measured.
+          type:
+          - number
+          - 'null'
+          format: double
+        agent_state:
+          description: Transient agent indicator (`thinking` / `waiting` / `error`).
+          type:
+          - string
+          - 'null'
+        agent_kind:
+          description: Durable agent kind (`catbus` / `claude` / ...).
+          type:
+          - string
+          - 'null'
+        led:
+          description: 'Per-tab LED: `dead`, `error`, `working`, `unreviewed` or `idle`.'
+          type:
+          - string
+          - 'null'
+        last_used_at:
+          description: Unix milliseconds of the last use.
+          type:
+          - integer
+          - 'null'
+          format: uint64
+          minimum: 0.0
+        agent_session_id:
+          description: Durable agent session UUID.
+          type:
+          - string
+          - 'null'
+        context:
+          description: Free-text context the tab is working on.
+          type:
+          - string
+          - 'null'
+        assignment:
+          description: Structured assignment (`{over?, phase, role}`).
+          anyOf:
+          - $ref: '#/components/schemas/Assignment'
+          - type: 'null'
+        meta:
+          description: Free-form durable labels set with `set-meta`.
+          type: object
+          additionalProperties:
+            type: string
+        badge:
+          description: Short badge text drawn on the tab.
+          type:
+          - string
+          - 'null'
+        viewers:
+          description: Number of connected viewers.
           type: integer
-          format: int64
-          description: "On `works_on`: milliseconds until the lease lapses."
-    BlackboardEntry:
+          format: uint
+          minimum: 0.0
+        net_disabled:
+          description: Whether the tab's network is cut off.
+          type: boolean
+        connections:
+          description: Active outbound connections.
+          type: integer
+          format: uint
+          minimum: 0.0
+        tx_bytes:
+          description: Egress bytes attempted by an allowlist-confined tab.
+          type: integer
+          format: uint64
+          minimum: 0.0
+        tx_denied_bytes:
+          description: Of those, bytes the allowlist dropped.
+          type: integer
+          format: uint64
+          minimum: 0.0
+        net_allow_presets:
+          description: Allowlist presets in force.
+          type: array
+          items:
+            type: string
+        net_allow_domains:
+          description: Allowlist domains in force.
+          type: array
+          items:
+            type: string
+        net_allow_cidrs:
+          description: Allowlist CIDRs in force.
+          type: array
+          items:
+            type: string
+        dns:
+          description: Per-tab resolver DNS log.
+          type: array
+          items:
+            $ref: '#/components/schemas/DnsEntry'
+        resident_memory_bytes:
+          description: Resident memory of the tab's process subtree, in bytes.
+          type:
+          - integer
+          - 'null'
+          format: uint64
+          minimum: 0.0
+        tokens:
+          description: Cumulative agent token usage.
+          anyOf:
+          - $ref: '#/components/schemas/TokenUsage'
+          - type: 'null'
+        output_crc:
+          description: CRC-32 of the tab's current output (matches `X-Output-Crc`).
+          type: integer
+          format: uint32
+          minimum: 0.0
+        output_len:
+          description: Byte length behind `output_crc`.
+          type: integer
+          format: uint64
+          minimum: 0.0
+    Assignment:
+      description: What a tab is assigned to do.
       type: object
-      description: >
-        One shared-log entry. Plain broadcasts (`kind: note`) and contract-net
-        messages share the shape, so the protocol needs no separate transport.
-      required: [ts, msg]
+      required:
+      - phase
+      - role
       properties:
-        ts: { type: integer, format: int64, description: Unix seconds. }
-        msg: { type: string }
+        over:
+          description: A narrowing of the phase, when the phase alone is too coarse — `hotfix` inside `build`.
+          type:
+          - string
+          - 'null'
+        phase:
+          description: 'The band: `scope`, `plan`, `build`, `review`, `verify`, `sweep`, `done`, … Free-form on purpose, because the fleet''s workflow is the operator''s to define and a closed enum here would need a release to add a phase.'
+          type: string
+        role:
+          description: What this tab does inside the phase — `api`, `ui`, `pr`. Matched by `dispatch --to <role>`.
+          type: string
+    DnsEntry:
+      description: One DNS resolver log row inside a [`TabSummary`].
+      type: object
+      required:
+      - allowed
+      - domain
+      - ips
+      properties:
+        domain:
+          type: string
+        allowed:
+          type: boolean
+        ips:
+          type: array
+          items:
+            type: string
+    TokenUsage:
+      description: Cumulative token usage for one tab's catbus-agent session.
+      type: object
+      required:
+      - input
+      - output
+      properties:
+        input:
+          type: integer
+          format: uint64
+          minimum: 0.0
+        output:
+          type: integer
+          format: uint64
+          minimum: 0.0
+    UsageTab:
+      description: |-
+        One tab's resource picture.
+
+        The two optional axes are skipped rather than sent as `null` because their absence is meaningful: a tab with no `/proc` sample has no resident memory to report, and one that has never called a model has no token counts. A caller rendering "—" for a missing sample and 0 for a real zero needs the two to be distinguishable on the wire.
+      type: object
+      required:
+      - connections
+      - cpu_percent
+      - id
+      - name
+      - tx_bytes
+      properties:
         id:
           type: string
-          description: >
-            Stable identity, unique across hosts — this is what makes the log a
-            grow-only set. Absent on entries written before typed notes
-            existed; readers backfill those from a content hash.
-        origin: { type: string, description: Host that wrote it. }
-        from: { type: string, description: Agent that wrote it. }
-        topic: { type: string, description: Channel, for filtering plain notes. }
+        name:
+          type: string
+        resident_memory_bytes:
+          type:
+          - integer
+          - 'null'
+          format: uint64
+          minimum: 0.0
+        tokens:
+          anyOf:
+          - $ref: '#/components/schemas/TokenUsage'
+          - type: 'null'
+        cpu_percent:
+          type: number
+          format: double
+        connections:
+          type: integer
+          format: uint
+          minimum: 0.0
+        tx_bytes:
+          type: integer
+          format: uint64
+          minimum: 0.0
+    Claim:
+      description: One granted lease.
+      type: object
+      required:
+      - expires_ms
+      - fence
+      - granted_ms
+      - holder
+      - key
+      properties:
+        key:
+          type: string
+        holder:
+          description: Whoever asked — by convention a tab name or uuid, but the registry treats it as an opaque identity string.
+          type: string
+        granted_ms:
+          type: integer
+          format: uint64
+          minimum: 0.0
+        expires_ms:
+          type: integer
+          format: uint64
+          minimum: 0.0
+        fence:
+          description: Strictly increasing across every grant this registry makes. A holder presenting an old fence is presenting a claim it has already lost.
+          type: integer
+          format: uint64
+          minimum: 0.0
+    Node:
+      description: One node in the fleet graph.
+      type: object
+      required:
+      - id
+      - kind
+      - label
+      properties:
+        id:
+          description: 'Unique within the graph: `host:<name>`, `agent:<name>`, `task:<id>`.'
+          type: string
+        kind:
+          description: '`host` / `agent` / `task`.'
+          type: string
+        label:
+          description: What to draw on it.
+          type: string
+        status:
+          description: Task lifecycle (`open`/`bidding`/`awarded`/`done`/`failed`) or an agent's reported state. Absent on hosts.
+          type:
+          - string
+          - 'null'
+        uuid:
+          description: For agents, the tab uuid, so a viewer can link to the tab itself.
+          type:
+          - string
+          - 'null'
+    Edge:
+      description: One directed edge.
+      type: object
+      required:
+      - from
+      - kind
+      - to
+      properties:
+        from:
+          type: string
+        to:
+          type: string
         kind:
           type: string
-          enum: [note, announce, bid, award, done]
-          default: note
-        task: { type: string, description: Task this entry concerns. }
-        cost:
-          type: integer
-          format: int64
-          description: A bid's asking price, lower wins. Integer so a NaN can't make the winner depend on comparison order.
-        to: { type: string, description: An award's winner. }
-        ok: { type: boolean, description: Whether a `done` reports success. }
-    Tab:
+        label:
+          type:
+          - string
+          - 'null'
+        leased:
+          description: 'On `works_on`: whether a live lease backs the award. False means the agent claimed the work and then stopped holding it.'
+          type:
+          - boolean
+          - 'null'
+        expires_in_ms:
+          description: 'On `works_on`: milliseconds until the lease lapses.'
+          type:
+          - integer
+          - 'null'
+          format: uint64
+          minimum: 0.0
+    Note:
+      description: |-
+        One shared-blackboard entry.
+
+        Persisted as one JSON line in `<state>/tab-atelier/blackboard.jsonl` — an append-only log every tab reads.
       type: object
+      required:
+      - msg
+      - ts
       properties:
-        id: { type: string, format: uuid }
-        index: { type: integer }
-        name: { type: string }
-        cwd: { type: [string, "null"] }
-        active: { type: boolean }
-        locked: { type: boolean }
-        lock_reason: { type: [string, "null"], enum: [manual, schedule, null] }
-        agent_state: { type: [string, "null"], enum: [thinking, waiting, error, null] }
-        agent_kind: { type: [string, "null"] }
-        led: { type: [string, "null"], enum: [dead, error, working, unreviewed, idle, null], description: "Fully-derived per-tab agent LED matching the desktop tab-strip dot; omitted when no dot should show" }
-        last_used_at: { type: [integer, "null"], description: "Unix-millis of the last time this tab was used (input / activate / viewer open). Clients sort by this descending for a most-recently-used list. Omitted for never-used tabs" }
-        context: { type: [string, "null"] }
-        viewers: { type: integer, description: WS viewers currently watching this tab }
-        output_crc: { type: integer, description: "CRC-32 of the tab's current output — same value /output returns as X-Output-Crc. Poll this to learn which tabs moved in one request, and fetch /output only where it differs" }
-        output_len: { type: integer, description: "Byte length behind output_crc; pairs with it for the conditional /output?since=&crc= form" }
-        watts: { type: [number, "null"] }
+        ts:
+          description: Unix seconds when posted.
+          type: integer
+          format: uint64
+          minimum: 0.0
+        from:
+          description: Who posted it (a tab name), if given.
+          type:
+          - string
+          - 'null'
+        topic:
+          description: Optional channel so readers can filter (`--topic`).
+          type:
+          - string
+          - 'null'
+        msg:
+          type: string
+        id:
+          description: |-
+            Stable identity, unique across hosts. This is what makes the log a grow-only set: merging two blackboards is a union keyed by `id`, which is idempotent, commutative and associative — so hosts converge without agreeing on anything (Shapiro et al., CRDTs, 2011).
+
+            Empty on entries written before typed notes existed; [`parse_notes`] backfills those from a content hash, so old lines still de-duplicate.
+          type: string
+        origin:
+          description: Which host wrote it, for display and for gossip accounting.
+          type:
+          - string
+          - 'null'
+        kind:
+          description: What kind of entry this is. Plain notes stay `note`, so every existing line keeps its meaning.
+          allOf:
+          - $ref: '#/components/schemas/NoteKind'
+        task:
+          description: The task this entry concerns (`announce`/`bid`/`award`/`done`).
+          type:
+          - string
+          - 'null'
+        cost:
+          description: |-
+            A bid's asking price — lower wins. Units are the fleet's business; what matters is that they compare.
+
+            An integer on purpose: a NaN loose in a bid ordering would make the winner depend on comparison order, which is precisely the kind of non-determinism a convergent fold must not have.
+          type:
+          - integer
+          - 'null'
+          format: int64
+        to:
+          description: An award's winner.
+          type:
+          - string
+          - 'null'
+        ok:
+          description: Whether a `done` reports success. `None` on other kinds.
+          type:
+          - boolean
+          - 'null'
+    NoteKind:
+      description: |-
+        The contract-net message types (Smith, 1980), carried on the blackboard rather than on a new transport: announce a task, bid for it, award it, report completion.
+
+        Keeping them as entries on the existing append-only log means the whole protocol inherits the log's properties for free — durable, readable by every tab, and mergeable across hosts.
+      oneOf:
+      - description: A plain broadcast — what `note` has always written.
+        type: string
+        enum:
+        - note
+      - description: Work that wants doing.
+        type: string
+        enum:
+        - announce
+      - description: '"I could take that, at this cost."'
+        type: string
+        enum:
+        - bid
+      - description: '"It is yours."'
+        type: string
+        enum:
+        - award
+      - description: '"Finished" (or "failed", per `ok`) — the explicit termination signal that silence-polling can only guess at.'
+        type: string
+        enum:
+        - done
+    Decision:
+      description: |-
+        One decision, as the interface reads it.
+
+        Every field but `id` is optional: the interface feature-detects each one and renders what is there, so a decision written by hand with just a title is a decision, not a parse error.
+      type: object
+      required:
+      - id
+      properties:
+        id:
+          description: Stable handle. Also what `/decisions/<id>/<verb>` addresses.
+          type: string
+        project:
+          description: Free-form project name, used to group the board.
+          type:
+          - string
+          - 'null'
+        state:
+          description: One of the `STATE_*` values. Defaults to `open` when a line omits it.
+          default: open
+          type: string
+        title:
+          description: The bold line on the card.
+          type:
+          - string
+          - 'null'
+        verdict:
+          description: The ruling, once there is one.
+          type:
+          - string
+          - 'null'
+        summary:
+          description: Two or three lines under the title.
+          type:
+          - string
+          - 'null'
+        detail:
+          description: The long form, behind the `(+)` toggle.
+          type:
+          - string
+          - 'null'
+        whyGated:
+          description: Why the decision reached a person at all.
+          type:
+          - string
+          - 'null'
+        reco:
+          description: The recommendation.
+          type:
+          - string
+          - 'null'
+        effort:
+          description: How much work the decision implies.
+          type:
+          - string
+          - 'null'
+        files:
+          description: 'Files the card links: outbox paths the Kiosk can serve, or code refs.'
+          type: array
+          items:
+            type: string
+    FileEntry:
+      description: |-
+        One file in the tree.
+
+        A type rather than a `serde_json::Value`, which is what this was: the shape is fixed, so building it as an untyped map meant the sort below had to treat a missing `path` as `""` and the response could not be documented.
+      type: object
+      required:
+      - mtime
+      - name
+      - path
+      - size
+      properties:
+        name:
+          description: The basename, already sanitised.
+          type: string
+        path:
+          description: Relative to the listing's `dir`, so a download resolves it against `<dir>/<path>` and cannot climb out.
+          type: string
+        size:
+          description: Bytes.
+          type: integer
+          format: uint64
+          minimum: 0.0
+        mtime:
+          description: Unix seconds of the last modification.
+          type: integer
+          format: uint64
+          minimum: 0.0
+servers:
+- url: http://127.0.0.1:7474
+  description: Local daemon
+- url: https://{host}:7474
+  description: Remote daemon reached through its relay
+tags:
+- name: tabs
+  description: Tabs and their properties
+- name: tokens
+  description: Bearer and share tokens
+- name: logs
+  description: Daemon log tail
+- name: relay
+  description: Relay to a remote daemon
+- name: fleet
+  description: Fleet graph
+- name: claims
+  description: Exclusive resource claims
+- name: blackboard
+  description: Shared team board
+- name: decisions
+  description: Decision journal
+- name: env
+  description: Environment variables
+- name: catbus
+  description: Agent chat session
+- name: files
+  description: Files and outbox transfers
+security:
+- bearerAuth: []
+- shareToken: []

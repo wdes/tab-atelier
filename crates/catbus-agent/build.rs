@@ -19,4 +19,6 @@ fn main() {
     // name a file that does not exist here — and cargo ignores a watch on a
     // missing path in silence, freezing the hash at whatever the first build saw.
     emit_build_hash("../../.git/logs/HEAD");
+    // The agent package ships the same daemon API reference as the app packages.
+    install_openapi_doc("../../assets/openapi.yaml", "../../dist/openapi");
 }

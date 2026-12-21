@@ -402,7 +402,7 @@ assets = [
     ["LICENSE", "/usr/share/doc/tab-atelier/", "644"],
     # OpenAPI 3.1 spec for the local HTTP API (also served live at
     # GET /openapi.yaml). Point Swagger UI / codegen at it.
-    ["assets/openapi.yaml", "/usr/share/doc/tab-atelier/", "644"],
+    ["dist/openapi/tab-atelier-*-openapi.yml", "/usr/share/doc/tab-atelier/", "644"],
     # The fleet handbook. `self-organization.md` is the model (leases, contract
     # net, gossip, and why not Raft); `fleet-playbook.md` is the operational
     # side, written to be handed to an agent. Shipped because an agent on a
@@ -471,7 +471,7 @@ assets = [
     ["README.md", "/usr/share/doc/tab-atelier-headless/", "644"],
     ["LICENSE", "/usr/share/doc/tab-atelier-headless/", "644"],
     # OpenAPI 3.1 spec (also served live at GET /openapi.yaml).
-    ["assets/openapi.yaml", "/usr/share/doc/tab-atelier-headless/", "644"],
+    ["dist/openapi/tab-atelier-*-openapi.yml", "/usr/share/doc/tab-atelier-headless/", "644"],
     # The fleet handbook. `self-organization.md` is the model (leases, contract
     # net, gossip, and why not Raft); `fleet-playbook.md` is the operational
     # side, written to be handed to an agent. Shipped because an agent on a

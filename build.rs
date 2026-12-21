@@ -17,4 +17,7 @@ fn main() {
     // `.git/logs/HEAD` from the repository root, which is also this package's
     // root: cargo resolves the path against the package, not the build script.
     emit_build_hash(".git/logs/HEAD");
+    // Stage the generated OpenAPI document under its versioned name for the
+    // package's asset glob.
+    install_openapi_doc("assets/openapi.yaml", "dist/openapi");
 }

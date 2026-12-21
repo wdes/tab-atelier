@@ -18,6 +18,8 @@
 use rocket::http::Method;
 use rocket_okapi::handlers::OpenApiHandler;
 use rocket_okapi::okapi;
+use schemars::JsonSchema;
+use serde_json::{Map, Value, json};
 
 /// The document, and the routes that serve it.
 ///
@@ -213,6 +215,546 @@ fn normalise(path: &str) -> String {
         }
     }
     out
+}
+
+// --- Framework-neutral documents ----------------------------------------------
+//
+// The okapi derivation above reads the document off Rocket routes. A server
+// that keeps its own listener has no Rocket routes to read, but it answers the
+// same kind of HTTP surface and needs a document that cannot drift from it
+// either. A [`Route`] declares one operation: the method, the path, the request
+// and response types through `schemars`, and the prose. [`document`] assembles
+// the declarations into the same `okapi` document type the Rocket servers serve,
+// and [`yaml`] renders it for the packaged docs.
+
+/// The `info` block and server-level conventions of a generated document.
+#[derive(Debug, Clone)]
+pub struct SpecInfo {
+    /// Document title.
+    pub title: &'static str,
+    /// A sentence or two shown under the title.
+    pub description: &'static str,
+    /// Version reported as `info.version`.
+    pub version: String,
+    /// License name and URL.
+    pub license: (&'static str, &'static str),
+    /// Server URLs with a short description each.
+    pub servers: Vec<(&'static str, &'static str)>,
+    /// Tags in display order, with a description each.
+    pub tags: Vec<(&'static str, &'static str)>,
+    /// Schemes every operation requires unless it overrides them.
+    pub security: Vec<&'static str>,
+}
+
+/// How a schema is produced when the document is assembled.
+#[derive(Clone)]
+enum SchemaSpec {
+    /// Derived from a Rust type through `schemars` at assembly time.
+    Derived(fn(&mut Schemas) -> Value),
+    /// A raw JSON Schema value for a shape that is not one Rust type.
+    Raw(Value),
+}
+
+impl SchemaSpec {
+    fn resolve(&self, schemas: &mut Schemas) -> Value {
+        match self {
+            Self::Derived(f) => f(schemas),
+            Self::Raw(value) => value.clone(),
+        }
+    }
+}
+
+/// One response an operation may give: a status, what it means, and the body
+/// when it has one.
+#[derive(Clone)]
+struct ResponseSpec {
+    status: u16,
+    description: &'static str,
+    content: Option<(String, SchemaSpec)>,
+}
+
+/// One documented operation on a server that declares its own routes.
+///
+/// Built with the consuming methods below; the order they are called in does
+/// not matter. Path parameters are added automatically for every `{name}` in
+/// the path, using the standard descriptions in this module.
+#[derive(Clone)]
+pub struct Route {
+    method: &'static str,
+    path: &'static str,
+    tag: &'static str,
+    summary: &'static str,
+    description: Option<&'static str>,
+    security: Option<Vec<&'static str>>,
+    request: Option<(bool, String, SchemaSpec, Option<&'static str>)>,
+    responses: Vec<ResponseSpec>,
+    parameters: Vec<Value>,
+}
+
+impl Route {
+    /// A `GET` operation.
+    #[must_use]
+    pub const fn get(path: &'static str, tag: &'static str, summary: &'static str) -> Self {
+        Self::new("get", path, tag, summary)
+    }
+
+    /// A `POST` operation.
+    #[must_use]
+    pub const fn post(path: &'static str, tag: &'static str, summary: &'static str) -> Self {
+        Self::new("post", path, tag, summary)
+    }
+
+    /// A `DELETE` operation.
+    #[must_use]
+    pub const fn delete(path: &'static str, tag: &'static str, summary: &'static str) -> Self {
+        Self::new("delete", path, tag, summary)
+    }
+
+    const fn new(method: &'static str, path: &'static str, tag: &'static str, summary: &'static str) -> Self {
+        Self {
+            method,
+            path,
+            tag,
+            summary,
+            description: None,
+            security: None,
+            request: None,
+            responses: Vec::new(),
+            parameters: Vec::new(),
+        }
+    }
+
+    /// The longer explanation shown in the rendered document.
+    #[must_use]
+    pub const fn description(mut self, text: &'static str) -> Self {
+        self.description = Some(text);
+        self
+    }
+
+    /// Require the bearer token only: the route is not reachable with a share
+    /// token, so the document says so instead of inheriting the global pair.
+    #[must_use]
+    pub fn bearer_only(mut self) -> Self {
+        self.security = Some(vec!["bearerAuth"]);
+        self
+    }
+
+    /// A required JSON request body of type `T`.
+    #[must_use]
+    pub fn body<T: JsonSchema>(self, description: &'static str) -> Self {
+        self.request_body(true, "application/json", schema_fn::<T>, Some(description))
+    }
+
+    /// An optional JSON request body of type `T`.
+    #[must_use]
+    pub fn optional_body<T: JsonSchema>(self, description: &'static str) -> Self {
+        self.request_body(false, "application/json", schema_fn::<T>, Some(description))
+    }
+
+    /// A required request body with an explicit media type and JSON Schema.
+    #[must_use]
+    pub fn raw_body(mut self, media: &str, schema: Value, description: &'static str) -> Self {
+        self.request = Some((true, media.to_owned(), SchemaSpec::Raw(schema), Some(description)));
+        self
+    }
+
+    /// A `200` response whose JSON body is `T`.
+    #[must_use]
+    pub fn ok<T: JsonSchema>(self, description: &'static str) -> Self {
+        self.json::<T>(200, description)
+    }
+
+    /// A JSON response of type `T` with an explicit status.
+    #[must_use]
+    pub fn json<T: JsonSchema>(mut self, status: u16, description: &'static str) -> Self {
+        self.responses.push(ResponseSpec {
+            status,
+            description,
+            content: Some(("application/json".to_owned(), SchemaSpec::Derived(schema_fn::<T>))),
+        });
+        self
+    }
+
+    /// A response with a status and description but no schema.
+    #[must_use]
+    pub fn described(mut self, status: u16, description: &'static str) -> Self {
+        self.responses.push(ResponseSpec {
+            status,
+            description,
+            content: None,
+        });
+        self
+    }
+
+    /// A text response in `media` (for example `text/plain` or `text/html`).
+    #[must_use]
+    pub fn text(mut self, status: u16, media: &'static str, description: &'static str) -> Self {
+        self.responses.push(ResponseSpec {
+            status,
+            description,
+            content: Some((media.to_owned(), SchemaSpec::Raw(json!({ "type": "string" })))),
+        });
+        self
+    }
+
+    /// A binary download (`application/octet-stream`).
+    #[must_use]
+    pub fn binary(mut self, status: u16, description: &'static str) -> Self {
+        self.responses.push(ResponseSpec {
+            status,
+            description,
+            content: Some((
+                "application/octet-stream".to_owned(),
+                SchemaSpec::Raw(json!({ "type": "string", "format": "binary" })),
+            )),
+        });
+        self
+    }
+
+    /// The shared `401` response: a missing or unknown credential.
+    #[must_use]
+    pub fn unauthorized(mut self) -> Self {
+        self.responses.push(ResponseSpec {
+            status: 401,
+            description: "Missing or invalid credential.",
+            content: None,
+        });
+        self
+    }
+
+    /// The shared `403` response: a credential that cannot reach this route.
+    #[must_use]
+    pub fn forbidden(mut self) -> Self {
+        self.responses.push(ResponseSpec {
+            status: 403,
+            description: "The credential is valid but not allowed here.",
+            content: None,
+        });
+        self
+    }
+
+    /// An integer query parameter.
+    #[must_use]
+    pub fn query_int(self, name: &'static str, description: &'static str) -> Self {
+        self.query(name, &json!({ "type": "integer" }), description)
+    }
+
+    /// A string query parameter.
+    #[must_use]
+    pub fn query_str(self, name: &'static str, description: &'static str) -> Self {
+        self.query(name, &json!({ "type": "string" }), description)
+    }
+
+    /// A boolean query parameter.
+    #[must_use]
+    pub fn query_bool(self, name: &'static str, description: &'static str) -> Self {
+        self.query(name, &json!({ "type": "boolean" }), description)
+    }
+
+    /// A query parameter with an explicit JSON Schema.
+    #[must_use]
+    pub fn query(mut self, name: &'static str, schema: &Value, description: &'static str) -> Self {
+        self.parameters.push(json!({
+            "name": name,
+            "in": "query",
+            "required": false,
+            "description": description,
+            "schema": schema,
+        }));
+        self
+    }
+
+    /// Override the generated parameter for a path placeholder.
+    #[must_use]
+    pub fn param(mut self, name: &'static str, schema: &Value, description: &'static str) -> Self {
+        self.parameters
+            .retain(|p| p.get("name").and_then(Value::as_str) != Some(name));
+        self.parameters.push(json!({
+            "name": name,
+            "in": "path",
+            "required": true,
+            "description": description,
+            "schema": schema,
+        }));
+        self
+    }
+
+    fn request_body(
+        mut self,
+        required: bool,
+        media: &str,
+        schema: fn(&mut Schemas) -> Value,
+        description: Option<&'static str>,
+    ) -> Self {
+        self.request = Some((required, media.to_owned(), SchemaSpec::Derived(schema), description));
+        self
+    }
+
+    fn operation(&self, schemas: &mut Schemas) -> Value {
+        let mut op = Map::new();
+        op.insert("tags".into(), json!([self.tag]));
+        op.insert("summary".into(), json!(self.summary));
+        op.insert("operationId".into(), json!(self.operation_id()));
+        if let Some(text) = self.description {
+            op.insert("description".into(), json!(text));
+        }
+        if let Some(schemes) = &self.security {
+            let list: Vec<Value> = schemes.iter().map(|s| requirement(s)).collect();
+            op.insert("security".into(), Value::Array(list));
+        }
+        let mut parameters = self.parameters.clone();
+        for name in path_params(self.path) {
+            if !parameters
+                .iter()
+                .any(|p| p.get("name").and_then(Value::as_str) == Some(name))
+            {
+                parameters.push(standard_param(name));
+            }
+        }
+        if !parameters.is_empty() {
+            op.insert("parameters".into(), Value::Array(parameters));
+        }
+        if let Some((required, media, schema, description)) = &self.request {
+            let mut media_type = Map::new();
+            media_type.insert("schema".into(), schema.resolve(schemas));
+            if let Some(text) = description {
+                media_type.insert("description".into(), json!(text));
+            }
+            let mut content = Map::new();
+            content.insert(media.clone(), Value::Object(media_type));
+            op.insert(
+                "requestBody".into(),
+                json!({ "required": required, "content": Value::Object(content) }),
+            );
+        }
+        let mut responses = Map::new();
+        for response in &self.responses {
+            let mut body = Map::new();
+            body.insert("description".into(), json!(response.description));
+            if let Some((media, schema)) = &response.content {
+                let mut content = Map::new();
+                content.insert(media.clone(), json!({ "schema": schema.resolve(schemas) }));
+                body.insert("content".into(), Value::Object(content));
+            }
+            responses.insert(response.status.to_string(), Value::Object(body));
+        }
+        op.insert("responses".into(), Value::Object(responses));
+        Value::Object(op)
+    }
+
+    fn operation_id(&self) -> String {
+        let mut id = self.method.to_ascii_lowercase();
+        let mut any = false;
+        for segment in self.path.split('/').filter(|s| !s.is_empty()) {
+            any = true;
+            id.push('_');
+            if let Some(name) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                id.push_str("by_");
+                id.push_str(name);
+            } else {
+                id.push_str(&segment.replace('-', "_"));
+            }
+        }
+        if !any {
+            id.push_str("_root");
+        }
+        id
+    }
+}
+
+/// A security requirement naming one scheme with no scopes.
+fn requirement(scheme: &str) -> Value {
+    let mut map = Map::new();
+    map.insert(scheme.to_owned(), Value::Array(Vec::new()));
+    Value::Object(map)
+}
+
+/// Assemble the document from its declaration.
+///
+/// # Panics
+///
+/// If the assembled document does not deserialize into the shared `okapi`
+/// type, which is a bug in this builder rather than in a caller.
+#[must_use]
+pub fn document(info: &SpecInfo, routes: &[Route]) -> okapi::openapi3::OpenApi {
+    serde_json::from_value(document_value(info, routes)).expect("a generated OpenAPI document is valid")
+}
+
+/// The assembled document as a JSON value, before it is narrowed to the
+/// `okapi` type.
+///
+/// `yaml` serializes this rather than the `okapi` document: the shared
+/// `Responses` type flattens both its status map and its extension map, so a
+/// round trip through it writes every response twice. The value has no such
+/// duplication, and the `okapi` type stays the exchange type for the Rocket
+/// servers that already speak it.
+fn document_value(info: &SpecInfo, routes: &[Route]) -> Value {
+    let mut schemas = Schemas { components: Map::new() };
+    let mut paths = Map::new();
+    for route in routes {
+        let operation = route.operation(&mut schemas);
+        let entry = paths
+            .entry(route.path.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(object) = entry.as_object_mut() {
+            object.insert(route.method.to_ascii_lowercase(), operation);
+        }
+    }
+    let mut doc = json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": info.title,
+            "description": info.description,
+            "version": info.version,
+            "license": { "name": info.license.0, "url": info.license.1 },
+        },
+        "paths": Value::Object(paths),
+        "components": {
+            "securitySchemes": {
+                "bearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "The daemon's bearer token, from its state directory.",
+                },
+                "shareToken": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "A per-tab share token; it reaches only the read routes of that tab.",
+                },
+            },
+            "responses": {
+                "Unauthorized": { "description": "Missing or invalid credential." },
+                "Forbidden": { "description": "The credential is valid but not allowed here." },
+            },
+            "schemas": Value::Object(schemas.components),
+        },
+    });
+    if let Some(object) = doc.as_object_mut() {
+        if !info.servers.is_empty() {
+            let servers: Vec<Value> = info
+                .servers
+                .iter()
+                .map(|(url, description)| json!({ "url": url, "description": description }))
+                .collect();
+            object.insert("servers".into(), Value::Array(servers));
+        }
+        if !info.tags.is_empty() {
+            let tags: Vec<Value> = info
+                .tags
+                .iter()
+                .map(|(name, description)| json!({ "name": name, "description": description }))
+                .collect();
+            object.insert("tags".into(), Value::Array(tags));
+        }
+        if !info.security.is_empty() {
+            let security: Vec<Value> = info.security.iter().map(|s| requirement(s)).collect();
+            object.insert("security".into(), Value::Array(security));
+        }
+    }
+    doc
+}
+
+/// Render a document as YAML, the form the packaged docs use.
+///
+/// # Panics
+///
+/// If the document cannot be serialised, which cannot happen for one
+/// [`document_value`] produced.
+#[must_use]
+pub fn yaml(info: &SpecInfo, routes: &[Route]) -> String {
+    serde_yaml::to_string(&document_value(info, routes)).expect("the generated OpenAPI document serialises")
+}
+
+/// Collects the definitions of every derived schema so refs resolve against one
+/// `components/schemas` map.
+struct Schemas {
+    components: Map<String, Value>,
+}
+
+impl Schemas {
+    fn derive<T: JsonSchema>(&mut self) -> Value {
+        let root = schemars::schema_for!(T);
+        let mut value = serde_json::to_value(&root.schema).unwrap_or(Value::Null);
+        if let Ok(Value::Object(definitions)) = serde_json::to_value(&root.definitions) {
+            for (name, mut schema) in definitions {
+                rewrite_refs(&mut schema);
+                self.components.entry(name).or_insert(schema);
+            }
+        }
+        rewrite_refs(&mut value);
+        if let Some(object) = value.as_object_mut() {
+            object.remove("$schema");
+            object.remove("title");
+        }
+        value
+    }
+}
+
+fn schema_fn<T: JsonSchema>(schemas: &mut Schemas) -> Value {
+    schemas.derive::<T>()
+}
+
+/// Point a `schemars` reference at the shared components map.
+fn rewrite_refs(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(reference)) = map.get_mut("$ref")
+                && let Some(name) = reference.strip_prefix("#/definitions/")
+            {
+                *reference = format!("#/components/schemas/{name}");
+            }
+            for child in map.values_mut() {
+                rewrite_refs(child);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                rewrite_refs(child);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn path_params(path: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = path;
+    while let Some(start) = rest.find('{') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else { break };
+        names.push(&after[..end]);
+        rest = &after[end + 1..];
+    }
+    names
+}
+
+fn standard_param(name: &str) -> Value {
+    let (schema, description) = match name {
+        "idx" => (
+            json!({ "type": "integer", "minimum": 0 }),
+            "Zero-based index of the tab in `GET /tabs`. Indices shift as tabs open and close; prefer the UUID path when you can remember one.",
+        ),
+        "id" => (
+            json!({ "type": "string", "format": "uuid" }),
+            "Stable per-tab UUID; it survives renames and other tabs opening or closing.",
+        ),
+        "key" => (
+            json!({ "type": "string" }),
+            "Tab selector: either a numeric index or a UUID.",
+        ),
+        "name" => (
+            json!({ "type": "string" }),
+            "A file name inside the tab's directory; path separators are refused.",
+        ),
+        _ => (json!({ "type": "string" }), ""),
+    };
+    json!({
+        "name": name,
+        "in": "path",
+        "required": true,
+        "description": description,
+        "schema": schema,
+    })
 }
 
 #[cfg(test)]

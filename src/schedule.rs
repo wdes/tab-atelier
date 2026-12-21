@@ -31,6 +31,8 @@ use std::str::FromStr;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
+use tab_atelier_api::schemars;
+use tab_atelier_api::schemars::JsonSchema;
 
 thread_local! {
     /// Per-thread cache of parsed `opening_hours` rules, keyed by the
@@ -58,7 +60,7 @@ struct Verdict {
 /// Persisted per-tab schedule. Both fields are required; an empty
 /// rule string is rejected at construction so we never see one in the
 /// snapshot path.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct TabSchedule {
     /// OSM `opening_hours` rule. Validated at parse time.
     pub rule: String,

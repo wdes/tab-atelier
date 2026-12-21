@@ -28,9 +28,11 @@
 //! the renderer has to infer.
 
 use serde::{Deserialize, Serialize};
+use tab_atelier_api::schemars;
+use tab_atelier_api::schemars::JsonSchema;
 
 /// One node in the fleet graph.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Node {
     /// Unique within the graph: `host:<name>`, `agent:<name>`, `task:<id>`.
     pub id: String,
@@ -48,7 +50,7 @@ pub struct Node {
 }
 
 /// One directed edge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Edge {
     pub from: String,
     pub to: String,
@@ -65,7 +67,7 @@ pub struct Edge {
 }
 
 /// Nodes + edges, ready to render.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Graph {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,

@@ -152,3 +152,67 @@ fn the_local_build_script_builds_both() {
         "scripts/package-deb.sh must build the agent package too"
     );
 }
+
+#[test]
+fn every_package_ships_the_versioned_openapi_doc() {
+    // The generated document is staged under `tab-atelier-<hash>-<date>-openapi.yml`
+    // by the build scripts and installed by the four packages' docs, never under
+    // the fixed `openapi.yaml` name.
+    let root = read(ROOT);
+    let agent = read(AGENT);
+    let kiosk = read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/crates/tab-atelier-kiosk/Cargo.toml"
+    ));
+    let glob = "dist/openapi/tab-atelier-*-openapi.yml";
+    assert_eq!(
+        root.matches(glob).count(),
+        2,
+        "both app packages (gui and headless) must ship the versioned OpenAPI doc"
+    );
+    assert!(
+        root.contains(&format!("[\"{glob}\", \"/usr/share/doc/tab-atelier/\", \"644\"]")),
+        "the gui package does not ship the versioned OpenAPI doc"
+    );
+    assert!(
+        root.contains(&format!(
+            "[\"{glob}\", \"/usr/share/doc/tab-atelier-headless/\", \"644\"]"
+        )),
+        "the headless package does not ship the versioned OpenAPI doc"
+    );
+    for (name, manifest, dir) in [
+        ("catbus-agent", &agent, "/usr/share/doc/catbus-agent/"),
+        ("tab-atelier-kiosk", &kiosk, "/usr/share/doc/tab-atelier-kiosk/"),
+    ] {
+        assert!(
+            manifest.contains(&format!("[\"../../{glob}\", \"{dir}\", \"644\"]")),
+            "{name} does not ship the versioned OpenAPI doc"
+        );
+    }
+    assert!(
+        !root.contains("assets/openapi.yaml") && !agent.contains("assets/openapi.yaml"),
+        "a manifest still ships the old fixed openapi.yaml name"
+    );
+    let docs = read(DOCS_LIST);
+    assert!(
+        !docs.contains("openapi.yaml"),
+        "docs.list still lists the fixed openapi.yaml; the versioned doc is staged by the build"
+    );
+    for pkgbuild in ["packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.git"] {
+        let body = read(&format!("{}/{pkgbuild}", env!("CARGO_MANIFEST_DIR")));
+        assert!(
+            body.contains("dist/openapi/tab-atelier-*-openapi.yml"),
+            "{pkgbuild} does not install the versioned OpenAPI doc for catbus-agent"
+        );
+    }
+    let installer = read(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/install-docs.sh"));
+    assert!(
+        installer.contains("dist/openapi/tab-atelier-") && installer.contains("-openapi.yml"),
+        "install-docs.sh does not install the versioned OpenAPI doc"
+    );
+    let staging = read(concat!(env!("CARGO_MANIFEST_DIR"), "/build-identity.rs"));
+    assert!(
+        staging.contains("tab-atelier-{}-{}-openapi.yml"),
+        "the build scripts do not stage the versioned OpenAPI doc"
+    );
+}

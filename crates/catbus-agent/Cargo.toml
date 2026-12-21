@@ -41,6 +41,9 @@ assets = [
     ["../../docs/catbus-cache.md", "/usr/share/doc/catbus-agent/", "644"],
     ["../../docs/catbus-headless.md", "/usr/share/doc/catbus-agent/", "644"],
     ["examples/tools.json", "/usr/share/doc/catbus-agent/", "644"],
+    # The daemon API reference, under the versioned build name (staged by
+    # build.rs from the generated document).
+    ["../../dist/openapi/tab-atelier-*-openapi.yml", "/usr/share/doc/catbus-agent/", "644"],
 ]
 
 [lints.rust]

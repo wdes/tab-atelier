@@ -76,7 +76,7 @@ Always pass `-p` — a bare `cargo deb` in this workspace can package the wrong 
 | `/usr/share/icons/hicolor/{16,24,32,48,64,128,256}x…/apps/tab-atelier.png` | `0644` | Rasterized PNG icon fallbacks (KDE/Plasma often won't render an SVG-only app icon) |
 | `/usr/share/tab-atelier/pets/` | `0644` | Screen-mate pet sprite sheets (`*.png`) + animations (`*.xml`) |
 | `/usr/share/tab-atelier/pi-extension.js` | `0644` | The pi bridge the `tab-atelier pi` launcher passes with `--extension` (status hooks + gateway routing; see [docs/pi.md](docs/pi.md)) |
-| `/usr/share/doc/tab-atelier/` | `0644` | `README.md`, `LICENSE`, `copyright`, `openapi.yaml` |
+| `/usr/share/doc/tab-atelier/` | `0644` | `README.md`, `LICENSE`, `copyright`, the docs in `packaging/docs.list`, and the generated `tab-atelier-<hash>-<date>-openapi.yml` |
 
 ### `catbus-agent` package
 
@@ -265,7 +265,7 @@ Bind addresses for both listeners are configurable in preferences (`api_addr`, `
 
 Auth errors are content-negotiated: a browser (`Accept: text/html`) opening a revoked share link gets a self-contained 401 page (inline CSS + SVG, no external resources); everything else gets `{"error":…}` JSON.
 
-An **OpenAPI 3.1 spec** describes the API: served live (public, no token) at `GET /openapi.yaml` and shipped in the `.deb` at `/usr/share/doc/tab-atelier{,-headless}/openapi.yaml` — point Swagger UI / `openapi-generator` at it.
+An **OpenAPI 3.1 spec** describes the API: it is generated from the daemon's route declarations (`src/api/spec.rs`, schemas derived from the handler types with `schemars`) through the generator in `crates/tab-atelier-api`, never written as YAML by hand. It is served live (public, no token) at `GET /openapi.yaml`, and the package builds ship it under the versioned build name `tab-atelier-<hash>-<date>-openapi.yml` in the docs of `tab-atelier`, `tab-atelier-headless`, `catbus-agent` and `tab-atelier-kiosk` — point Swagger UI / `openapi-generator` at it. The committed `assets/openapi.yaml` is only the rendered snapshot checked by the tests; after changing a route, regenerate it with `UPDATE_OPENAPI=1 cargo test openapi_yaml_is_the_generated_document`.
 
 ### Token CLI
 

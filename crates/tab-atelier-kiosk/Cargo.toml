@@ -81,6 +81,9 @@ assets = [
     ["assets/*.html", "/usr/share/tab-atelier-kiosk/web/", "644"],
     ["assets/*.css", "/usr/share/tab-atelier-kiosk/web/", "644"],
     ["assets/*.js", "/usr/share/tab-atelier-kiosk/web/", "644"],
+    # The daemon API reference, under the versioned build name (staged by
+    # build.rs from the generated document).
+    ["../../dist/openapi/tab-atelier-*-openapi.yml", "/usr/share/doc/tab-atelier-kiosk/", "644"],
 ]
 maintainer-scripts = "debian/"
 systemd-units = { unit-name = "tab-atelier-kiosk", enable = true, start = true }

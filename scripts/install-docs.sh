@@ -36,4 +36,20 @@ while IFS= read -r line; do
     count=$((count + 1))
 done < "$list"
 
+# The generated OpenAPI document is not in docs.list because its name carries
+# the build's commit and date (`tab-atelier-<hash>-<date>-openapi.yml`). The
+# package's build script stages it into dist/openapi; exactly one file must be
+# there, or the package would ship a stale or duplicated reference.
+shopt -s nullglob
+openapi=("$root/dist/openapi/tab-atelier-"*-openapi.yml)
+if [ ${#openapi[@]} -eq 0 ]; then
+    echo "$0: no versioned OpenAPI document in $root/dist/openapi (run a build first)" >&2
+    exit 1
+elif [ ${#openapi[@]} -gt 1 ]; then
+    echo "$0: several versioned OpenAPI documents in $root/dist/openapi" >&2
+    exit 1
+fi
+install -Dm644 "${openapi[0]}" "$dest/$(basename "${openapi[0]}")"
+count=$((count + 1))
+
 echo "$0: installed $count doc(s) into $dest"
