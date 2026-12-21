@@ -60,6 +60,7 @@ fn scratch_dir(name: &str) -> PathBuf {
 /// A config with the journal and remotes under `state`.
 fn test_config(state: &Path, token: Option<&str>) -> Config {
     Config {
+        link_secret: "test-link-secret".to_owned(),
         bind: "127.0.0.1:0".parse().expect("a valid bind address"),
         journal: Journal {
             path: state.join("decisions.jsonl"),
@@ -334,6 +335,11 @@ async fn the_board_is_read_and_ruled_through_http() {
         "<!DOCTYPE html><html><body><h1>Page</h1><p>texte</p></body></html>",
     )
     .expect("write html");
+    fs::write(
+        dir.join("outbox/change.diff"),
+        "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n",
+    )
+    .expect("write diff");
     let addr = spawn_kiosk_with(test_config(&dir, Some("t"))).await;
     let auth = ("authorization", "Bearer t");
 
@@ -389,8 +395,58 @@ async fn the_board_is_read_and_ruled_through_http() {
     assert!(viewed_body.contains("/decisions/file?path="));
     assert!(viewed_body.contains("&amp;download=1"));
     assert!(viewed_body.contains("/decisions/pdf?path="));
-    assert!(viewed_body.contains("&amp;token=t"));
+    assert!(viewed_body.contains("&amp;sig="));
     assert!(viewed_body.contains("ta-tools"));
+
+    // The baked-in document links are path-bound HMAC signatures: the file
+    // link opens without a header, and the same sig cannot be replayed on the
+    // viewer route.
+    let note_path = "outbox/note.md".to_owned();
+    let file_target = format!("/decisions/file?path={}&download=1", urlencode(&note_path));
+    let file_link = crate::links::signed_kiosk_url("test-link-secret", "GET", &file_target);
+    assert!(
+        viewed_body.contains(&file_link.replace('&', "&amp;")),
+        "signed file link present in document toolbar: {viewed_body}"
+    );
+    let opened = send(Method::GET, addr, &file_link, &[], vec![]);
+    assert_eq!(opened.status(), 200, "path-bound link authorizes its own route");
+    let replayed = send(
+        Method::GET,
+        addr,
+        &format!(
+            "/decisions/view?path={}&sig={}",
+            urlencode(&note_path),
+            file_link.rsplit("sig=").next().unwrap_or("")
+        ),
+        &[],
+        vec![],
+    );
+    assert_eq!(replayed.status(), 401, "a sig minted for another path is refused");
+    let legacy = send(
+        Method::GET,
+        addr,
+        &format!("/decisions/view?path={}&token=t", urlencode(&note_path)),
+        &[],
+        vec![],
+    );
+    assert_eq!(legacy.status(), 401, "legacy ?token= document links are broken");
+    let html_file = send(
+        Method::GET,
+        addr,
+        &format!(
+            "/decisions/file?path={}",
+            urlencode(&dir.join("outbox/page.html").to_string_lossy())
+        ),
+        &[auth],
+        vec![],
+    );
+    assert!(
+        html_file
+            .headers()
+            .get("content-disposition")
+            .is_some_and(|v| v.to_str().unwrap_or("").contains("attachment")),
+        "active documents are always served as attachments"
+    );
 
     // HTML documents are served as HTML with the toolbar injected.
     let page = send(
@@ -407,6 +463,24 @@ async fn the_board_is_read_and_ruled_through_http() {
     let page_body = body_string(page);
     assert!(page_body.contains("<h1>Page</h1>"));
     assert!(page_body.contains("ta-tools"));
+    assert!(!page_body.contains("Download PDF"));
+
+    // Diff documents render as a plain preformatted block and show no PDF action.
+    let diff = send(
+        Method::GET,
+        addr,
+        &format!(
+            "/decisions/view?path={}",
+            urlencode(&dir.join("outbox/change.diff").to_string_lossy())
+        ),
+        &[auth],
+        vec![],
+    );
+    assert_eq!(diff.status(), 200);
+    let diff_body = body_string(diff);
+    assert!(diff_body.contains("class=\"delta"));
+    assert!(diff_body.contains("new"));
+    assert!(!diff_body.contains("Download PDF"));
 
     // The disk icon's raw attachment names the source file.
     let download = send(
@@ -427,8 +501,30 @@ async fn the_board_is_read_and_ruled_through_http() {
             .is_some_and(|v| v.to_str().unwrap_or("").contains("attachment; filename=\"note.md\""))
     );
 
-    // Both document kinds render to a PDF attachment.
-    for (name, pdf_name) in [("note.md", "note.pdf"), ("page.html", "page.pdf")] {
+    // Markdown renders to a PDF attachment named after the source.
+    let pdf = send(
+        Method::GET,
+        addr,
+        &format!(
+            "/decisions/pdf?path={}",
+            urlencode(&dir.join("outbox/note.md").to_string_lossy())
+        ),
+        &[auth],
+        vec![],
+    );
+    assert_eq!(pdf.status(), 200);
+    assert_eq!(
+        pdf.headers().get("content-type").and_then(|v| v.to_str().ok()),
+        Some("application/pdf")
+    );
+    assert!(
+        pdf.headers()
+            .get("content-disposition")
+            .is_some_and(|v| v.to_str().unwrap_or("").contains("filename=\"note.pdf\""))
+    );
+    assert!(body_bytes(pdf).starts_with(b"%PDF-"));
+    // HTML and diff documents are refused by the PDF route.
+    for name in ["page.html", "change.diff"] {
         let pdf = send(
             Method::GET,
             addr,
@@ -439,17 +535,7 @@ async fn the_board_is_read_and_ruled_through_http() {
             &[auth],
             vec![],
         );
-        assert_eq!(pdf.status(), 200, "{name}");
-        assert_eq!(
-            pdf.headers().get("content-type").and_then(|v| v.to_str().ok()),
-            Some("application/pdf")
-        );
-        assert!(
-            pdf.headers()
-                .get("content-disposition")
-                .is_some_and(|v| v.to_str().unwrap_or("").contains(&format!("filename=\"{pdf_name}\"")))
-        );
-        assert!(body_bytes(pdf).starts_with(b"%PDF-"), "{name}");
+        assert_eq!(pdf.status(), 415, "{name}");
     }
 
     // ... and a real file OUTSIDE the outbox is refused, so the guarantee is the

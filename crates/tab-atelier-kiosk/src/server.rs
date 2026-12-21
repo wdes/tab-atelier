@@ -65,8 +65,16 @@ pub fn build(cfg: Config, timeouts: HopTimeouts) -> rocket::Rocket<rocket::Build
         .merge(("log_level", "critical"));
     let auth = Arc::new(KioskAuth {
         token: cfg.token.clone(),
+        link_secret: Some(cfg.link_secret.clone()),
     });
-    let panes = Panes::new(cfg.journal, cfg.remotes, cfg.intentions, cfg.web_root, cfg.catalog);
+    let panes = Panes::new(
+        cfg.journal,
+        cfg.remotes,
+        cfg.intentions,
+        cfg.web_root,
+        cfg.catalog,
+        cfg.link_secret,
+    );
     let (routes, spec) = crate::routes::all();
     let mounted = tab_atelier_api::mount((routes, spec), "/");
     let rocket = rocket::custom(figment)
@@ -162,6 +170,7 @@ pub fn serve_asset(panes: &Panes, rel: &str) -> Reply {
 /// `{error: unreachable}` rather than failing the whole list: one down server
 /// must not blank the fleet.
 pub async fn fleet(panes: &Panes, daemon: &Daemon) -> Answer<Fleet> {
+    let link_secret = panes.link_secret().to_owned();
     let mut servers = Vec::new();
     for remote in panes.fleet_targets() {
         let id = remote.id.clone();
@@ -172,12 +181,15 @@ pub async fn fleet(panes: &Panes, daemon: &Daemon) -> Answer<Fleet> {
             tokio::task::spawn_blocking(move || lister.get(&remote, "/tabs")).await
         };
         let server = match answered {
-            Ok(Ok((status, text))) if (200..300).contains(&status) => FleetServer {
-                id,
-                label,
-                tabs: Some(lean_tabs(&text)),
-                error: None,
-            },
+            Ok(Ok((status, text))) if (200..300).contains(&status) => {
+                let tabs = Some(lean_tabs(&text, &id, &link_secret));
+                FleetServer {
+                    id,
+                    label,
+                    tabs,
+                    error: None,
+                }
+            }
             _ => FleetServer {
                 id,
                 label,
@@ -196,7 +208,7 @@ pub async fn fleet(panes: &Panes, daemon: &Daemon) -> Answer<Fleet> {
 /// session-less harness tab with no led, and it does not belong in the user's
 /// list. The scrollback is left out too — a landing page does not need it. Only
 /// the tab's own fields are passed on; the remote's token is never among them.
-fn lean_tabs(text: &str) -> Vec<Value> {
+fn lean_tabs(text: &str, server_id: &str, link_secret: &str) -> Vec<Value> {
     serde_json::from_str::<Value>(text)
         .ok()
         .and_then(|value| value.get("tabs").and_then(Value::as_array).cloned())
@@ -204,8 +216,12 @@ fn lean_tabs(text: &str) -> Vec<Value> {
             tabs.iter()
                 .filter(|tab| tab.get("agent_kind").and_then(Value::as_str) != Some("brain"))
                 .map(|tab| {
+                    let id = tab.get("id").and_then(Value::as_str).unwrap_or("");
+                    let view_path = format!("/kiosk/remotes/{server_id}/tabs/{id}/view");
                     serde_json::json!({
                         "id": tab.get("id"),
+                        // Server-built signed viewer link for this tab.
+                        "view_url": crate::links::signed_kiosk_url(link_secret, "GET", &view_path),
                         "name": tab.get("name"),
                         "cwd": tab.get("cwd"),
                         // The card: the operator's labels for this tab.
@@ -311,16 +327,16 @@ pub async fn remote_tab_view(panes: &Panes, daemon: &Daemon, id: &str, tab: &str
     let share_path = format!("/tabs/by-id/{tab}/share");
     let caller = daemon.clone();
     let answered = tokio::task::spawn_blocking(move || caller.post(&remote, &share_path, &serde_json::json!({}))).await;
-    let token = match answered {
+    let path = match answered {
         Ok(Ok((status, text))) if (200..300).contains(&status) => serde_json::from_str::<Value>(&text)
             .ok()
-            .and_then(|value| value.get("rw").and_then(Value::as_str).map(str::to_owned)),
+            .and_then(|value| value.get("rw_path").and_then(Value::as_str).map(str::to_owned)),
         _ => None,
     };
-    let Some(token) = token else {
-        return tab_atelier_api::problem(502, "could not mint a share token");
+    let Some(path) = path else {
+        return tab_atelier_api::problem(502, "could not mint a signed share link");
     };
-    Reply::empty(302).with_header("location", format!("{base}/tabs/by-id/{tab}/view?token={token}"))
+    Reply::empty(302).with_header("location", format!("{base}{path}"))
 }
 
 /// `GET /kiosk/remotes/<id>/cards` — a remote's agent cards, derived from the
@@ -451,8 +467,13 @@ pub async fn remote_intent_launch(panes: &Panes, daemon: &Daemon, id: &str, slug
             if let Some(tab_id) = &tab_id {
                 let _ = panes.intentions().set_tab(slug, tab_id);
             }
+            let view_url = tab_id.as_ref().map(|tab| {
+                let target = format!("/kiosk/remotes/{id}/tabs/{tab}/view");
+                crate::links::signed_kiosk_url(panes.link_secret(), "GET", &target)
+            });
             Ok(Doc::ok(TabLaunched {
                 slug: slug.to_owned(),
+                view_url,
                 launched: tab_id.is_some(),
                 tab: tab_id,
             }))

@@ -149,7 +149,11 @@ pub(super) fn upload(
 /// With the name in the path there is nothing left to guess: the fallback name
 /// IS the filename, `Content-Disposition` agrees with it, and a plain
 /// `<a href download>` needs no JavaScript to work.
-pub(super) fn download_by_path(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Reply, Failure> {
+pub(super) fn download_by_path(
+    request: &Request<'_>,
+    state: &Arc<Mutex<TabSnapshot>>,
+    share_sig: Option<&str>,
+) -> Result<Reply, Failure> {
     // `/tabs/<key>/outbox/<rel>` → key, and `outbox/<rel>` as the sandbox path.
     let Some((left, rest)) = request.path.split_once("/outbox/") else {
         return Err(Failure::problem(404, "not a file path"));
@@ -165,10 +169,20 @@ pub(super) fn download_by_path(request: &Request<'_>, state: &Arc<Mutex<TabSnaps
     // The handler below is path-shaped (`…/files?path=…`), so the suffix is
     // re-attached here rather than passing a second "what to serve" argument
     // through it.
-    serve_path(state, &format!("{left}/files"), &format!("outbox/{rel}"), request)
+    serve_path(
+        state,
+        &format!("{left}/files"),
+        &format!("outbox/{rel}"),
+        request,
+        share_sig,
+    )
 }
 
-pub(super) fn download(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Reply, Failure> {
+pub(super) fn download(
+    request: &Request<'_>,
+    state: &Arc<Mutex<TabSnapshot>>,
+    share_sig: Option<&str>,
+) -> Result<Reply, Failure> {
     // Download a file from the tab's sandbox. `?path=…` must
     // resolve inside one of `FILE_SANDBOX_DIRS` (currently
     // `inbox/` + `outbox/`) of the tab's cwd — anything
@@ -183,7 +197,7 @@ pub(super) fn download(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -
     // is looked up as the literal `Fr%C3%A9d%C3%A9ric%20report.txt` and 404s —
     // which is exactly what the RFC 5987 test caught.
     let raw_path = super::url_decode(raw_path);
-    serve_path(state, request.path, &raw_path, request)
+    serve_path(state, request.path, &raw_path, request, share_sig)
 }
 
 /// Resolve, guard and read one sandbox file, then answer it conditionally.
@@ -192,6 +206,7 @@ fn serve_path(
     path: &str,
     raw_path: &str,
     request: &Request<'_>,
+    share_sig: Option<&str>,
 ) -> Result<Reply, Failure> {
     let Some((key_raw, is_uuid)) = parse_tab_key(path, "/files") else {
         return Err(Failure::problem(404, "invalid tab key"));
@@ -204,7 +219,8 @@ fn serve_path(
         return Err(Failure::problem(404, "tab index out of range"));
     };
     let cwd = t.cwd.clone();
-    let tab_id = t.id.clone();
+    let link_sig_rw = t.link_sig_rw.to_string();
+    let link_sig_ro = t.link_sig_ro.to_string();
     drop(snap);
     let Some(cwd) = cwd else {
         return Err(Failure::problem(400, "tab has no known cwd"));
@@ -221,6 +237,11 @@ fn serve_path(
     };
     if !meta.file_type().is_file() {
         return Err(Failure::problem(403, "not a regular file"));
+    }
+    if request.query_value("view").is_some()
+        && meta.len() > u64::try_from(tab_atelier_render::MAX_DOCUMENT_BYTES).unwrap_or(u64::MAX)
+    {
+        return Err(Failure::problem(413, "document is too large to render"));
     }
     // Generic message — do not echo the absolute server path /
     // OS error back to a remote share-link holder.
@@ -241,41 +262,74 @@ fn serve_path(
             .replace('\\', "/");
         let kind = tab_atelier_render::document_kind(&relative);
         if kind == tab_atelier_render::DocumentKind::Other {
-            return Err(Failure::problem(415, "not a Markdown or HTML document"));
+            return Err(Failure::problem(415, "not a Markdown, HTML or diff document"));
         }
         let base_dir = relative
             .rsplit_once('/')
             .map_or_else(String::new, |(dir, _)| dir.to_owned());
+        let chosen_sig = match share_sig {
+            Some(sig) if !link_sig_ro.is_empty() && super::constant_time_eq(sig.as_bytes(), link_sig_ro.as_bytes()) => {
+                link_sig_ro
+            }
+            _ => link_sig_rw,
+        };
+        let files_base = match request.path.split_once("/outbox/") {
+            Some((_, rest)) => format!("{}files", "../".repeat(rest.matches('/').count() + 1)),
+            None => "files".to_owned(),
+        };
         let links = TabLinks {
-            tab_id: &tab_id,
-            token: request.query_value("token").filter(|token| !token.is_empty()),
+            sig: Some(chosen_sig.as_str()),
+            files_base: &files_base,
         };
         if view == "html" {
-            let toolbar = links.toolbar(&relative, "Download source", "Download PDF");
-            if kind == tab_atelier_render::DocumentKind::Markdown {
-                let markdown = String::from_utf8_lossy(&bytes);
-                let body = tab_atelier_render::markdown_to_html(&markdown, &base_dir, &links);
-                let title = tab_atelier_render::first_heading(&markdown).unwrap_or_else(|| file_stem(&relative));
-                let page = tab_atelier_render::render_markdown_page(&tab_atelier_render::Page {
-                    title: &title,
-                    body_html: &body,
-                    toolbar: &toolbar,
-                    back: None,
-                });
-                return Ok(html_page_reply(page));
+            let pdf_title = (kind == tab_atelier_render::DocumentKind::Markdown).then_some("Download PDF");
+            let toolbar = links.toolbar(&relative, "Download source", pdf_title);
+            match kind {
+                tab_atelier_render::DocumentKind::Markdown => {
+                    let markdown = String::from_utf8_lossy(&bytes);
+                    let body = tab_atelier_render::markdown_to_html(&markdown, &base_dir, &links);
+                    let title = tab_atelier_render::first_heading(&markdown).unwrap_or_else(|| file_stem(&relative));
+                    let page = tab_atelier_render::render_markdown_page(&tab_atelier_render::Page {
+                        title: &title,
+                        body_html: &body,
+                        toolbar: &toolbar,
+                        back: None,
+                    });
+                    return Ok(html_page_reply(page));
+                }
+                tab_atelier_render::DocumentKind::Html => {
+                    let html = String::from_utf8_lossy(&bytes);
+                    return Ok(html_page_reply(tab_atelier_render::prepare_html_document(
+                        &html, &base_dir, &links, &toolbar,
+                    )));
+                }
+                tab_atelier_render::DocumentKind::Diff => {
+                    let diff = String::from_utf8_lossy(&bytes);
+                    let body = tab_atelier_render::diff_to_html(&diff);
+                    let title = file_stem(&relative);
+                    return Ok(html_page_reply(tab_atelier_render::render_markdown_page(
+                        &tab_atelier_render::Page {
+                            title: &title,
+                            body_html: &body,
+                            toolbar: &toolbar,
+                            back: None,
+                        },
+                    )));
+                }
+                tab_atelier_render::DocumentKind::Other => unreachable!("guarded above"),
             }
-            let html = String::from_utf8_lossy(&bytes);
-            return Ok(html_page_reply(tab_atelier_render::prepare_html_document(
-                &html, &base_dir, &links, &toolbar,
-            )));
         }
-        let rendered = if kind == tab_atelier_render::DocumentKind::Markdown {
+        if kind != tab_atelier_render::DocumentKind::Markdown {
+            return Err(Failure::problem(
+                415,
+                "PDF export is only available for Markdown documents",
+            ));
+        }
+        let timestamps = tab_atelier_render::DocumentTimestamps::from_path(&canonical);
+        let rendered = {
             let markdown = String::from_utf8_lossy(&bytes);
             let rewritten = tab_atelier_render::rewrite_markdown_for_pdf(&markdown, &base_dir);
-            tab_atelier_render::markdown_to_pdf(&rewritten, &root)
-        } else {
-            let html = String::from_utf8_lossy(&bytes);
-            tab_atelier_render::html_to_pdf(&html, &base_dir, &root)
+            tab_atelier_render::markdown_to_pdf(&rewritten, &root, &timestamps)
         };
         return match rendered {
             Ok(pdf) => Ok(Reply::bytes(200, bytes::Bytes::from(pdf))
@@ -323,9 +377,19 @@ fn serve_path(
         .filter(|c| c.is_ascii() && *c != '"' && *c != '\\')
         .collect();
     let etag = format!("{:08x}", crate::crc32(&bytes));
-    let inline = request
+    let force_download = request
+        .query_value("download")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    let force_inline = request
         .query_value("inline")
         .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    let inline = if force_download {
+        false
+    } else if force_inline {
+        inline_allowed(&canonical)
+    } else {
+        inline_by_default(&canonical)
+    };
     let content_type = if inline {
         tab_atelier_web::assets::content_type(&canonical)
     } else {
@@ -348,11 +412,15 @@ fn serve_path(
 
 /// Builds the URLs a rendered tab document links to, carrying the share token.
 struct TabLinks<'a> {
-    tab_id: &'a str,
-    token: Option<&'a str>,
+    sig: Option<&'a str>,
+    /// Relative route prefix to the tab's `files` endpoint, computed from the
+    /// URL the document is actually being viewed at: `files` under
+    /// `…/tabs/<key>/files?path=…`, and `../files` (one `../` per outbox
+    /// directory level) under `…/tabs/<key>/outbox/<rel>`.
+    files_base: &'a str,
 }
 
-fn encode_query(value: &str) -> String {
+pub(super) fn encode_query(value: &str) -> String {
     // Keep RFC 3986 unreserved characters readable (`suite.md`, not
     // `suite%2Emd`); everything else, `/` included, is percent-encoded.
     const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
@@ -363,7 +431,7 @@ fn encode_query(value: &str) -> String {
     percent_encoding::utf8_percent_encode(value, SET).to_string()
 }
 
-fn encode_token(value: &str) -> String {
+pub(super) fn encode_token(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
@@ -379,20 +447,19 @@ fn encode_token(value: &str) -> String {
 
 impl TabLinks<'_> {
     fn url(&self, path: &str, extra: &str) -> String {
-        let mut url = format!("/tabs/by-id/{}/files?path={}{extra}", self.tab_id, encode_query(path));
-        if let Some(token) = self.token {
-            url.push_str("&token=");
-            url.push_str(&encode_token(token));
+        let mut url = format!("{}?path={}{extra}", self.files_base, encode_query(path));
+        if let Some(sig) = self.sig {
+            url.push_str("&sig=");
+            url.push_str(&encode_token(sig));
         }
         url
     }
 
-    fn toolbar(&self, relative: &str, download_title: &str, pdf_title: &str) -> tab_atelier_render::Toolbar {
+    fn toolbar(&self, relative: &str, download_title: &str, pdf_title: Option<&str>) -> tab_atelier_render::Toolbar {
         tab_atelier_render::Toolbar {
             download_href: self.url(relative, "&download=1"),
             download_title: download_title.to_owned(),
-            pdf_href: self.url(relative, "&view=pdf"),
-            pdf_title: pdf_title.to_owned(),
+            pdf: pdf_title.map(|title| (self.url(relative, "&view=pdf"), title.to_owned())),
         }
     }
 }
@@ -407,6 +474,39 @@ impl tab_atelier_render::LinkResolver for TabLinks<'_> {
     }
 }
 
+/// File types served inline (not as an attachment) unless `download=1` asks
+/// otherwise: documents and images the browser displays natively.
+pub(super) fn inline_by_default(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("pdf" | "txt" | "diff" | "patch" | "jpg" | "jpeg" | "jxl" | "jpx" | "jpxl" | "png")
+    )
+}
+
+/// Extensions `inline=1` may serve with their real content type: the
+/// inline-by-default set plus the subresources a rendered HTML document needs.
+/// HTML/SVG/XML are excluded so uploaded actives cannot run on the API origin.
+pub(super) fn inline_allowed(path: &std::path::Path) -> bool {
+    if inline_by_default(path) {
+        return true;
+    }
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("css" | "js" | "mjs" | "woff2")
+    )
+}
+
+/// Headers for server-rendered document pages: external images/styles allowed,
+/// scripts/connections/forms blocked so a document cannot exfiltrate signed
+/// link credentials.
+pub(super) const DOCUMENT_CSP: &str = "default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline' https: http:; font-src 'self' data: https: http:; script-src 'none'; object-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
 fn file_stem(relative: &str) -> String {
     let name = relative.rsplit('/').next().unwrap_or(relative);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_owned()
@@ -418,5 +518,6 @@ fn html_page_reply(html: String) -> Reply {
         .with_header("referrer-policy", "no-referrer".to_owned())
         .with_header("x-content-type-options", "nosniff".to_owned())
         .with_header("x-frame-options", "DENY".to_owned())
+        .with_header("content-security-policy", DOCUMENT_CSP.to_owned())
         .with_header("cache-control", "no-store".to_owned())
 }

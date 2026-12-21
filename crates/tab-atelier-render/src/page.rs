@@ -7,7 +7,6 @@ use comrak::nodes::NodeValue;
 use comrak::{Arena, parse_document};
 
 use crate::LinkResolver;
-use crate::markdown::document_kind;
 
 /// The two top-right actions on a rendered document.
 #[derive(Debug, Clone)]
@@ -16,10 +15,9 @@ pub struct Toolbar {
     pub download_href: String,
     /// Accessible label for the disk action.
     pub download_title: String,
-    /// URL that downloads the PDF rendering.
-    pub pdf_href: String,
-    /// Accessible label for the PDF action.
-    pub pdf_title: String,
+    /// The PDF action (href and accessible label) when the document kind can
+    /// be rendered to PDF. HTML and diff documents show only the disk icon.
+    pub pdf: Option<(String, String)>,
 }
 
 /// Optional link back to the list the document was opened from.
@@ -83,6 +81,36 @@ body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "He
 .ta-doc th, .ta-doc td { border: 1px solid var(--line); padding: 6px 10px; }
 .ta-doc th { background: var(--code-bg); }
 .ta-doc img { max-width: 100%; height: auto; }
+.ta-doc .delta-wrap {
+  background: #0d1117; color: #c9d1d9; border-radius: 8px; margin: .8em 0;
+  overflow-x: auto;
+}
+.ta-doc table.delta {
+  display: table; width: 100%; border-collapse: collapse;
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.ta-doc table.delta td { border: 0; padding: 0 8px; vertical-align: top; white-space: pre; }
+.ta-doc table.delta td.delta-ln {
+  width: 1%; min-width: 2.8em; text-align: right; color: #8b949e;
+  user-select: none; -webkit-user-select: none;
+}
+.ta-doc table.delta td.delta-sign {
+  width: 1%; padding: 0 4px; color: #8b949e; text-align: center;
+  user-select: none; -webkit-user-select: none;
+}
+.ta-doc table.delta td.delta-code { width: 100%; }
+.ta-doc table.delta tr.delta-add td { background: rgba(63, 185, 80, .18); }
+.ta-doc table.delta tr.delta-del td { background: rgba(248, 81, 73, .18); }
+.ta-doc table.delta tr.delta-ctx td { background: transparent; }
+.ta-doc table.delta tr.delta-file td {
+  background: #161b22; color: #58a6ff; font-weight: 600; padding: 6px 10px;
+}
+.ta-doc table.delta tr.delta-hunk td {
+  background: #161b22; color: #79c0ff; padding: 4px 10px;
+}
+.ta-doc table.delta tr.delta-meta td {
+  color: #8b949e; font-style: italic; padding: 2px 10px;
+}
 .ta-doc hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 0; }
 .ta-doc .task-list-item { list-style: none; }
 .ta-tools {
@@ -98,7 +126,7 @@ body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "He
 @media print { .ta-tools, .ta-topbar a.ta-back { display: none; } .ta-topbar { padding-right: 16px; } }
 "#;
 
-fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -119,19 +147,22 @@ fn icon(path: &str) -> String {
 
 fn toolbar_html(toolbar: &Toolbar) -> String {
     let save = icon(material_design_icons::CONTENT_SAVE);
-    let pdf = icon(material_design_icons::FILE_PDF_BOX);
-    format!(
+    let save_href = escape_html(&toolbar.download_href);
+    let save_title = escape_html(&toolbar.download_title);
+    let mut out = format!(
         "<div class=\"ta-tools\">\
-         <a class=\"ta-tool\" href=\"{}\" title=\"{}\" aria-label=\"{}\" download>{save}</a>\
-         <a class=\"ta-tool\" href=\"{}\" title=\"{}\" aria-label=\"{}\" download>{pdf}</a>\
-         </div>",
-        escape_html(&toolbar.download_href),
-        escape_html(&toolbar.download_title),
-        escape_html(&toolbar.download_title),
-        escape_html(&toolbar.pdf_href),
-        escape_html(&toolbar.pdf_title),
-        escape_html(&toolbar.pdf_title),
-    )
+         <a class=\"ta-tool\" href=\"{save_href}\" title=\"{save_title}\" aria-label=\"{save_title}\" download>{save}</a>"
+    );
+    if let Some((href, title)) = &toolbar.pdf {
+        let href = escape_html(href);
+        let title = escape_html(title);
+        let pdf = icon(material_design_icons::FILE_PDF_BOX);
+        out.push_str(&format!(
+            "<a class=\"ta-tool\" href=\"{href}\" title=\"{title}\" aria-label=\"{title}\" download>{pdf}</a>"
+        ));
+    }
+    out.push_str("</div>");
+    out
 }
 
 /// Wrap a rendered Markdown fragment in the standalone viewer page.
@@ -227,12 +258,6 @@ pub fn first_heading(markdown: &str) -> Option<String> {
     None
 }
 
-/// Whether a path is a document the viewer renders (Markdown or HTML).
-#[must_use]
-pub fn is_viewable(path: &str) -> bool {
-    document_kind(path) != crate::DocumentKind::Other
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,8 +266,7 @@ mod tests {
         Toolbar {
             download_href: "/raw?path=a.md&download=1".to_owned(),
             download_title: "Download source".to_owned(),
-            pdf_href: "/pdf?path=a.md".to_owned(),
-            pdf_title: "Download PDF".to_owned(),
+            pdf: Some(("/pdf?path=a.md".to_owned(), "Download PDF".to_owned())),
         }
     }
 
@@ -265,6 +289,24 @@ mod tests {
         // Material Design icon path data, not an external font or CDN request.
         assert!(html.contains("<svg viewBox=\"0 0 24 24\""));
         assert!(!html.contains("http://"));
+    }
+
+    #[test]
+    fn toolbar_omits_the_pdf_icon_when_there_is_no_pdf_action() {
+        let tools = Toolbar {
+            download_href: "/raw?path=a.html&download=1".to_owned(),
+            download_title: "Download source".to_owned(),
+            pdf: None,
+        };
+        let html = render_markdown_page(&Page {
+            title: "Page",
+            body_html: "<h1>Page</h1>",
+            toolbar: &tools,
+            back: None,
+        });
+        assert!(html.contains("ta-tools"));
+        assert!(html.contains("Download source"));
+        assert!(!html.contains("Download PDF"));
     }
 
     #[test]

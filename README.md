@@ -256,12 +256,12 @@ Selected routes:
 | `POST` | `/tabs/by-id/{tab_id}/status` | Publish agent state — see [Agent state](#agent-state) |
 | `POST` | `/tabs/by-id/{tab_id}/context` | Set/clear the tab's context label (PR/task) — see [Tab context](#tab-context) |
 | `POST` | `/tabs/{idx}/files?name=…` | Upload bytes into `<cwd>/inbox/<name>` (see [Remote tabs](#remote-tabs)) |
-| `GET` | `/tabs/{idx}/files?path=…` | Download from the tab's `inbox/` or `outbox/` sandbox; `&view=html` renders Markdown/HTML server-side (toolbar with source download and PDF), `&view=pdf` downloads the PDF, `&inline=1` serves raw bytes with their real content type |
+| `GET` | `/tabs/{idx}/files?path=…` | Download from the tab's `inbox/` or `outbox/` sandbox; `&view=html` renders Markdown, HTML or diffs server-side (source download toolbar; Markdown adds a PDF button), `&view=pdf` downloads the Markdown PDF, `&download=1` forces an attachment; PDF/TXT/diff/patch/JPEG/JXL/PNG serve inline by default |
 | `GET` | `/decisions/file?path=…` | Download a file the decisions journal references, confined to `TAB_ATELIER_OUTBOX` (`&download=1` attaches it) |
-| `GET` | `/decisions/view?path=…` | Render a Markdown (comrak) or HTML document server-side with the download/PDF toolbar |
-| `GET` | `/decisions/pdf?path=…` | Render a Markdown or HTML document to a PDF attachment (markdown2pdf; HTML via htmd then markdown2pdf) |
+| `GET` | `/decisions/view?path=…` | Render Markdown (comrak), HTML, or a delta-style diff/patch (syntect syntax colours, line numbers) server-side with the download toolbar |
+| `GET` | `/decisions/pdf?path=…` | Render a Markdown document to a PDF attachment (markdown2pdf, dates taken from the source file) |
 | `DELETE` | `/tabs/{idx}` | Close a tab |
-| `POST` | `/tabs/rotate-tokens` | Revoke all per-tab share tokens (share links 401) — master only |
+| `POST` | `/tabs/rotate-tokens` | Rotate every tab's HMAC link secret (signed share/outbox links 401) — master only |
 | `POST` | `/master-token/reset` | Hot-swap the master API token (old token 401s) — master only |
 
 Bind addresses for both listeners are configurable in preferences (`api_addr`, `api_tls_addr`); pass `--read-only` to launch a second instance that serves the API but refuses every mutating verb.
@@ -278,7 +278,7 @@ So you can use the API and manage share access without hunting for the `api.toke
 tab-atelier token              # print the master API token (stdout) + URL hint (stderr)
 curl -s http://127.0.0.1:7890/tabs \
   -H "Authorization: Bearer $(tab-atelier token)"   # the token is stdout, so this is scriptable
-tab-atelier rotate-tokens      # revoke every tab's share tokens → existing share links 401
+tab-atelier rotate-tokens      # rotate every tab's link secret -> existing signed share/outbox links 401
 tab-atelier reset-master-token # rotate the master token live (no restart) → old token 401s
 ```
 

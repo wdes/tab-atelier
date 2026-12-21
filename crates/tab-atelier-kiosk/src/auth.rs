@@ -7,11 +7,14 @@
 //! comparison is constant-time, and no token configured means nobody gets in
 //! (rather than everybody). The *shape* is `tab-atelier-api`'s; this is the rule.
 //!
-//! The query form is not a convenience: a plain `<a href>` opening a tab's
-//! terminal in a new browser tab cannot set a header, and that link has to
-//! authorize.
+//! Browser links that open a terminal, share or document do not carry the
+//! kiosk token at all: [`KioskDocAuth`] accepts a path-bound `?sig=` HMAC tag
+//! minted from the kiosk's separate link secret instead, so a leaked link
+//! cannot be replayed on another route or recover the token.
 
+use rocket::Request;
 use rocket::http::Status;
+use rocket::request::{FromRequest, Outcome};
 
 use tab_atelier_api::auth::{Authenticator, Presented};
 use tab_atelier_api::refusal::Refusal;
@@ -23,6 +26,9 @@ pub struct KioskAuth {
     /// The token the panes require, or `None` for a Kiosk that answers 401 to
     /// everyone.
     pub token: Option<String>,
+    /// Secret signing path-bound kiosk document/outbox/share links; never the
+    /// kiosk token.
+    pub link_secret: Option<String>,
 }
 
 impl Authenticator for KioskAuth {
@@ -49,6 +55,51 @@ impl Authenticator for KioskAuth {
     }
 }
 
+/// Guard for document/outbox/share GET routes.
+///
+/// Accepts the kiosk token in an `Authorization: Bearer` header (API clients)
+/// or a path-bound link signature in `?sig=` (links opened by a browser). The
+/// signature is checked against this exact method and path+query, so a link
+/// cannot be replayed on another route. A `?token=` query token is deliberately
+/// not accepted here: old links carrying the user token are broken.
+pub struct KioskDocAuth;
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for KioskDocAuth {
+    type Error = ();
+
+    async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        use std::sync::Arc;
+        let Some(auth) = req.rocket().state::<Arc<KioskAuth>>() else {
+            return Outcome::Error((Status::InternalServerError, ()));
+        };
+        let header = req
+            .headers()
+            .get_one("authorization")
+            .and_then(|h| h.strip_prefix("Bearer "));
+        if let (Some(provided), Some(expected)) = (header, auth.token.as_deref())
+            && tokens_match(provided, expected)
+        {
+            return Outcome::Success(Self);
+        }
+        let query = req.uri().query().map(|q| q.as_str());
+        let sig = query.and_then(|q| {
+            q.split('&')
+                .find_map(|p| p.strip_prefix("sig=").map(ToString::to_string))
+        });
+        if let (Some(sig), Some(secret)) = (sig, auth.link_secret.as_deref())
+            && !secret.is_empty()
+        {
+            let target = crate::links::unsigned_target(req.uri().path().as_str(), query);
+            let expected = crate::links::kiosk_link_sig(secret, req.method().as_str(), &target);
+            if !expected.is_empty() && tokens_match(&sig, &expected) {
+                return Outcome::Success(Self);
+            }
+        }
+        Outcome::Error((Status::Unauthorized, ()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::KioskAuth;
@@ -58,6 +109,7 @@ mod tests {
     fn auth(token: Option<&str>) -> KioskAuth {
         KioskAuth {
             token: token.map(str::to_string),
+            link_secret: Some("link-secret".to_owned()),
         }
     }
 

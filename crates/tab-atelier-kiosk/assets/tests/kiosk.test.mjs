@@ -16,7 +16,17 @@ import { kioskView, boardDecisions, decisionCardHtml, kioskHtml, renderDetail } 
 
 // ============================ decisionCardHtml — server state VERBATIM ============================
 {
-  const open = decisionCardHtml({ id: "d1", state: "open", title: "Deploy X", whyGated: "gate", reco: "GO", effort: "5m", files: ["~/Dev/outbox/x.md"] });
+  const docUrl = "/decisions/view?path=~%2FDev%2Foutbox%2Fx.md&sig=abc";
+  const open = decisionCardHtml({
+    id: "d1",
+    state: "open",
+    title: "Deploy X",
+    whyGated: "gate",
+    reco: "GO",
+    effort: "5m",
+    files: ["~/Dev/outbox/x.md"],
+    links: { "~/Dev/outbox/x.md": docUrl },
+  });
   assert.match(open, /data-state="open"/, "carries the server state");
   // ⭐ (#kiosk): the "Lu" mark-read checkbox is REMOVED — no kk-lu anywhere.
   assert.ok(!/kk-lu/.test(open), "Lu checkbox removed (item 4)");

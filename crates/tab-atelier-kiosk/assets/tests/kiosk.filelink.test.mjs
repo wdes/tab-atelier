@@ -24,7 +24,7 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
   for (const f of ["~/Dev/outbox/migration-notes.md", "~/Dev/outbox/_archive/2025-08/ra1c/rep.md", "/home/x/Dev/outbox/note.markdown"]) {
     assert.equal(classifyDecisionFile(f).kind, "doc", `${f} → servable doc`);
   }
-  for (const f of ["~/Dev/outbox/rapport.html", "~/Dev/outbox/archive/report.htm"]) {
+  for (const f of ["~/Dev/outbox/rapport.html", "~/Dev/outbox/archive/report.htm", "~/Dev/outbox/fix.diff", "outbox/change.patch"]) {
     assert.equal(classifyDecisionFile(f).kind, "doc", `${f} -> servable doc`);
   }
 
@@ -87,12 +87,14 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
   assert.match(code, />auth.rs:76-78</, "the ref text is shown for the reader");
 
   // ⭐ Acceptance 2: a servable doc keeps the sandboxed file-viewer link (200).
-  const doc = decisionFileHtml("~/Dev/outbox/migration-notes.md", true);
-  assert.match(doc, /<a class="kk-file" href="\/decisions\/view\?path=/, "servable doc -> the viewer (200)");
-  assert.match(doc, /path=~%2FDev%2Foutbox%2Fmigration-notes.md/, "path URL-encoded in the query");
-  assert.match(doc, /token=/, "carries the page token param when canRule");
-  const docNoTok = decisionFileHtml("~/Dev/outbox/migration-notes.md", false);
-  assert.ok(!/token=/.test(docNoTok), "no token appended when read-only (canRule=false)");
+  const signed = "/decisions/view?path=~%2FDev%2Foutbox%2Fmigration-notes.md&sig=srv";
+  const doc = decisionFileHtml("~/Dev/outbox/migration-notes.md", true, {
+    "~/Dev/outbox/migration-notes.md": signed,
+  });
+  assert.ok(doc.includes(`href="${signed.replaceAll("&", "&amp;")}"`), "servable doc uses the API's signed URL");
+  // Without a server link the doc degrades to a non-link span (no client-built URL).
+  const docNoTok = decisionFileHtml("~/Dev/outbox/migration-notes.md", false, {});
+  assert.match(docNoTok, /<span class="kk-file-ref"/, "no link when API sent no URL");
 
   // A full URL → an external repo link (never the local viewer).
   const url = decisionFileHtml("https://github.com/wdes/tab-atelier/blob/main/src/x.rs#L1", true);
@@ -109,15 +111,17 @@ import { classifyDecisionFile, decisionFileHtml, decisionCardHtml, codeRefBlobUr
 // ============================ decisionCardHtml — the two kinds side by side ============================
 {
   // A card mixing a source ref AND a servable doc renders each correctly.
+  const signed = "/decisions/view?path=~%2FDev%2Foutbox%2Frep.md&sig=srv";
   const card = decisionCardHtml({
     id: "mix", state: "open", title: "t",
     files: ["src/cli/decision.rs:520", "~/Dev/outbox/rep.md"],
+    links: { "~/Dev/outbox/rep.md": signed },
   });
   // the bug: the source ref → copyable text (empty base), never a github link, never /decisions/file.
   assert.match(card, /<span class="kk-file-ref"[^>]*data-copy="src\/cli\/decision.rs:520"/, "source → copyable span in the card");
   assert.ok(!/github\.com/.test(card), "no dead github link in the card");
   // The doc: the viewer link.
-  assert.match(card, /<a class="kk-file" href="\/decisions\/view\?path=~%2FDev%2Foutbox%2Frep.md/, "doc -> viewer link in the card");
+  assert.ok(card.includes(`href="${signed.replaceAll("&", "&amp;")}"`), "doc -> API-built viewer link in the card");
   // The 404-prone case is gone: no source path is wrapped in a /decisions/file href.
   assert.ok(!/decisions\/file\?path=src%2Fcli/.test(card), "⭐ the source is NOT served via /decisions/file (the incident)");
 }

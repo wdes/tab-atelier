@@ -26,6 +26,9 @@ pub struct Report {
     pub path: String,
     /// Last modified, Unix seconds. `0` when the filesystem will not say.
     pub mtime: u64,
+    /// Signed viewer URL, filled by the panes when the report is listed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
 }
 
 /// Lists the markdown reports in the outbox, newest first.
@@ -55,6 +58,7 @@ pub fn list(outbox: &Path) -> Vec<Report> {
                 path: journal_path(outbox, &name)?,
                 name,
                 mtime,
+                url: String::new(),
             })
         })
         .collect();

@@ -1624,16 +1624,12 @@ pub struct TabState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_rows: Option<u16>,
 
-    /// Per-tab share secrets. Carried in the `?token=` query of share
-    /// URLs and validated server-side on the `/tabs/by-id/{uuid}/...`
-    /// routes so a read-only link can't be promoted to interactive by
-    /// stripping `&ro=1` from the URL (the *token* is the wrong type
-    /// for `/input`, not the URL flag). Empty string when not minted;
-    /// the API server lazily fills them on first share menu use.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub share_token_rw: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub share_token_ro: String,
+    /// Per-tab random HMAC secret (`32` bytes hex). Share and outbox links for
+    /// this tab carry only HMAC-SHA256 tags derived from it — never the
+    /// operator's token. Rotating tokens replaces the secret, invalidating every
+    /// outstanding link. Old share-token links are not accepted.
+    #[serde(default = "mint_link_secret", skip_serializing_if = "String::is_empty")]
+    pub link_secret: String,
 
     /// Locked tabs refuse every input source: local typing, paste,
     /// hotkeys, remote API (master token included), and share links.
@@ -2228,6 +2224,57 @@ fn read_or_mint_token(path: &std::path::Path) -> String {
     minted
 }
 
+/// 32 random bytes hex-encoded: the per-tab HMAC secret for share/outbox links.
+#[must_use]
+pub fn mint_link_secret() -> String {
+    use std::fmt::Write as _;
+    let mut buf = [0u8; 32];
+    platform::random_bytes(&mut buf);
+    let mut out = String::with_capacity(64);
+    for b in &buf {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// HMAC-SHA256 tag for a tab link scope (`rw` or `ro`), hex-encoded.
+///
+/// This tag is the whole credential carried by share and outbox links; the
+/// per-tab secret itself never leaves the server.
+#[must_use]
+pub fn tab_link_sig(secret: &str, tab_id: &str, scope: &str) -> String {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    use std::fmt::Write as _;
+    if secret.is_empty() || tab_id.is_empty() {
+        return String::new();
+    }
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
+        return String::new();
+    };
+    mac.update(b"tab-link:v1:");
+    mac.update(scope.as_bytes());
+    mac.update(b":");
+    mac.update(tab_id.as_bytes());
+    let bytes = mac.finalize().into_bytes();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+/// The share/outbox viewer path for a tab, carrying its HMAC tag.
+#[must_use]
+pub fn tab_view_link(secret: &str, tab_id: &str, ro: bool) -> String {
+    let sig = tab_link_sig(secret, tab_id, if ro { "ro" } else { "rw" });
+    if ro {
+        format!("/tabs/by-id/{tab_id}/view?ro=1&sig={sig}")
+    } else {
+        format!("/tabs/by-id/{tab_id}/view?sig={sig}")
+    }
+}
+
 /// 16 random bytes hex-encoded — used for per-tab share secrets.
 /// Distinct from the master api.token (which authorises every tab).
 #[must_use]
@@ -2263,8 +2310,7 @@ impl Default for TabState {
             meta: std::collections::BTreeMap::new(),
             pinned_cols: None,
             pinned_rows: None,
-            share_token_rw: String::new(),
-            share_token_ro: String::new(),
+            link_secret: mint_link_secret(),
             locked: false,
             net_disabled: false,
             net_allow_presets: Vec::new(),

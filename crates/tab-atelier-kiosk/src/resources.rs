@@ -115,6 +115,10 @@ pub type Answer<T> = Result<Doc<T>, Doc<ProblemResource>>;
 pub struct Decisions {
     /// The decisions, newest first.
     pub decisions: Vec<Decision>,
+    /// Signed viewer URLs for servable decision files, keyed by decision id
+    /// then the `files[]` entry.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub links: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 /// One decision, the answer to a read or a ruling.
@@ -122,6 +126,10 @@ pub struct Decisions {
 pub struct DecisionOne {
     /// The decision.
     pub decision: Decision,
+    /// Signed viewer URLs for servable decision files, keyed by the `files[]`
+    /// entry.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub links: std::collections::BTreeMap<String, String>,
 }
 
 /// `GET /reports` — the outbox listing.
@@ -143,6 +151,9 @@ pub struct IntentList {
 pub struct IntentOne {
     /// The intention summary.
     pub intent: Summary,
+    /// Display name for the intention document.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 /// An intention's whole body.
@@ -259,6 +270,9 @@ pub struct TabClosed {
 pub struct TabLaunched {
     /// The intention's slug.
     pub slug: String,
+    /// Server-built signed viewer URL for the launched tab.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_url: Option<String>,
     /// The tab that answered, when one did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,

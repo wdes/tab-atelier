@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Token administration: revoke every tab's share tokens, and hot-swap the
+//! Token administration: rotate every tab's link secret, and hot-swap the
 //! master API token. Master token only.
 
 use std::sync::{Arc, Mutex};
@@ -12,10 +12,13 @@ use tab_atelier_api::{Doc, Failure, Request};
 
 use super::{TabSnapshot, generate_token, parse_tab_key, resolve_tab_idx, write_private_file};
 
-/// A tab's RW share token.
+/// Signed share/outbox viewer paths for a tab (HMAC tags, never tokens).
 #[derive(Debug, Serialize, JsonSchema)]
-pub(super) struct ShareToken {
-    rw: String,
+pub(super) struct ShareLink {
+    /// Read-write viewer path.
+    rw_path: String,
+    /// Read-only viewer path.
+    ro_path: String,
 }
 
 /// How many tabs had tokens revoked.
@@ -39,52 +42,39 @@ pub(super) struct NewMaster {
 /// lets a caller that is not the GUI — the Kiosk, say — build a terminal link
 /// without ever handling the master token. Master token only: a share token
 /// must not be able to mint another.
-pub(super) fn mint_share(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Doc<ShareToken>, Failure> {
+pub(super) fn mint_share(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Doc<ShareLink>, Failure> {
     let Some((key, is_uuid)) = parse_tab_key(request.path, "/share") else {
         return Err(Failure::problem(400, "bad tab path"));
     };
-    let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(idx) = resolve_tab_idx(&state, key, is_uuid) else {
         return Err(Failure::problem(404, "tab not found"));
     };
-    let token = if state.tabs[idx].share_token_rw.is_empty() {
-        let token = crate::mint_share_token();
-        // Captured before the mutable write: the id is read from the same
-        // `state` that `pending_share_mints` borrows.
-        let tab_id = state.tabs[idx].id.to_string();
-        state.tabs[idx].share_token_rw = token.clone().into();
-        // Queue it for the owner loop: the snapshot is rebuilt from the runtime
-        // Tab each tick, so without this the token would be gone in a moment.
-        state.pending_share_mints.push((tab_id, token.clone()));
-        state.invalidate_tabs();
-        token
-    } else {
-        state.tabs[idx].share_token_rw.to_string()
-    };
+    let t = &state.tabs[idx];
+    let id = &*t.id;
+    let rw_path = format!("/tabs/by-id/{id}/view?sig={}", t.link_sig_rw);
+    let ro_path = format!("/tabs/by-id/{id}/view?ro=1&sig={}", t.link_sig_ro);
     drop(state);
-    Ok(Doc::ok(ShareToken { rw: token }))
+    Ok(Doc::ok(ShareLink { rw_path, ro_path }))
 }
 
 pub(super) fn rotate(state: &Arc<Mutex<TabSnapshot>>) -> Doc<Revoked> {
-    // Revoke every tab's per-tab share tokens so all outstanding
-    // share links 401. Cleared on the snapshot immediately
-    // (instant effect) and queued so the owner loop clears the
-    // runtime Tab + persists; a fresh token is minted on the next
-    // "Remote control" / `share-link`. Master token only — this
-    // path isn't in the share-token allowlist, so a share token
-    // never authorises here.
+    // Revoke every tab's HMAC links by replacing its per-tab secret so all
+    // outstanding share/outbox links 401. New secrets are queued for the owner
+    // loop (which updates the runtime Tab + persists); the snapshot is updated
+    // immediately. Master token only.
     let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut revoked = 0usize;
+    let mut rotated: Vec<(String, String)> = Vec::new();
     for t in &mut state.tabs {
-        if t.share_token_rw.is_empty() && t.share_token_ro.is_empty() {
-            continue;
-        }
-        t.share_token_rw = "".into();
-        t.share_token_ro = "".into();
+        let secret = crate::mint_link_secret();
+        let id = t.id.to_string();
+        t.link_sig_rw = crate::tab_link_sig(&secret, &id, "rw").into();
+        t.link_sig_ro = crate::tab_link_sig(&secret, &id, "ro").into();
+        rotated.push((id, secret));
         revoked += 1;
     }
-    let ids: Vec<String> = state.tabs.iter().map(|t| t.id.to_string()).collect();
-    state.pending_token_rotations.extend(ids);
+    state.pending_token_rotations.extend(rotated);
     state.invalidate_tabs();
     drop(state);
     Doc::ok(Revoked { revoked })

@@ -25,6 +25,7 @@ pub(crate) mod card;
 pub(crate) mod config;
 pub(crate) mod daemon;
 pub(crate) mod intent;
+pub(crate) mod links;
 pub(crate) mod panes;
 pub(crate) mod remotes;
 pub(crate) mod reports;

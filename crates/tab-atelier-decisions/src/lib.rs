@@ -362,6 +362,40 @@ impl Journal {
         Ok((resolved, bytes, content_type))
     }
 
+    /// Size in bytes of the outbox file `raw` resolves to, without reading it.
+    ///
+    /// Renderers check this before loading a document so an oversized file is
+    /// refused instead of being read into memory first.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::read_file`].
+    pub fn file_len_at(&self, raw: &str) -> Result<u64, DecisionError> {
+        let root = fs::canonicalize(&self.outbox).map_err(|_| DecisionError::Unavailable)?;
+        let resolved = fs::canonicalize(self.resolve(raw)).map_err(|_| DecisionError::NotFound)?;
+        if !resolved.starts_with(&root) {
+            return Err(DecisionError::NotFound);
+        }
+        let metadata = fs::metadata(&resolved).map_err(|_| DecisionError::NotFound)?;
+        if !metadata.is_file() {
+            return Err(DecisionError::NotFound);
+        }
+        Ok(metadata.len())
+    }
+
+    /// Whether `raw` resolves to a regular file inside the outbox, without
+    /// reading its bytes.
+    #[must_use]
+    pub fn contains_file(&self, raw: &str) -> bool {
+        let Ok(root) = fs::canonicalize(&self.outbox) else {
+            return false;
+        };
+        let Ok(resolved) = fs::canonicalize(self.resolve(raw)) else {
+            return false;
+        };
+        resolved.starts_with(&root) && resolved.is_file()
+    }
+
     /// The outbox as a canonical path: the sandbox root renderers resolve
     /// relative links and images inside.
     ///

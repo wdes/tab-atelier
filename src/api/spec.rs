@@ -414,7 +414,7 @@ struct CatbusMessages {
 pub(super) fn info(version: &str) -> SpecInfo {
     SpecInfo {
         title: "tab-atelier daemon API",
-        description: "Control surface of a running tab-atelier daemon: tabs, tokens, claims, schedules, files and the fleet graph. Every route needs the daemon token as a bearer credential unless the route's own notes say otherwise; a share token reaches only the read routes of its own tab.",
+        description: "Control surface of a running tab-atelier daemon: tabs, tokens, claims, schedules, files and the fleet graph. Every route needs the daemon token as a bearer credential unless the route's own notes say otherwise; a signed per-tab share link (`?sig=`) reaches only the read routes of its own tab.",
         version: version.to_owned(),
         license: ("MIT", "https://opensource.org/licenses/MIT"),
         servers: vec![
@@ -555,30 +555,30 @@ fn fixed_routes() -> Vec<Route> {
             .described(400, "Invalid decision.")
             .unauthorized(),
         Route::get("/decisions/file", "decisions", "Download a file the journal references")
-            .description("Returns the file's bytes with its extension's content type, confined to the journal's outbox directory. With `download=1` the response is an attachment carrying the original file name.")
+            .description("Returns the file's bytes with its extension's content type, confined to the journal's outbox directory. HTML, SVG and XML are always served as an attachment; with `download=1` any file is an attachment carrying the original file name.")
             .query_str("path", "Path of the file inside the outbox.")
             .query_bool("download", "Send `Content-Disposition: attachment` instead of inline.")
             .described(200, "The file's bytes, content type taken from the extension.")
             .described(404, "No such file in the outbox.")
             .unauthorized(),
         Route::get("/decisions/view", "decisions", "View a Markdown or HTML decision document")
-            .description("Renders Markdown with comrak or serves an HTML document with a download/PDF toolbar injected. Relative links and images are rewritten to `/decisions/file`/`/decisions/view` (or `/decisions/pdf`), carrying the `token` query parameter when the caller supplied one. Other extensions redirect to `/decisions/file`.")
+            .description("Renders Markdown with comrak, serves an HTML document with a download toolbar injected, or renders a diff/patch delta-style (syntect syntax colours, line numbers, added/removed tints); the download/PDF toolbar links carry the daemon-signed `sig` tag, never the user token. Relative links and images are rewritten to `/decisions/file`/`/decisions/view` (or `/decisions/pdf`). Other extensions redirect to `/decisions/file`.")
             .query_str("path", "Path of the document inside the outbox.")
-            .query_str("token", "Optional credential, echoed into the toolbar links for browser navigation.")
+            .query_str("sig", "Signed document-link tag built by the daemon; the toolbar links carry it.")
             .text(200, "text/html", "The rendered document page.")
             .described(302, "The file is not Markdown or HTML; redirects to `/decisions/file`.")
             .described(400, "Missing `path`.")
             .described(404, "No such file in the outbox.")
             .unauthorized(),
-        Route::get("/decisions/pdf", "decisions", "Download a Markdown or HTML decision document as PDF")
-            .description("Markdown is rendered with markdown2pdf and HTML is converted to Markdown with htmd first, then rendered with markdown2pdf; remote images are fetched by markdown2pdf. Relative assets resolve inside the outbox. Oversized documents answer 413.")
+        Route::get("/decisions/pdf", "decisions", "Download a Markdown decision document as PDF")
+            .description("Markdown is rendered with markdown2pdf (creation and modification dates taken from the source file); remote images are embedded and relative assets resolve inside the outbox. Only Markdown documents can be rendered to PDF. Oversized documents answer 413.")
             .query_str("path", "Path of the document inside the outbox.")
-            .query_str("token", "Optional credential (accepted like any other query token).")
+            .query_str("sig", "Signed document-link tag built by the daemon.")
             .text(200, "application/pdf", "The rendered PDF attachment, named after the source file.")
             .described(400, "Missing `path`.")
             .described(404, "No such file in the outbox.")
             .described(413, "The document exceeds the render size limit.")
-            .described(415, "Not a Markdown or HTML document.")
+            .described(415, "Not a Markdown document.")
             .described(500, "The PDF engine failed.")
             .unauthorized(),
         Route::get("/env", "env", "Read the global environment")
@@ -596,7 +596,7 @@ fn fixed_routes() -> Vec<Route> {
 fn tab_routes() -> Vec<Route> {
     vec![
         Route::get("/tabs/{key}/view", "tabs", "Serve the browser view of a shared tab")
-            .description("Returns the self-contained viewer page when the tab is shared, or a plain-text refusal otherwise. A share token may arrive as `?token=`.")
+            .description("Returns the self-contained viewer page when the tab is shared, or a plain-text refusal otherwise. A signed share link (`?sig=`) or bearer credential authorizes it; legacy `?token=` links are refused.")
             .text(200, "text/html", "The viewer page.")
             .described(403, "The tab is not shared or the token is wrong.")
             .unauthorized(),
@@ -635,9 +635,9 @@ fn tab_routes() -> Vec<Route> {
             .described(403, "The tab is locked or the credential cannot write to it.")
             .described(404, "No tab at that key.")
             .unauthorized(),
-        Route::post("/tabs/by-id/{id}/share", "tokens", "Mint a share token for a tab")
-            .description("A share token reaches only the read routes of its tab (`view`, `output`, `stream`).")
-            .ok::<super::tokens::ShareToken>("The minted share token.")
+        Route::post("/tabs/by-id/{id}/share", "tokens", "Return signed share links for a tab")
+            .description("Builds read-write and read-only viewer paths signed with the tab's per-tab HMAC secret. Links carry only the HMAC tags, never the user token; old token-based links are refused.")
+            .ok::<super::tokens::ShareLink>("Server-built signed viewer paths for the tab.")
             .described(404, "No tab with that UUID.")
             .bearer_only()
             .unauthorized(),
@@ -675,33 +675,33 @@ fn tab_routes() -> Vec<Route> {
             .described(404, "No tab at that key.")
             .unauthorized(),
         Route::get("/tabs/{key}/files", "files", "Download or render a file from a tab's directory")
-            .description("Without `view`, the file's bytes are returned as an attachment. `view=html` renders a Markdown or HTML document server-side with a download/PDF toolbar; `view=pdf` renders it to a PDF attachment. `inline=1` serves raw bytes with their real content type instead of an attachment, for subresources of a rendered document. A share token may read this route.")
+            .description("Without `view`, raw bytes are served: inline with their content type for PDF, TXT, diff, patch, JPEG, JXL/JXPL, PNG and JPX files, and as an attachment otherwise. `download=1` forces an attachment. `view=html` renders Markdown, HTML or diff documents server-side; `view=pdf` renders a Markdown document to a PDF attachment. `inline=1` forces the inline content type for the inline set plus CSS/JS/WOFF2 subresources (never HTML/SVG/XML). A signed share link (`?sig=`) may read this route.")
             .query_str("path", "Path of the file inside the tab's directory (`outbox/…` or `inbox/…`).")
             .query("view", &json!({ "type": "string", "enum": ["html", "pdf"] }), "Render the document instead of returning raw bytes.")
-            .query_bool("inline", "Serve raw bytes inline with their content type instead of as an attachment.")
-            .query_bool("download", "Accepted for symmetry; raw responses are attachments unless `inline=1`.")
-            .query_str("token", "Credential carried through browser navigation; echoed into rendered links.")
+            .query_bool("inline", "Serve raw bytes inline with their content type.")
+            .query_bool("download", "Force an attachment even for inline-by-default file types.")
+            .query_str("sig", "Signed per-tab share-link tag; echoed into the rendered document links.")
             .binary(200, "The file's bytes as an attachment.")
             .media(200, "text/html", json!({ "type": "string" }), "Rendered Markdown or HTML document (`?view=html`).")
-            .media(200, "application/pdf", json!({ "type": "string", "format": "binary" }), "PDF rendering (`?view=pdf`).")
+            .media(200, "application/pdf", json!({ "type": "string", "format": "binary" }), "PDF rendering (`?view=pdf`, Markdown only).")
             .described(400, "Missing or unsafe path, or an unknown `view` value.")
             .described(404, "No such file in the tab's directory.")
             .described(413, "The document is too large to render.")
-            .described(415, "`?view=` on a file that is not Markdown or HTML.")
+            .described(415, "`?view=` on an unsupported file type, or `?view=pdf` on a non-Markdown document.")
             .described(500, "The PDF renderer failed.")
             .unauthorized(),
         Route::get("/tabs/{key}/outbox/{name}", "files", "Download or render a named file from the outbox")
-            .description("Same as `GET /tabs/{key}/files` with the path taken from the URL: raw attachment by default, `view=html` renders Markdown/HTML, `view=pdf` downloads a PDF, `inline=1` serves the real content type.")
+            .description("Same as `GET /tabs/{key}/files` with the path taken from the URL: raw bytes inline for PDF, TXT, diff, patch, JPEG, JXL/JXPL, PNG and JPX (attachment otherwise), `download=1` forces an attachment, `view=html` renders Markdown/HTML/diff, `view=pdf` renders Markdown to PDF.")
             .query_str("view", "`html` to render Markdown/HTML, `pdf` to render a PDF; omitted returns raw bytes.")
             .query_bool("inline", "Serve raw bytes inline with their content type.")
-            .query_str("token", "Credential carried through browser navigation.")
+            .query_str("sig", "Signed per-tab share-link tag.")
             .binary(200, "The file's bytes as an attachment.")
             .media(200, "text/html", json!({ "type": "string" }), "Rendered Markdown or HTML document (`?view=html`).")
-            .media(200, "application/pdf", json!({ "type": "string", "format": "binary" }), "PDF rendering (`?view=pdf`).")
+            .media(200, "application/pdf", json!({ "type": "string", "format": "binary" }), "PDF rendering (`?view=pdf`, Markdown only).")
             .described(400, "Unsafe path or unknown `view` value.")
             .described(404, "No such file.")
             .described(413, "The document is too large to render.")
-            .described(415, "`?view=` on a file that is not Markdown or HTML.")
+            .described(415, "`?view=` on an unsupported file type, or `?view=pdf` on a non-Markdown document.")
             .described(500, "The PDF renderer failed.")
             .unauthorized(),
         Route::get("/tabs/{key}/outbox", "files", "List the tab's outbox")

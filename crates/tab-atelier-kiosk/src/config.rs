@@ -62,6 +62,9 @@ pub struct Config {
     pub remotes: Remotes,
     /// The intentions the Kiosk holds — its own data, like the board.
     pub intentions: Intentions,
+    /// Per-kiosk random secret signing document/outbox/share links (never the
+    /// kiosk token); read from `link-secret` and kept server-side.
+    pub link_secret: String,
     /// The directory the UI is served from — resolved at startup, logged once if
     /// missing. Not compiled in: a rebuilt page is a copy, not a rebuild of the
     /// server.
@@ -89,6 +92,7 @@ impl Config {
         let remotes =
             std::env::var("TAB_ATELIER_REMOTES").map_or_else(|_| state_dir.join("remotes.json"), PathBuf::from);
         let (token, token_file) = resolve_token(&state_dir, std::env::var("TAB_ATELIER_KIOSK_TOKEN").ok());
+        let link_secret = resolve_link_secret(&state_dir);
         let intentions_dir = std::env::var("TAB_ATELIER_INTENTIONS")
             .map_or_else(|_| state_dir.join(intent::DEFAULT_INTENTIONS_DIR), PathBuf::from);
         let intentions = Intentions::new(intentions_dir).map_err(|e| format!("intentions: {e}"))?;
@@ -100,6 +104,7 @@ impl Config {
             journal: Journal { path: journal, outbox },
             token,
             token_file,
+            link_secret,
             remotes: Remotes { path: remotes },
             intentions,
             web_root,
@@ -176,6 +181,22 @@ fn resolve_token(state_dir: &Path, from_env: Option<String>) -> (Option<String>,
             (None, None)
         }
     }
+}
+
+/// Reads (or creates, `0600`) the kiosk's random link secret. The secret is
+/// used with [`crate::links::kiosk_link_sig`] to sign browser GET links; it
+/// never reaches the browser and is never the kiosk token.
+fn resolve_link_secret(state_dir: &Path) -> String {
+    let path = state_dir.join("link-secret");
+    if let Ok(existing) = fs::read_to_string(&path) {
+        let secret = existing.trim().to_owned();
+        if !secret.is_empty() {
+            // Tighten a file created by an older build or by hand.
+            let _ = set_owner_only(&path);
+            return secret;
+        }
+    }
+    generate_token(&path).unwrap_or_default()
 }
 
 /// Writes a fresh 32-byte token to `path`, `0600`, and returns it.

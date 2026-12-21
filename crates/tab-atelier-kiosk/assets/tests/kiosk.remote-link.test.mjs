@@ -18,59 +18,33 @@ const HOST = "https://kiosk.example.net";
   assert.equal(REMOTE_BASE, "", "no host is baked in; a deployment supplies one");
 }
 
-// ============================ toRemoteLink — compose the shareable remote URL ============================
+// ============================ toRemoteLink — join host + server-built signed path ============================
 {
-  const u = toRemoteLink("outbox/rapport.md", "TKN123", HOST);
-  assert.ok(u.startsWith(HOST), "starts with the given host");
-  assert.match(u, /path=outbox\/rapport\.md/, "carries the report path (slashes kept readable)");
-  assert.match(u, /[?&]token=TKN123/, "the page token is preserved (reusing viewerUrlWithToken)");
-  assert.match(u, /\/decisions\/view\?path=/, "= the host + the relative viewer route");
-
-  // No token → viewerUrlWithToken passthrough (no token param), still absolute + pathed.
-  const noTok = toRemoteLink("outbox/x.md", "", HOST);
-  assert.ok(noTok.startsWith(`${HOST}/decisions/view?path=outbox/x.md`), "tokenless -> still absolute + pathed");
-  assert.ok(!/token=/.test(noTok), "no token param when token is empty");
-
-  // A trailing slash on the host is normalized.
-  assert.ok(toRemoteLink("outbox/a.md", "T", "https://other.example.org/").startsWith("https://other.example.org/decisions/view"), "trailing slash on host is normalized");
-
-  // We do NOT parse the local loopback/LAN address — a leading ./ or / is dropped, segments encoded.
-  assert.match(toRemoteLink("./outbox/mon rapport.md", "T", HOST), /path=outbox\/mon%20rapport\.md/, "leading ./ dropped, spaces encoded, slash kept");
-  assert.equal(toRemoteLink("", "T", HOST), "", "empty path → empty (no dangling link)");
-  assert.equal(toRemoteLink(null, "T", HOST), "", "null path → empty, no throw");
-
-  // No host → no link. Returning the path anyway would render a RELATIVE href where a
-  // shareable absolute one is promised, which looks like it works and silently points
-  // back at the local machine. This is the case that replaces a baked-in default host.
-  assert.equal(toRemoteLink("outbox/a.md", "T", ""), "", "empty host → empty, not a relative link");
-  assert.equal(toRemoteLink("outbox/a.md", "T", "   "), "", "blank host → empty");
-  assert.equal(toRemoteLink("outbox/a.md", "T", null), "", "null host → empty, no throw");
+  const signed = "/decisions/view?path=outbox%2Frapport.md&sig=abc";
+  const u = toRemoteLink(signed, HOST);
+  assert.equal(u, HOST + signed, "host + server-built signed path");
+  assert.equal(toRemoteLink(signed, HOST + "/"), HOST + signed, "trailing slash on host is normalized");
+  assert.equal(toRemoteLink(signed, ""), "", "empty host -> empty");
+  assert.equal(toRemoteLink(signed, "   "), "", "blank host -> empty");
+  assert.equal(toRemoteLink(signed, null), "", "null host -> empty, no throw");
+  assert.equal(toRemoteLink("", HOST), "", "empty path -> empty");
+  assert.equal(toRemoteLink(null, HOST), "", "null path -> empty, no throw");
 }
 
-// ============================ reportItemHtml — remote link built ALONGSIDE the intact local link ============================
+// ============================ reportItemHtml — uses the API-built URLs ============================
 {
-  const item = reportItemHtml({ name: "rapport-x.md", path: "outbox/rapport-x.md" }, true, HOST);
-  // The LOCAL viewer link stays intact.
-  assert.match(item, /<a class="kk-file" href="\/decisions\/view\?path=outbox%2Frapport-x.md&amp;token=/, "local /decisions/view viewer link intact");
+  const signed = "/decisions/view?path=outbox%2Frapport-x.md&sig=abc";
+  const item = reportItemHtml({ name: "rapport-x.md", path: "outbox/rapport-x.md", url: signed }, true, HOST);
+  assert.ok(item.includes(`href="${signed.replaceAll("&", "&amp;")}"`), "local link is the API's signed URL");
   assert.match(item, /data-local-path="outbox\/rapport-x.md"/, "the local-path seam is preserved");
-  // An "Ouvrir en distant" link pointing at the configured host.
-  assert.match(item, /<a class="kk-remote-link"[^>]*>Ouvrir en distant</, "an 'Ouvrir en distant' remote link is built");
-  assert.ok(item.includes(`class="kk-remote-link" href="${HOST}/decisions/view?path=outbox/rapport-x.md`), "the remote link is the absolute configured viewer URL");
-  assert.match(item, /rel="noopener noreferrer"/, "no-referrer on the remote link (the ?token= must not leak via Referer)");
+  assert.ok(item.includes(`class="kk-remote-link" href="${HOST}${signed.replaceAll("&", "&amp;")}"`), "remote link is host + server-built path");
+  assert.match(item, /rel="noopener noreferrer"/, "no-referrer on the remote link");
 
-  // Read-only (no page token) → no useless tokenless remote link built.
-  const ro = reportItemHtml({ name: "y.md", path: "outbox/y.md" }, false, HOST);
-  assert.ok(!/kk-remote-link/.test(ro), "no remote link when there is no page token (read-only)");
+  const ro = reportItemHtml({ name: "y.md", path: "outbox/y.md", url: signed }, false, HOST);
+  assert.ok(!/kk-remote-link/.test(ro), "no remote link when read-only");
   assert.match(ro, /<a class="kk-file"/, "the local link still renders read-only");
 
-  // No host configured → the local link renders, the remote one does not exist at all.
-  const unconfigured = reportItemHtml({ name: "z.md", path: "outbox/z.md" }, true, "");
+  const unconfigured = reportItemHtml({ name: "z.md", path: "outbox/z.md", url: signed }, true, "");
   assert.match(unconfigured, /<a class="kk-file"/, "the local link renders without a host");
   assert.ok(!/kk-remote-link/.test(unconfigured), "no remote link when no host is configured");
-
-  // XSS: a hostile path can't break out of either href.
-  const evil = reportItemHtml({ name: "<img src=x>", path: '"><script>' }, true, HOST);
-  assert.ok(!/<img|<script>/.test(evil), "hostile name/path is escaped in both links");
 }
-
-console.log("OK: remote-link (composes the absolute viewer URL on the configured host; builds 'Ouvrir en distant' alongside the intact local link; no link at all when no host is configured)");

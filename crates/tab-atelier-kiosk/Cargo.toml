@@ -16,6 +16,8 @@ name = "tab_atelier_kiosk"
 path = "src/lib.rs"
 
 [dependencies]
+hmac = "0.12"
+sha2 = { version = "0.10", default-features = false }
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
 bytes = "1"
 # Named here, not re-exported through `-api`, because the attribute macros are

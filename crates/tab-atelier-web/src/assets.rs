@@ -27,21 +27,32 @@ pub fn web_root(env_var: &str, default: &str) -> Option<PathBuf> {
 /// the set a hand-written UI actually ships.
 #[must_use]
 pub fn content_type(path: &Path) -> &'static str {
-    match path.extension().and_then(std::ffi::OsStr::to_str) {
-        Some("html" | "htm") => "text/html; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("js" | "mjs") => "text/javascript; charset=utf-8",
-        Some("json" | "map") => "application/json",
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        Some("ico") => "image/x-icon",
-        Some("woff2") => "font/woff2",
+    let Some(extension) = path
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase)
+    else {
+        return "application/octet-stream";
+    };
+    match extension.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "jxl" | "jpxl" => "image/jxl",
+        "jpx" => "image/jpx",
+        "pdf" => "application/pdf",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
         // A decision journal and the files it references are prose, and a browser
         // that is told `application/octet-stream` downloads them instead of showing
-        // them. These two are here rather than in a second table beside the journal
+        // them. These are here rather than in a second table beside the journal
         // because a content type is a content type wherever it is served from.
-        Some("md" | "markdown") => "text/markdown; charset=utf-8",
-        Some("txt") => "text/plain; charset=utf-8",
+        "md" | "markdown" => "text/markdown; charset=utf-8",
+        "txt" | "diff" | "patch" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }

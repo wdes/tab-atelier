@@ -75,8 +75,8 @@
 //!
 //! Same model as the HTTP routes:
 //!   - Master `api.token` → RW.
-//!   - `share_token_rw` of the requested tab → RW.
-//!   - `share_token_ro` of the requested tab → RO.
+//!   - `link_sig_rw` (HMAC tag from the tab's secret) -> RW.
+//!   - `link_sig_ro` (HMAC tag from the tab's secret) -> RO.
 //!
 //! RO connections accept `out` / `meta` from the server but the
 //! server refuses every C→S frame except a connection close. We
@@ -415,9 +415,9 @@ fn authorise_and_ring(
             snap.tabs.get(idx)?
         };
         let ring = t.pty_ring.clone()?;
-        (t.share_token_rw.clone(), t.share_token_ro.clone(), ring, t.id.clone())
+        (t.link_sig_rw.clone(), t.link_sig_ro.clone(), ring, t.id.clone())
     };
-    let master_match = crate::api::constant_time_eq(provided, master.as_bytes());
+    let master_match = !master.is_empty() && crate::api::constant_time_eq(provided, master.as_bytes());
     let rw_match = !rw_tok.is_empty() && crate::api::constant_time_eq(rw_tok.as_bytes(), provided);
     let ro_match = !ro_tok.is_empty() && crate::api::constant_time_eq(ro_tok.as_bytes(), provided);
     if master_match || rw_match {
@@ -429,7 +429,7 @@ fn authorise_and_ring(
     }
 }
 
-/// Pull the token off the request — query `?token=...` first (the
+/// Pull the token off the request — query `?sig=...` first (the
 /// browser-friendly form, since JS can't set Authorization on a WS
 /// upgrade), then `Authorization: Bearer ...` as a fallback.
 /// Returns the raw decoded bytes so the caller's constant-time
@@ -441,10 +441,10 @@ fn extract_token<B>(req: &Request<B>) -> Option<Vec<u8>> {
     // the normal shape of a WS upgrade, `/tabs/by-id/{id}/ws` — would return
     // None here and never reach the header fallback below. That made
     // `Authorization: Bearer` dead code and 401'd every header-only client
-    // (verified against a live daemon: header alone → 401, `?token=` → 101).
+    // (verified against a live daemon: header alone -> 401, `?sig=` -> 101).
     if let Some(q) = req.uri().query() {
         for pair in q.split('&') {
-            if let Some(v) = pair.strip_prefix("token=") {
+            if let Some(v) = pair.strip_prefix("sig=") {
                 return Some(percent_decode(v));
             }
         }
@@ -518,7 +518,7 @@ fn extract_since<B>(req: &Request<B>) -> u64 {
     0
 }
 
-/// Minimal percent-decode for the `?token=` query value.
+/// Minimal percent-decode for the `?sig=` query value.
 ///
 /// Returns `Vec<u8>` (NOT `String`) because tokens are byte strings,
 /// not text. The previous `String`-based version round-tripped each
@@ -701,7 +701,6 @@ fn snapshot_meta(t: &SnapshotTab) -> MetaSnapshot {
 pub fn handle_upgrade(
     mut req: Request<hyper::body::Incoming>,
     state: Arc<Mutex<TabSnapshot>>,
-    master_token: &str,
     read_only_process: bool,
     key: String,
     is_uuid: bool,
@@ -718,7 +717,12 @@ pub fn handle_upgrade(
     let Some(provided) = extract_token(&req) else {
         return text_response(401, "missing token");
     };
-    let Some((authz, ring, uuid)) = authorise_and_ring(&state, master_token, &key, is_uuid, &provided) else {
+    let live_master = state
+        .lock()
+        .ok()
+        .map(|snap| snap.master_token.clone())
+        .unwrap_or_default();
+    let Some((authz, ring, uuid)) = authorise_and_ring(&state, &live_master, &key, is_uuid, &provided) else {
         // Same response for "no such tab" + "bad token" so a
         // probe can't distinguish; mirrors the HTTP gate.
         return text_response(401, "invalid or missing token");
@@ -1663,8 +1667,8 @@ mod tests {
     #[test]
     fn authorise_and_ring_grades_master_rw_and_ro_tokens() {
         let mut tab = crate::api::test_snapshot_tab("uuid-1", "shell");
-        tab.share_token_rw = "rw-tok".into();
-        tab.share_token_ro = "ro-tok".into();
+        tab.link_sig_rw = "rw-tok".into();
+        tab.link_sig_ro = "ro-tok".into();
         tab.pty_ring = Some(Arc::new(Mutex::new(PtyRing::default())));
         let state = snapshot_with(tab);
         let by = |key: &str, is_uuid: bool, provided: &str| {
@@ -1773,11 +1777,11 @@ mod tests {
     fn a_token_is_taken_from_the_header_or_the_query() {
         // Browsers cannot set headers on a WebSocket handshake, so the query
         // form has to work — but a header must still win where available.
-        let from_query = super::extract_token(&req_with("/ws/tabs/0?token=abc123", &[]));
+        let from_query = super::extract_token(&req_with("/ws/tabs/0?sig=abc123", &[]));
         assert_eq!(from_query.as_deref(), Some(&b"abc123"[..]));
         // Percent-encoding is decoded, or a token with a `+` or `/` in it
         // would authenticate as a different string.
-        let encoded = super::extract_token(&req_with("/ws/tabs/0?token=a%2Fb%2Bc", &[]));
+        let encoded = super::extract_token(&req_with("/ws/tabs/0?sig=a%2Fb%2Bc", &[]));
         assert_eq!(encoded.as_deref(), Some(&b"a/b+c"[..]));
         // No credential at all is None, not an empty token.
         assert!(super::extract_token(&req_with("/ws/tabs/0", &[])).is_none());
@@ -1795,8 +1799,12 @@ mod tests {
         let other_param = super::extract_token(&req_with("/ws/tabs/0?other=1", &[("authorization", "Bearer hdr456")]));
         assert_eq!(other_param.as_deref(), Some(&b"hdr456"[..]));
         // The query still wins when both are present.
+        assert!(
+            super::extract_token(&req_with("/ws/tabs/0?token=old", &[])).is_none(),
+            "old token query rejected"
+        );
         let both = super::extract_token(&req_with(
-            "/ws/tabs/0?token=abc123",
+            "/ws/tabs/0?sig=abc123",
             &[("authorization", "Bearer hdr456")],
         ));
         assert_eq!(both.as_deref(), Some(&b"abc123"[..]));

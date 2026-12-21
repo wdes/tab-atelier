@@ -34,7 +34,7 @@ use tab_atelier_api::resource::ProblemResource;
 use tab_atelier_api::rocket_okapi::openapi;
 use tab_atelier_api::rocket_okapi::openapi_get_routes_spec;
 
-use crate::auth::KioskAuth;
+use crate::auth::{KioskAuth, KioskDocAuth};
 use crate::daemon::Daemon;
 use crate::panes::Panes;
 use crate::resources::{
@@ -93,21 +93,21 @@ fn decisions(panes: &State<Panes>, _actor: Actor<KioskAuth>, includeArchived: Op
 /// The bytes and their content type come from the file itself, so this one is
 /// not a JSON resource and is exempt from the `OpenAPI` figure.
 #[get("/decisions/file?<path>&<download>")]
-fn decision_file(panes: &State<Panes>, _actor: Actor<KioskAuth>, path: String, download: Option<String>) -> Reply {
+fn decision_file(panes: &State<Panes>, _auth: KioskDocAuth, path: String, download: Option<String>) -> Reply {
     let download = download.is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
     panes.file(&path, download)
 }
 
-/// `GET /decisions/view?<path>&<token>` — a Markdown or HTML decision document
+/// `GET /decisions/view?<path>` — a Markdown or HTML decision document
 /// rendered server-side, with the download and PDF toolbar.
-#[get("/decisions/view?<path>&<token>")]
-fn decision_view(panes: &State<Panes>, _actor: Actor<KioskAuth>, path: String, token: Option<String>) -> Reply {
-    panes.view(&path, token.as_deref())
+#[get("/decisions/view?<path>")]
+fn decision_view(panes: &State<Panes>, _auth: KioskDocAuth, path: String) -> Reply {
+    panes.view(&path)
 }
 
-/// `GET /decisions/pdf?<path>&<token>` — a decision document rendered to PDF.
+/// `GET /decisions/pdf?<path>` — a decision document rendered to PDF.
 #[get("/decisions/pdf?<path>")]
-fn decision_pdf(panes: &State<Panes>, _actor: Actor<KioskAuth>, path: String) -> Reply {
+fn decision_pdf(panes: &State<Panes>, _auth: KioskDocAuth, path: String) -> Reply {
     panes.pdf(&path)
 }
 
@@ -342,8 +342,8 @@ async fn remote_tab_meta(
     server::remote_tab_meta(panes, daemon, id, tab, &body.0).await
 }
 
-/// `GET /kiosk/remotes/<id>/tabs/<tab>/view` — mint a share token, then send
-/// the browser to the remote.
+/// `GET /kiosk/remotes/<id>/tabs/<tab>/view` — mint a signed share link on the
+/// remote, then send the browser there.
 ///
 /// A redirect, not a resource: it carries a `Location` and an empty body, so it
 /// is exempt from the `OpenAPI` figure.
@@ -351,7 +351,7 @@ async fn remote_tab_meta(
 async fn remote_tab_view(
     panes: &State<Panes>,
     daemon: &State<Daemon>,
-    _actor: Actor<KioskAuth>,
+    _auth: KioskDocAuth,
     id: &str,
     tab: &str,
 ) -> Reply {

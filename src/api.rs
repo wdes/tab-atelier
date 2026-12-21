@@ -442,14 +442,11 @@ pub struct SnapshotTab {
     /// resize its grid to match the server, avoiding wrap mismatch.
     pub cols: u16,
     pub rows: u16,
-    /// Per-tab share secrets. The "read-write" one authorises every
-    /// `/tabs/by-id/{uuid}/...` route on this tab; the "read-only"
-    /// one is rejected on `/input` with 403, so the URL itself is
-    /// the permission scope (stripping `&ro=1` does nothing because
-    /// the *token* is what's checked). Both default to empty until
-    /// the GUI menu mints them on first share.
-    pub share_token_rw: std::sync::Arc<str>,
-    pub share_token_ro: std::sync::Arc<str>,
+    /// HMAC-SHA256 tags derived from the tab's per-tab secret for the `rw`
+    /// and `ro` scopes. Share and outbox links carry these tags in `?sig=`;
+    /// the secret itself never leaves the server.
+    pub link_sig_rw: std::sync::Arc<str>,
+    pub link_sig_ro: std::sync::Arc<str>,
     /// Manual lock — user-toggled via right-click / `POST /lock`.
     ///
     /// **Gate authors:** read [`crate::schedule::LockState::effective_locked`]
@@ -737,19 +734,12 @@ pub struct TabSnapshot {
     /// labels for room and be flattened to a plain string — losing exactly the structure the
     /// dashboard groups by. `None` clears it.
     pub pending_assignment_changes: Vec<(String, Option<crate::assignment::Assignment>)>,
-    /// Tab ids whose per-tab share tokens (`share_token_rw`/`_ro`) the
+    /// `(tab_id, new_secret)` pairs whose per-tab HMAC links the
     /// owner loop should clear, queued by `POST /tabs/rotate-tokens`.
     /// Clearing revokes every outstanding share link for that tab (it
     /// 401s); a fresh token is minted on the next "Remote control" /
     /// `share-link`. Drained like `pending_bg_color_changes`.
-    pub pending_token_rotations: Vec<String>,
-    /// `(tab_id, rw_token)` pairs queued by `POST /tabs/by-id/{id}/share`: a
-    /// share token the API minted for a tab, for the owner loop to adopt onto
-    /// the runtime Tab so the persist tick keeps it. The API sets it on the
-    /// snapshot immediately (so the caller can use it that instant) and queues
-    /// it here; without the queue the next snapshot rebuild — which reads the
-    /// runtime Tab — would drop it. Drained like `pending_token_rotations`.
-    pub pending_share_mints: Vec<(String, String)>,
+    pub pending_token_rotations: Vec<(String, String)>,
     /// (`tab_id`, schedule-or-None) queued by
     /// `POST /tabs/by-id/{id}/schedule`. `None` clears the schedule
     /// (tab returns to 24/7 unless still manually locked). Same drain
@@ -1299,6 +1289,9 @@ fn collect_files_tree(dir: &std::path::Path, rel_prefix: &str, depth: usize, out
                 path: rel,
                 size: meta.len(),
                 mtime,
+                url: String::new(),
+                view_url: None,
+                inline: false,
             });
         }
     }
@@ -1346,6 +1339,33 @@ pub fn count_files_tree(dir: &std::path::Path) -> usize {
 // `pub` is restricted by the surrounding `pub(crate) mod api;` in lib.rs, so
 // this is effectively crate-visible; clippy's `pub_with_shorthand` complained
 // about `pub(crate)` inside a non-public module, hence the shape.
+/// HMAC tag for server-built decision document links. The journal is not
+/// tab-scoped, so the daemon's master token keys it; only this tag is placed
+/// in the link, never the token itself.
+pub fn decisions_link_sig(master_token: &str) -> String {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    use std::fmt::Write as _;
+    if master_token.is_empty() {
+        return String::new();
+    }
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(master_token.as_bytes()) else {
+        return String::new();
+    };
+    mac.update(b"decisions-link:v1");
+    let bytes = mac.finalize().into_bytes();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+fn decisions_link_sig_for(state: &Arc<Mutex<TabSnapshot>>) -> String {
+    let snap = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    decisions_link_sig(&snap.master_token)
+}
+
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -1674,7 +1694,7 @@ fn handle_connection<S: Read + Write>(
     // take the already-parsed `usize`s. Owned, not borrowed from `raw_path`,
     // which `path` below replaces by value.
     let mut query_raw = String::new();
-    let (path, query_token, query_lines) = if let Some((p, q)) = raw_path.split_once('?') {
+    let (path, _query_token, query_lines) = if let Some((p, q)) = raw_path.split_once('?') {
         q.clone_into(&mut query_raw);
         let qt = q
             .split('&')
@@ -1684,6 +1704,9 @@ fn handle_connection<S: Read + Write>(
             .split('&')
             .find_map(|pair| pair.strip_prefix("lines="))
             .and_then(|s| s.parse::<usize>().ok());
+        // `sig` and the signed `ro=1` flag are used by tab share/outbox links;
+        // read them directly so the auth gate can verify without parsing twice.
+        let _ = q;
         // `since`, `crc`, `name` and `path` are no longer pulled out here: the
         // routes that read them are migrated, and they read the raw query
         // through `tab_atelier_api::Request`. One parser, and the parameters a
@@ -1773,30 +1796,37 @@ fn handle_connection<S: Read + Write>(
         return;
     }
 
-    let provided_token = auth_token.or(query_token);
+    // Tab share/outbox links authenticate with `?sig=<HMAC tag>` computed
+    // from the tab's per-tab secret; the user token never appears in a link
+    // and old `?token=` links on tab-share paths are refused.
+    let tab_share_path = path.strip_prefix("/tabs/by-id/").and_then(|rest| {
+        let (uuid, suffix) = rest.split_once('/')?;
+        let action = suffix.split('/').next().unwrap_or("");
+        matches!(
+            action,
+            "view" | "output" | "stream" | "input" | "files" | "outbox" | "inbox"
+        )
+        .then_some((uuid, action))
+    });
+    let decisions_doc_path = matches!(path.as_str(), "/decisions/file" | "/decisions/view" | "/decisions/pdf");
+    let query_sig = query_raw
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("sig="))
+        .map(ToOwned::to_owned);
+    let query_ro = query_raw.split('&').any(|pair| pair == "ro=1");
+    // Credentials are accepted from the Authorization header or a signed
+    // `?sig=` only; legacy `?token=` links (master or share) are broken.
+    let provided_token = auth_token.clone();
     // Permission gate, in order:
     //
-    // 1. Master token (`api.token`) — full access to every route, no
-    //    scoping. Same as before.
-    // 2. Per-tab share token, recognised only on `/tabs/by-id/{uuid}/...`.
-    //    Two flavours: `share_token_rw` and `share_token_ro`. RW grants
-    //    everything (read + input); RO grants read endpoints but is
-    //    refused on `/input` with 403, so a recipient cannot promote
-    //    a read-only link to interactive by editing `&ro=1` out of
-    //    the URL (the *token* is the wrong type for `/input`).
+    // 1. Master token (`api.token`) — full access to every route, no scoping.
+    // 2. Per-tab HMAC tag (`?sig=` or Authorization Bearer) recognised only on
+    //    `/tabs/by-id/{uuid}/...` share actions. The `ro` tag is refused on
+    //    `/input`, `/inbox` and uploads with 403.
     //
-    // Auth happens before route dispatch, so the inner match arms
-    // don't need to re-check; if execution reaches them, this gate
-    // has already accepted the request at the right level.
-    let mut share_token_authorised = false;
-    // The master token lives on the shared snapshot (not the per-connection
-    // `_token` clone) so `POST /master-token/reset` can hot-swap it. The
-    // non-empty guard means an as-yet-uninitialised master ("") never
-    // authorises a token-less request.
-    // Compare under the lock (no per-request token clone) and bump the
-    // activity signal in the SAME lock scope on success — this gate used
-    // to take the global mutex twice per master-token request (once to
-    // clone the token, once more for `touch()` after the gate).
+    // Auth happens before route dispatch, so the inner match arms don't need
+    // to re-check; if execution reaches them, this gate has already accepted
+    // the request at the right level.
     let is_master = {
         let snap = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let ok = !snap.master_token.is_empty()
@@ -1823,31 +1853,23 @@ fn handle_connection<S: Read + Write>(
     if is_remote_peer {
         state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).touch();
     }
+    // The tab share sig that actually authorised this request (query `sig` or
+    // Bearer header), so handlers emit links at the same privilege level
+    // instead of guessing and handing a read-only visitor RW links.
+    let mut granted_sig: Option<String> = None;
     if !is_master && !is_remote_peer {
-        let allowed = if let Some(p) = provided_token.as_deref()
-            && let Some(rest) = path.strip_prefix("/tabs/by-id/")
-            && let Some((uuid, action)) = rest.split_once('/')
-            && matches!(
-                action,
-                "view" | "output" | "stream" | "input" | "files" | "outbox" | "inbox"
-            ) {
+        let presented_sig = query_sig.as_deref().or(auth_token.as_deref());
+        let allowed = if let Some((uuid, action)) = tab_share_path
+            && let Some(p) = presented_sig
+        {
             let state_g = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let verdict = state_g.tabs.iter().find(|t| &*t.id == uuid).and_then(|t| {
-                // Constant-time per-byte comparison so a brute-force
-                // probe can't shave bits off the search space by
-                // timing how long the reject takes (audit #2).
-                let rw_match =
-                    !t.share_token_rw.is_empty() && constant_time_eq(t.share_token_rw.as_bytes(), p.as_bytes());
-                let ro_match =
-                    !t.share_token_ro.is_empty() && constant_time_eq(t.share_token_ro.as_bytes(), p.as_bytes());
-                // Mutating + privileged-read share-token actions
-                // require RW. The RO link is read-only by construction
-                // so:
-                //   - POST /files (upload): RW only — already enforced
-                //   - GET  /inbox        : RW only — RO recipients
-                //                          shouldn't enumerate what
-                //                          other RW users uploaded
-                //   - POST /input        : RW only
+                let rw_match = !t.link_sig_rw.is_empty() && constant_time_eq(t.link_sig_rw.as_bytes(), p.as_bytes());
+                let ro_match = !t.link_sig_ro.is_empty() && constant_time_eq(t.link_sig_ro.as_bytes(), p.as_bytes());
+                // A `ro=1` URL is bound to the read-only tag; stripping `ro=1`
+                // makes the rw derivation not match, and an ro tag cannot be
+                // upgraded to rw.
+                let rw_match = rw_match && !query_ro;
                 let needs_rw = matches!(action, "input" | "inbox") || (action == "files" && method.as_str() == "POST");
                 if needs_rw {
                     if rw_match {
@@ -1865,17 +1887,26 @@ fn handle_connection<S: Read + Write>(
             });
             if verdict == Some(true) {
                 state_g.touch();
+                granted_sig = Some(p.to_owned());
             }
+            drop(state_g);
             verdict
+        } else if decisions_doc_path && let Some(p) = presented_sig {
+            let state_g = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let expected = decisions_link_sig(&state_g.master_token);
+            let ok = !expected.is_empty() && constant_time_eq(p.as_bytes(), expected.as_bytes());
+            if ok {
+                state_g.touch();
+            }
+            drop(state_g);
+            ok.then_some(true)
         } else {
             None
         };
         match allowed {
-            Some(true) => {
-                share_token_authorised = true;
-            }
+            Some(true) => {}
             Some(false) => {
-                error_negotiated(stream, 403, "share token is read-only", wants_html);
+                error_negotiated(stream, 403, "share link is read-only", wants_html);
                 return;
             }
             None => {
@@ -1885,7 +1916,6 @@ fn handle_connection<S: Read + Write>(
             }
         }
     }
-    let _ = share_token_authorised;
 
     // The activity-signal bump ("a real client is talking to us" — keeps
     // the GUI input drain / headless main loop on their fast tick) now
@@ -2041,7 +2071,10 @@ fn handle_connection<S: Read + Write>(
             _ => method_not_allowed(stream),
         },
         "/decisions/view" => match method.as_str() {
-            "GET" => write_reply(stream, decisions_route::view(&envelope)),
+            "GET" => {
+                let sig = decisions_link_sig_for(state);
+                write_reply(stream, decisions_route::view(&envelope, &sig));
+            }
             _ => method_not_allowed(stream),
         },
         "/decisions/pdf" => match method.as_str() {
@@ -2069,7 +2102,10 @@ fn handle_connection<S: Read + Write>(
                 write_reply(stream, catbus::messages_request(&envelope, state).into());
             }
             "GET" if p.ends_with("/view") => {
-                write_reply(stream, view::run(&envelope, state, had_trailing_slash).into());
+                write_reply(
+                    stream,
+                    view::run(&envelope, state, had_trailing_slash, granted_sig.as_deref()).into(),
+                );
             }
             "GET" if p.ends_with("/output") => {
                 write_reply(stream, output::run(&envelope, state).into());
@@ -2100,17 +2136,25 @@ fn handle_connection<S: Read + Write>(
             "POST" if p.ends_with("/files") => {
                 write_reply(
                     stream,
-                    files::upload(&envelope, state, provided_token.as_deref()).into(),
+                    files::upload(
+                        &envelope,
+                        state,
+                        provided_token.as_deref().or_else(|| envelope.query_value("sig")),
+                    )
+                    .into(),
                 );
             }
             "GET" if p.ends_with("/files") => {
-                write_reply(stream, files::download(&envelope, state).into());
+                write_reply(stream, files::download(&envelope, state, granted_sig.as_deref()).into());
             }
             // A named download: `/tabs/<key>/outbox/<name>`. The name is in the
             // path so the browser's fallback filename is already correct when an
             // `<a download>` is ignored (it is, cross-origin).
             "GET" if p.contains("/outbox/") => {
-                write_reply(stream, files::download_by_path(&envelope, state).into());
+                write_reply(
+                    stream,
+                    files::download_by_path(&envelope, state, granted_sig.as_deref()).into(),
+                );
             }
             // List `outbox/` or `inbox/` contents so the viewer can
             // render the download / sent-files panels. The panel header
@@ -2118,7 +2162,7 @@ fn handle_connection<S: Read + Write>(
             // Claude / their agent ("read inbox/foo.txt"). RO + RW
             // share-tokens both allowed, master token always allowed.
             "GET" if p.ends_with("/outbox") || p.ends_with("/inbox") => {
-                write_reply(stream, outbox::list(&envelope, state).into());
+                write_reply(stream, outbox::list(&envelope, state, granted_sig.as_deref()).into());
             }
             "POST" if p.starts_with("/tabs/by-id/") && p.ends_with("/lock") => {
                 write_reply(stream, lock::run(&envelope, state).into());
@@ -2298,7 +2342,7 @@ async fn handle_hyper_request(
     // can return a 101 Switching Protocols + park the connection.
     if let Some((key, is_uuid)) = crate::api_ws::parse_ws_path(&path) {
         let key = key.to_string();
-        return Ok(crate::api_ws::handle_upgrade(req, state, &token, read_only, key, is_uuid).map(BodyExt::boxed));
+        return Ok(crate::api_ws::handle_upgrade(req, state, read_only, key, is_uuid).map(BodyExt::boxed));
     }
     // Anthropic API relay (streaming SSE) — also handled natively so the
     // response body can stream, escaping the buffered `Full<Bytes>` path (like
@@ -3064,8 +3108,8 @@ pub fn test_snapshot_tab(id: &str, name: &str) -> SnapshotTab {
         rows: 24,
         raw_output: "".into(),
         raw_cursor: None,
-        share_token_rw: "".into(),
-        share_token_ro: "".into(),
+        link_sig_rw: "".into(),
+        link_sig_ro: "".into(),
         locked: false,
         schedule: None,
         bg_color: "".into(),
@@ -3158,7 +3202,6 @@ pub fn test_snapshot(tabs: Vec<SnapshotTab>) -> TabSnapshot {
         pending_context_changes: vec![],
         pending_assignment_changes: vec![],
         pending_token_rotations: vec![],
-        pending_share_mints: vec![],
         pending_schedule_changes: vec![],
         pending_new_tabs: std::collections::VecDeque::new(),
         pending_limit_changes: Vec::new(),
@@ -4746,12 +4789,10 @@ mod tests {
     }
 
     #[test]
-    fn get_root_with_query_token() {
+    fn get_root_with_query_token_is_rejected() {
         let (port, _, token) = spawn_server();
         let resp = request(port, &format!("GET /?token={token} HTTP/1.1\r\n\r\n"));
-        assert_eq!(status_code(&resp), 200);
-        let json: serde_json::Value = serde_json::from_str(body(&resp)).unwrap();
-        assert!(json["app"].as_str().unwrap().contains("tab-atelier"));
+        assert_eq!(status_code(&resp), 401);
     }
 
     #[test]
@@ -5609,8 +5650,8 @@ mod tests {
     fn rotate_tokens_revokes_share_links() {
         let (port, state, master) = spawn_server();
         // Give tab-a a share token; confirm it authorises a read.
-        state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tabs[0].share_token_rw = "sharetok123".into();
-        let resp = request(port, "GET /tabs/by-id/tab-a/output?token=sharetok123 HTTP/1.1\r\n\r\n");
+        state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tabs[0].link_sig_rw = "sharetok123".into();
+        let resp = request(port, "GET /tabs/by-id/tab-a/output?sig=sharetok123 HTTP/1.1\r\n\r\n");
         assert_eq!(status_code(&resp), 200, "share token works before rotation");
         // Rotate — master token only.
         let resp = request(
@@ -5620,21 +5661,23 @@ mod tests {
             ),
         );
         assert_eq!(status_code(&resp), 200);
-        // Snapshot token cleared immediately → the old link now 401s.
-        assert!(
-            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tabs[0]
-                .share_token_rw
-                .is_empty(),
-            "snapshot share token cleared"
+        // Snapshot signature replaced immediately -> the old link now 401s.
+        assert_ne!(
+            &*state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tabs[0].link_sig_rw,
+            "sharetok123",
+            "snapshot link signature rotated"
         );
-        let resp = request(port, "GET /tabs/by-id/tab-a/output?token=sharetok123 HTTP/1.1\r\n\r\n");
+        let resp = request(port, "GET /tabs/by-id/tab-a/output?sig=sharetok123 HTTP/1.1\r\n\r\n");
         assert_eq!(status_code(&resp), 401, "old share link now 401");
         let pending = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending_token_rotations
             .clone();
-        assert!(pending.contains(&"tab-a".to_string()), "runtime clear queued");
+        assert!(
+            pending.iter().any(|(id, secret)| id == "tab-a" && secret.len() == 64),
+            "runtime secret rotation queued"
+        );
     }
 
     #[test]
@@ -6191,9 +6234,14 @@ mod tests {
     }
 
     #[test]
-    fn query_token_with_extra_params() {
+    fn query_token_is_rejected_and_header_token_works() {
         let (port, _, token) = spawn_server();
         let resp = request(port, &format!("GET /tabs?foo=bar&token={token}&baz=1 HTTP/1.1\r\n\r\n"));
+        assert_eq!(status_code(&resp), 401);
+        let resp = request(
+            port,
+            &format!("GET /tabs?foo=bar HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
         assert_eq!(status_code(&resp), 200);
     }
 
@@ -6307,7 +6355,7 @@ mod tests {
         }
         let resp = request(
             port,
-            &format!("GET /tabs/0/output?lines=3&token={token} HTTP/1.1\r\n\r\n"),
+            &format!("GET /tabs/0/output?lines=3 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
         );
         assert_eq!(status_code(&resp), 200);
         assert_eq!(body(&resp), "line 8\nline 9\nline 10");
@@ -6318,7 +6366,7 @@ mod tests {
         let (port, _, token) = spawn_server();
         let resp = request(
             port,
-            &format!("GET /tabs/0/output?lines=99&token={token} HTTP/1.1\r\n\r\n"),
+            &format!("GET /tabs/0/output?lines=99 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
         );
         assert_eq!(status_code(&resp), 200);
         assert_eq!(body(&resp), "$ ls\nfoo bar baz");
@@ -6659,7 +6707,7 @@ mod tests {
         // /view needs a share token on the path; mint one for tab 0.
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.tabs[0].share_token_rw = "view-token".into();
+            s.tabs[0].link_sig_rw = "view-token".into();
         }
         let raw = request_bytes(
             port,
@@ -6977,7 +7025,7 @@ mod tests {
     #[test]
     fn download_emits_rfc5987_filename_and_nosniff() {
         let (port, state, token) = spawn_server();
-        let cwd = make_cwd_with_outbox(&[("Frédéric report.txt", b"hi")]);
+        let cwd = make_cwd_with_outbox(&[("R\u{e9}sum\u{e9} report.txt", b"hi")]);
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             s.tabs[0].cwd = Some(cwd.path().to_string_lossy().into());
@@ -6986,7 +7034,7 @@ mod tests {
         let raw = request_bytes(
             port,
             &format!(
-                "GET /tabs/0/files?path=outbox/Fr%C3%A9d%C3%A9ric%20report.txt HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+                "GET /tabs/0/files?path=outbox/R%C3%A9sum%C3%A9%20report.txt&download=1 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"
             ),
         );
         let (h, b) = split_response(&raw);
@@ -6994,7 +7042,7 @@ mod tests {
         assert_eq!(b, b"hi");
         let disp = header_value(&h, "content-disposition").expect("content-disposition");
         assert!(
-            disp.contains("filename*=UTF-8''Fr%C3%A9d%C3%A9ric%20report.txt"),
+            disp.contains("filename*=UTF-8''R%C3%A9sum%C3%A9%20report.txt"),
             "RFC 5987 filename* present, got: {disp}"
         );
         assert!(disp.contains("filename=\""), "ASCII fallback also present, got: {disp}");
@@ -7016,13 +7064,17 @@ mod tests {
                 b"<!DOCTYPE html><html><body><h1>Page</h1><img src=\"chart.png\"></body></html>",
             ),
             ("note.txt", b"plain"),
+            ("style.css", b"body{}"),
+            (
+                "change.diff",
+                b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n",
+            ),
         ]);
-        let tab_id = {
+        {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             s.tabs[0].cwd = Some(cwd.path().to_string_lossy().into());
             s.invalidate_tabs();
-            s.tabs[0].id.clone()
-        };
+        }
         // Markdown viewed as HTML: server-rendered page with rewritten image URL and toolbar.
         let raw = request_bytes(
             port,
@@ -7038,7 +7090,10 @@ mod tests {
         let html = String::from_utf8_lossy(&b);
         assert!(html.contains("<strong>fort</strong>"));
         assert!(html.contains("ta-tools"));
-        assert!(html.contains(&format!("/tabs/by-id/{tab_id}/files?path=outbox%2Fchart.png")));
+        assert!(
+            html.contains("../files?path=outbox%2Fchart.png"),
+            "markdown image is rewritten relative to the path-addressed viewer: {html}"
+        );
         // HTML document: original markup kept, toolbar injected.
         let raw = request_bytes(
             port,
@@ -7049,34 +7104,94 @@ mod tests {
         let page = String::from_utf8_lossy(&b);
         assert!(page.contains("<h1>Page</h1>"));
         assert!(page.contains("ta-tools"));
-        // Both kinds render to PDF; the attachment is named after the source.
-        for (name, pdf_name) in [("report.md", "report.pdf"), ("page.html", "page.pdf")] {
+        assert!(!page.contains("Download PDF"));
+        // Diff documents render through delta, with no PDF icon.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/change.diff?view=html HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 200"), "got: {h}");
+        let diff_page = String::from_utf8_lossy(&b);
+        assert!(diff_page.contains("class=\"delta"));
+        assert!(!diff_page.contains("Download PDF"));
+        // Markdown renders to PDF; the attachment is named after the source.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/report.md?view=pdf HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 200"), "got {h}");
+        assert_eq!(header_value(&h, "content-type"), Some("application/pdf"));
+        assert_eq!(
+            header_value(&h, "content-disposition"),
+            Some("attachment; filename=\"report.pdf\"")
+        );
+        assert!(b.starts_with(b"%PDF-"));
+        // HTML and diff documents cannot be rendered to PDF.
+        for name in ["page.html", "change.diff"] {
             let raw = request_bytes(
                 port,
                 &format!("GET /tabs/0/outbox/{name}?view=pdf HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
             );
-            let (h, b) = split_response(&raw);
-            assert!(h.starts_with("HTTP/1.1 200"), "{name}: got {h}");
-            assert_eq!(header_value(&h, "content-type"), Some("application/pdf"));
-            assert_eq!(
-                header_value(&h, "content-disposition"),
-                Some(format!("attachment; filename=\"{pdf_name}\"").as_str())
-            );
-            assert!(b.starts_with(b"%PDF-"), "{name} did not start with %PDF-");
+            let (h, _b) = split_response(&raw);
+            assert!(h.starts_with("HTTP/1.1 415"), "{name}: got {h}");
         }
-        // Inline raw subresource: real content type, no attachment header.
+        // Inline subresource allowlist: CSS serves with its real content type,
+        // no attachment header.
         let raw = request_bytes(
             port,
-            &format!("GET /tabs/0/outbox/report.md?inline=1 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+            &format!("GET /tabs/0/outbox/style.css?inline=1 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
         );
         let (h, _b) = split_response(&raw);
         assert!(h.starts_with("HTTP/1.1 200"), "got: {h}");
         assert!(
             header_value(&h, "content-type")
                 .unwrap_or_default()
-                .contains("text/markdown")
+                .contains("text/css")
         );
         assert!(header_value(&h, "content-disposition").is_none());
+        // `inline=1` cannot force an attachment-only file inline, neither a
+        // Markdown document nor an active HTML upload.
+        for name in ["report.md", "page.html"] {
+            let raw = request_bytes(
+                port,
+                &format!("GET /tabs/0/outbox/{name}?inline=1 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+            );
+            let (h, _b) = split_response(&raw);
+            assert!(h.starts_with("HTTP/1.1 200"), "{name}: got {h}");
+            assert!(
+                header_value(&h, "content-disposition")
+                    .unwrap_or_default()
+                    .starts_with("attachment"),
+                "{name}: inline=1 must not bypass the allowlist: {h}"
+            );
+        }
+        // Plain text displays inline by default, without the inline flag.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/note.txt HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, _b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 200"), "got: {h}");
+        assert!(
+            header_value(&h, "content-type")
+                .unwrap_or_default()
+                .contains("text/plain")
+        );
+        assert!(header_value(&h, "content-disposition").is_none());
+        // download=1 forces the attachment even for an inline-by-default type.
+        let raw = request_bytes(
+            port,
+            &format!("GET /tabs/0/outbox/note.txt?download=1 HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        let (h, _b) = split_response(&raw);
+        assert!(h.starts_with("HTTP/1.1 200"), "got: {h}");
+        assert!(
+            header_value(&h, "content-disposition")
+                .unwrap_or_default()
+                .starts_with("attachment")
+        );
         // Non-document files cannot be viewed as documents.
         let raw = request_bytes(
             port,
@@ -7130,7 +7245,7 @@ mod tests {
         std::fs::write(cwd.path().join("inbox").join("uploaded.txt"), b"hi").unwrap();
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.tabs[0].share_token_rw = "rw-inbox-tok".into();
+            s.tabs[0].link_sig_rw = "rw-inbox-tok".into();
             s.tabs[0].cwd = Some(cwd.path().to_string_lossy().into());
             s.invalidate_tabs();
         }
@@ -7153,7 +7268,7 @@ mod tests {
         std::fs::create_dir_all(cwd.path().join("inbox")).unwrap();
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.tabs[0].share_token_ro = "ro-inbox-tok".into();
+            s.tabs[0].link_sig_ro = "ro-inbox-tok".into();
             s.tabs[0].cwd = Some(cwd.path().to_string_lossy().into());
             s.invalidate_tabs();
         }
@@ -7174,7 +7289,7 @@ mod tests {
         let (port, state, token) = spawn_server();
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.tabs[0].share_token_rw = "view-csp-tok".into();
+            s.tabs[0].link_sig_rw = "view-csp-tok".into();
         }
         let raw = request_bytes(
             port,
@@ -7201,7 +7316,7 @@ mod tests {
         let (port, state, _master_token) = spawn_server();
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.tabs[0].share_token_ro = "ro-token".into();
+            s.tabs[0].link_sig_ro = "ro-token".into();
             s.tabs[0].cwd = Some("/tmp".into());
             s.invalidate_tabs();
         }
@@ -7221,7 +7336,7 @@ mod tests {
         let cwd = make_cwd_with_outbox(&[("doc.txt", b"hello ro")]);
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.tabs[0].share_token_ro = "ro-token-2".into();
+            s.tabs[0].link_sig_ro = "ro-token-2".into();
             s.tabs[0].cwd = Some(cwd.path().to_string_lossy().into());
             s.invalidate_tabs();
         }
@@ -7273,7 +7388,7 @@ mod tests {
         let cwd = make_cwd_with_outbox(&[("a.txt", b"a")]);
         {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.tabs[0].share_token_ro = "ro-token-3".into();
+            s.tabs[0].link_sig_ro = "ro-token-3".into();
             s.tabs[0].cwd = Some(cwd.path().to_string_lossy().into());
             s.invalidate_tabs();
         }
@@ -7439,14 +7554,14 @@ mod tests {
         state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).tabs[0].bg_color = "#445566".into();
         let resp = request(
             port,
-            &format!("GET /tabs/by-id/tab-a/view?token={token} HTTP/1.1\r\n\r\n"),
+            &format!("GET /tabs/by-id/tab-a/view HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
         );
         assert_eq!(status_code(&resp), 200);
         assert!(body(&resp).contains("#445566"), "template substitutes the override");
         // And the default when no override is set (tab-b).
         let resp = request(
             port,
-            &format!("GET /tabs/by-id/tab-b/view?token={token} HTTP/1.1\r\n\r\n"),
+            &format!("GET /tabs/by-id/tab-b/view HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
         );
         assert_eq!(status_code(&resp), 200);
         assert!(body(&resp).contains(crate::DEFAULT_TAB_BG_COLOR));

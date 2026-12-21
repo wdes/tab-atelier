@@ -47,10 +47,12 @@ import { kioskHtml, reportsView, reportItemHtml, reportsHtml, intentMarkdown } f
 
 // ============================ reportItemHtml — local viewer link + remote-link seam ============================
 {
-  const item = reportItemHtml({ name: "rapport-x.md", path: "outbox/rapport-x.md" }, true);
-  // A LOCAL viewer link (the sandboxed route the decisions' docs use), with the page token param
-  // (href is HTML-escaped, so `&` reads `&amp;`; the token VALUE is empty under node — no location).
-  assert.match(item, /<a class="kk-file" href="\/decisions\/view\?path=outbox%2Frapport-x.md&amp;token=/, "local /decisions/view viewer link + token param");
+  const item = reportItemHtml(
+    { name: "rapport-x.md", path: "outbox/rapport-x.md", url: "/decisions/view?path=outbox%2Frapport-x.md&sig=abc" },
+    true,
+  );
+  // The API ships the signed viewer URL; the client renders it as-is.
+  assert.match(item, /<a class="kk-file" href="\/decisions\/view\?path=outbox%2Frapport-x.md&amp;sig=abc"/, "server-built local viewer link");
   assert.match(item, />rapport-x.md</, "the report name is shown");
   // ⭐ The LOCAL path is exposed as the remote-link seam; the seam is now FILLED (see
   // kiosk.remote-link.test.mjs) with an "Ouvrir en distant" link ALONGSIDE the
@@ -58,7 +60,7 @@ import { kioskHtml, reportsView, reportItemHtml, reportsHtml, intentMarkdown } f
   assert.match(item, /data-local-path="outbox\/rapport-x.md"/, "the local path is exposed as the remote-link seam");
   // No token when read-only.
   const ro = reportItemHtml({ name: "y.md", path: "outbox/y.md" }, false);
-  assert.ok(!/token=/.test(ro), "no token appended when read-only");
+  assert.ok(!/sig=/.test(ro), "no link when the API sent no URL");
   // XSS: a hostile name/path is escaped.
   const evil = reportItemHtml({ name: '<img src=x onerror=alert(1)>', path: '"><script>' }, true);
   assert.ok(!/<img|<script>/.test(evil), "hostile name/path is escaped");

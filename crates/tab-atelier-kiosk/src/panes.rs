@@ -18,9 +18,9 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use tab_atelier_api::marshal::Reply;
 use tab_atelier_api::problem;
 use tab_atelier_render::{
-    BackLink, DocumentKind, LinkResolver, Page, Toolbar, attachment_filename, document_kind, first_heading,
-    html_to_pdf, markdown_to_html, markdown_to_pdf, pdf_filename, prepare_html_document, render_markdown_page,
-    rewrite_markdown_for_pdf,
+    BackLink, DocumentKind, DocumentTimestamps, LinkResolver, Page, Toolbar, attachment_filename, diff_to_html,
+    document_kind, first_heading, markdown_to_html, markdown_to_pdf, pdf_filename, prepare_html_document,
+    render_markdown_page, rewrite_markdown_for_pdf,
 };
 
 use crate::intent::Intentions;
@@ -50,6 +50,9 @@ pub struct Panes {
     /// next tab rather than always at the first, so repeated fan-outs do not
     /// hammer whichever tab happens to be first.
     broadcast_cursor: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Secret signing path-bound kiosk document/outbox links (never the user
+    /// token).
+    link_secret: String,
 }
 
 impl Panes {
@@ -59,6 +62,7 @@ impl Panes {
         intentions: Intentions,
         web_root: PathBuf,
         catalog: Catalog,
+        link_secret: String,
     ) -> Self {
         Self {
             journal,
@@ -67,7 +71,36 @@ impl Panes {
             web_root,
             catalog,
             broadcast_cursor: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            link_secret,
         }
+    }
+
+    /// The secret signing path-bound kiosk document/outbox links.
+    #[must_use]
+    pub fn link_secret(&self) -> &str {
+        &self.link_secret
+    }
+
+    /// A server-built, path-bound signed viewer URL for a decision document.
+    #[must_use]
+    pub fn signed_doc_url(&self, path: &str) -> String {
+        let target = format!("/decisions/view?path={}", encode_query(path));
+        crate::links::signed_kiosk_url(&self.link_secret, "GET", &target)
+    }
+
+    /// Signed viewer URLs for the servable document files of a decision.
+    fn decision_file_links(
+        &self,
+        decision: &tab_atelier_decisions::Decision,
+    ) -> std::collections::BTreeMap<String, String> {
+        let mut links = std::collections::BTreeMap::new();
+        for file in &decision.files {
+            let kind = document_kind(file);
+            if kind != DocumentKind::Other && self.journal.contains_file(file) {
+                links.insert(file.clone(), self.signed_doc_url(file));
+            }
+        }
+        links
     }
 
     /// The directory the UI is served from.
@@ -106,7 +139,14 @@ impl Panes {
     pub fn list(&self, include_archived: bool) -> Answer<Decisions> {
         self.journal.list(include_archived).map_or_else(
             |_| Err(journal_unavailable()),
-            |decisions| Ok(Doc::ok(Decisions { decisions })),
+            |decisions| {
+                let links = decisions
+                    .iter()
+                    .map(|d| (d.id.clone(), self.decision_file_links(d)))
+                    .filter(|(_, m)| !m.is_empty())
+                    .collect();
+                Ok(Doc::ok(Decisions { decisions, links }))
+            },
         )
     }
 
@@ -117,11 +157,16 @@ impl Panes {
     pub fn file(&self, path: &str, download: bool) -> Reply {
         match self.journal.read_file_at(path) {
             Ok((resolved, bytes, content_type)) => {
+                let active_document = resolved
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase)
+                    .is_some_and(|extension| matches!(extension.as_str(), "html" | "htm" | "svg" | "xml"));
                 let mut reply = Reply::bytes(200, bytes.into())
                     .with_header("content-type", content_type.to_owned())
                     .with_header("x-content-type-options", "nosniff".to_owned())
                     .with_header("referrer-policy", "no-referrer".to_owned());
-                if download {
+                if download || active_document {
                     let name = resolved.file_name().and_then(|name| name.to_str()).unwrap_or(path);
                     reply = reply.with_header(
                         "content-disposition",
@@ -136,21 +181,18 @@ impl Panes {
 
     /// `GET /decisions/view?path=` — a Markdown or HTML decision document
     /// rendered server-side, with the download and PDF toolbar.
-    pub fn view(&self, path: &str, token: Option<&str>) -> Reply {
+    pub fn view(&self, path: &str) -> Reply {
         let document = match resolve_document(&self.journal, path) {
             Ok(document) => document,
             Err(reply) => return reply,
         };
-        let token = token.filter(|token| !token.is_empty());
         let links = KioskLinks {
             journal: &self.journal,
-            token,
+            link_secret: &self.link_secret,
         };
-        let toolbar = links.toolbar(&document.relative, "Download source", "Download PDF");
-        let back_href = token.map_or_else(
-            || "/kiosk".to_owned(),
-            |token| format!("/kiosk?token={}", encode_token(token)),
-        );
+        let pdf_title = (document.kind == DocumentKind::Markdown).then_some("Download PDF");
+        let toolbar = links.toolbar(&document.relative, "Download source", pdf_title);
+        let back_href = "/kiosk".to_owned();
         let back = BackLink {
             href: back_href,
             label: "Retour au kiosque".to_owned(),
@@ -175,6 +217,17 @@ impl Panes {
                 let html = String::from_utf8_lossy(&document.bytes);
                 html_reply(prepare_html_document(&html, &document.base_dir, &links, &toolbar))
             }
+            DocumentKind::Diff => {
+                let diff = String::from_utf8_lossy(&document.bytes);
+                let body = diff_to_html(&diff);
+                let title = file_stem(&document.relative);
+                html_reply(render_markdown_page(&Page {
+                    title: &title,
+                    body_html: &body,
+                    toolbar: &toolbar,
+                    back: Some(&back),
+                }))
+            }
         }
     }
 
@@ -184,20 +237,12 @@ impl Panes {
             Ok(document) => document,
             Err(reply) => return reply,
         };
-        let rendered = match document.kind {
-            DocumentKind::Markdown => {
-                let markdown = String::from_utf8_lossy(&document.bytes);
-                let rewritten = rewrite_markdown_for_pdf(&markdown, &document.base_dir);
-                markdown_to_pdf(&rewritten, &document.root)
-            }
-            DocumentKind::Html => {
-                let html = String::from_utf8_lossy(&document.bytes);
-                html_to_pdf(&html, &document.base_dir, &document.root)
-            }
-            DocumentKind::Other => {
-                return tab_atelier_api::text(415, "not a document that can be rendered");
-            }
-        };
+        if document.kind != DocumentKind::Markdown {
+            return tab_atelier_api::text(415, "PDF export is only available for Markdown documents");
+        }
+        let markdown = String::from_utf8_lossy(&document.bytes);
+        let rewritten = rewrite_markdown_for_pdf(&markdown, &document.base_dir);
+        let rendered = markdown_to_pdf(&rewritten, &document.root, &document.timestamps);
         match rendered {
             Ok(bytes) => Reply::bytes(200, bytes.into())
                 .with_header("content-type", "application/pdf".to_owned())
@@ -220,7 +265,10 @@ impl Panes {
     /// `POST /decisions/<id>/read` — mark read.
     pub fn read(&self, id: &str) -> Answer<DecisionOne> {
         match self.journal.mark_read(id) {
-            Ok(decision) => Ok(Doc::ok(DecisionOne { decision })),
+            Ok(decision) => {
+                let links = self.decision_file_links(&decision);
+                Ok(Doc::ok(DecisionOne { decision, links }))
+            }
             Err(error) => Err(decision_problem(&error)),
         }
     }
@@ -228,7 +276,10 @@ impl Panes {
     /// `POST /decisions/<id>/tranch` — rule, with a verdict.
     pub fn tranch(&self, id: &str, verdict: &str) -> Answer<DecisionOne> {
         match self.journal.tranch(id, verdict.trim()) {
-            Ok(decision) => Ok(Doc::ok(DecisionOne { decision })),
+            Ok(decision) => {
+                let links = self.decision_file_links(&decision);
+                Ok(Doc::ok(DecisionOne { decision, links }))
+            }
             Err(error) => Err(decision_problem(&error)),
         }
     }
@@ -236,7 +287,10 @@ impl Panes {
     /// `POST /decisions/<id>/archive` — take the card off the board.
     pub fn archive(&self, id: &str) -> Answer<DecisionOne> {
         match self.journal.archive(id) {
-            Ok(decision) => Ok(Doc::ok(DecisionOne { decision })),
+            Ok(decision) => {
+                let links = self.decision_file_links(&decision);
+                Ok(Doc::ok(DecisionOne { decision, links }))
+            }
             Err(error) => Err(decision_problem(&error)),
         }
     }
@@ -247,7 +301,13 @@ impl Panes {
     /// an `Answer`: reading a directory either lists it or comes back empty,
     /// and there is no status to report beyond 200.
     pub fn reports(&self) -> Doc<Reports> {
-        let reports = reports::list(&self.journal.outbox);
+        let reports: Vec<crate::reports::Report> = reports::list(&self.journal.outbox)
+            .into_iter()
+            .map(|mut report| {
+                report.url = self.signed_doc_url(&report.path);
+                report
+            })
+            .collect();
         Doc::ok(Reports { reports })
     }
 
@@ -276,7 +336,10 @@ impl Panes {
     /// `POST /intent/new` — start an intention.
     pub fn intent_new(&self, title: &str, repo: &str, pitch: &str) -> Answer<IntentOne> {
         match self.intentions.create(title, repo, pitch) {
-            Ok(intent) => Ok(Doc::created(IntentOne { intent })),
+            Ok(intent) => {
+                let name = intent.title.clone();
+                Ok(Doc::created(IntentOne { intent, name }))
+            }
             Err(why) => Err(Doc::problem(400, &why)),
         }
     }
@@ -461,20 +524,6 @@ fn encode_query(value: &str) -> String {
     utf8_percent_encode(value, SET).to_string()
 }
 
-fn encode_token(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
-        {
-            out.push(char::from(byte));
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(&mut out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
 fn file_stem(relative: &str) -> String {
     let name = relative.rsplit('/').next().unwrap_or(relative);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_owned()
@@ -486,9 +535,17 @@ struct ResolvedDocument {
     kind: DocumentKind,
     root: PathBuf,
     base_dir: String,
+    timestamps: DocumentTimestamps,
 }
 
 fn resolve_document(journal: &Journal, raw: &str) -> Result<ResolvedDocument, Reply> {
+    match journal.file_len_at(raw) {
+        Ok(len) if len > tab_atelier_render::MAX_DOCUMENT_BYTES as u64 => {
+            return Err(tab_atelier_api::text(413, "document is too large to render"));
+        }
+        Ok(_) => {}
+        Err(error) => return Err(decision_error(&error)),
+    }
     let (resolved, bytes, _content_type) = match journal.read_file_at(raw) {
         Ok(read) => read,
         Err(error) => return Err(decision_error(&error)),
@@ -505,12 +562,14 @@ fn resolve_document(journal: &Journal, raw: &str) -> Result<ResolvedDocument, Re
         .rsplit_once('/')
         .map_or_else(String::new, |(dir, _)| dir.to_owned());
     let kind = document_kind(&relative);
+    let timestamps = DocumentTimestamps::from_path(&resolved);
     Ok(ResolvedDocument {
         relative,
         bytes,
         kind,
         root,
         base_dir,
+        timestamps,
     })
 }
 
@@ -520,32 +579,33 @@ fn html_reply(html: String) -> Reply {
         .with_header("referrer-policy", "no-referrer".to_owned())
         .with_header("x-content-type-options", "nosniff".to_owned())
         .with_header("x-frame-options", "DENY".to_owned())
+        .with_header("content-security-policy", DOCUMENT_CSP.to_owned())
         .with_header("cache-control", "no-store".to_owned())
 }
+
+/// Rendered documents are self-contained: scripts are refused (raw HTML from a
+/// document may not run with kiosk origin credentials), while remote images,
+/// stylesheets and fonts stay allowed.
+const DOCUMENT_CSP: &str = "default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline' https: http:; font-src 'self' data: https: http:; script-src 'none'; object-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 /// Builds the URLs a rendered decision document links to, carrying the token.
 struct KioskLinks<'a> {
     journal: &'a Journal,
-    token: Option<&'a str>,
+    link_secret: &'a str,
 }
 
 impl KioskLinks<'_> {
     fn url(&self, route: &str, relative_to_outbox: &str, extra: &str) -> String {
         let path = self.journal.route_path(relative_to_outbox);
-        let mut url = format!("/decisions/{route}?path={}{extra}", encode_query(&path));
-        if let Some(token) = self.token {
-            url.push_str("&token=");
-            url.push_str(&encode_token(token));
-        }
-        url
+        let target = format!("/decisions/{route}?path={}{extra}", encode_query(&path));
+        crate::links::signed_kiosk_url(self.link_secret, "GET", &target)
     }
 
-    fn toolbar(&self, relative: &str, download_title: &str, pdf_title: &str) -> Toolbar {
+    fn toolbar(&self, relative: &str, download_title: &str, pdf_title: Option<&str>) -> Toolbar {
         Toolbar {
             download_href: self.url("file", relative, "&download=1"),
             download_title: download_title.to_owned(),
-            pdf_href: self.url("pdf", relative, ""),
-            pdf_title: pdf_title.to_owned(),
+            pdf: pdf_title.map(|title| (self.url("pdf", relative, ""), title.to_owned())),
         }
     }
 }

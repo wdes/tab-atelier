@@ -15,18 +15,11 @@
     // case so we don't false-positive into the chip.
     const BUILD_HASH = TAB.buildHash;
     const PARAMS = new URLSearchParams(location.search);
-    const TOKEN = PARAMS.get("token") || "";
     const READ_ONLY = PARAMS.get("ro") === "1";
-    const headers = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
+    // All API URLs are built and signed by the server and arrive in the page;
+    // the viewer never assembles links or carries a credential.
+    const URLS = TAB.urls || {};
     const status = document.getElementById("status");
-
-    // The page lives at `<some-prefix>/tabs/<TAB_KEY>/view`. Resolve
-    // siblings (`output`, `input`) as relative paths so a reverse
-    // proxy (Caddy, nginx) that mounts us under any prefix continues
-    // to work — absolute `/tabs/...` URLs bypass the prefix and 404.
-    // Strip the trailing `view` to land on the parent directory;
-    // fetch('output') from that base resolves correctly.
-    const BASE = location.pathname.replace(/\/view\/?$/, "/");
 
     const term = new Terminal({
       // REQUIRED for the Unicode 11 width addon below: xterm.js gates the
@@ -563,11 +556,6 @@
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => document.body.classList.remove("toasting"), ms);
     }
-    // Suffix the auth token so `<a download>` clicks work — browsers
-    // don't send the Authorization header for navigations.
-    function tokenSuffix(initial = "?") {
-      return TOKEN ? `${initial}token=${encodeURIComponent(TOKEN)}` : "";
-    }
     // Upload a single File via XMLHttpRequest (fetch can't surface
     // upload-progress events). Reports percentage in the status bar,
     // pops a toast on success / error.
@@ -582,9 +570,7 @@
           return;
         }
         const xhr = new XMLHttpRequest();
-        const url = `${BASE}files?name=${encodeURIComponent(name)}${TOKEN ? "&token=" + encodeURIComponent(TOKEN) : ""}`;
-        xhr.open("POST", url);
-        if (TOKEN) xhr.setRequestHeader("Authorization", "Bearer " + TOKEN);
+        xhr.open("POST", `${URLS.files}&name=${encodeURIComponent(name)}`);
         xhr.setRequestHeader("Content-Type", "application/octet-stream");
         xhr.upload.addEventListener("progress", (e) => {
           if (e.lengthComputable) {
@@ -817,23 +803,15 @@
       const meta = `${humanSize(f.size)} · ${new Date(f.mtime * 1000).toISOString().slice(0, 16).replace("T", " ")}`;
       if (kind === "outbox") {
         const a = document.createElement("a");
-        // The filename is the LAST URL SEGMENT, not a query parameter. An
-        // `<a download>` only applies to same-origin URLs, so as soon as the
-        // page and the API differ (a share link, a tunnel) the browser
-        // ignores the attribute and names the file after the URL — which is
-        // how `…/files?path=…` became `files.bin`. With the name in the path
-        // the fallback is already right, and Content-Disposition agrees.
-        const segs = `outbox/${relPath}`.split("/").map(encodeURIComponent).join("/");
-        const tokenQuery = TOKEN ? "token=" + encodeURIComponent(TOKEN) : "";
-        // Markdown and HTML documents open in the server-rendered viewer
-        // (with download/PDF toolbar); everything else keeps downloading.
-        const viewable = /\.(md|markdown|html|htm)$/i.test(f.name || relPath);
-        if (viewable) {
-          a.href = `${BASE}${segs}?view=html${tokenQuery ? "&" + tokenQuery : ""}`;
+        // The API ships the signed URL relative to the listing; resolve it
+        // against the listing URL's directory (not the page, which a proxy
+        // may have rewritten with a trailing slash).
+        const base = new URL(".", new URL(URLS[kind], location.href));
+        a.href = new URL(f.view_url || f.url || "", base).href;
+        if (f.view_url || f.inline) {
           a.target = "_blank";
           a.rel = "noopener";
         } else {
-          a.href = `${BASE}${segs}${tokenQuery ? "?" + tokenQuery : ""}`;
           a.download = f.name;
         }
         a.draggable = true;
@@ -923,7 +901,7 @@
       filesList.textContent = "loading…";
       filesDir.textContent = "";
       try {
-        const r = await fetch(`${BASE}${kind}`, { headers });
+        const r = await fetch(URLS[kind]);
         if (!r.ok) { filesList.textContent = `error: ${r.status}`; return; }
         const j = await r.json();
         const files = j.files || [];
@@ -1029,11 +1007,10 @@
     });
 
     function wsUrl() {
-      const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const params = new URLSearchParams();
-      if (TOKEN) params.set("token", TOKEN);
-      params.set("since", String(ringOffset));
-      return `${proto}//${location.host}${BASE}ws?${params.toString()}`;
+      const u = new URL(URLS.ws, location.href);
+      u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      u.searchParams.set("since", String(ringOffset));
+      return u.href;
     }
 
     function renderStatus() {

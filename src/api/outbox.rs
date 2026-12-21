@@ -28,6 +28,14 @@ pub struct FileEntry {
     pub size: u64,
     /// Unix seconds of the last modification.
     pub mtime: u64,
+    /// Server-built signed URL (relative to the viewer page) that downloads
+    /// the file with its native content type/disposition.
+    pub url: String,
+    /// Server-built signed viewer URL for Markdown, HTML and diff documents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_url: Option<String>,
+    /// Whether the browser displays this type inline instead of downloading.
+    pub inline: bool,
 }
 
 /// The listing, or an empty one when the tab has no cwd or the directory is
@@ -38,7 +46,11 @@ pub(super) struct Tree {
     dir: String,
 }
 
-pub(super) fn list(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Result<Doc<Tree>, Failure> {
+pub(super) fn list(
+    request: &Request<'_>,
+    state: &Arc<Mutex<TabSnapshot>>,
+    share_sig: Option<&str>,
+) -> Result<Doc<Tree>, Failure> {
     let dirname = if request.path.ends_with("/outbox") {
         "outbox"
     } else {
@@ -62,6 +74,9 @@ pub(super) fn list(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Re
         return Err(Failure::problem(404, "tab index out of range"));
     };
     let cwd = t.cwd.clone();
+    let tab_id = t.id.to_string();
+    let sig_rw = t.link_sig_rw.to_string();
+    let sig_ro = t.link_sig_ro.to_string();
     drop(snap);
     let Some(cwd) = cwd else {
         return Ok(empty());
@@ -93,6 +108,29 @@ pub(super) fn list(request: &Request<'_>, state: &Arc<Mutex<TabSnapshot>>) -> Re
     // typed entries this is a plain string compare with no "missing field"
     // case to worry about.
     files.sort_by(|a, b| a.path.cmp(&b.path));
+    // Build the signed URLs server-side; the viewer never assembles one.
+    let sig = match share_sig {
+        Some(sig) if !sig_ro.is_empty() && crate::api::constant_time_eq(sig.as_bytes(), sig_ro.as_bytes()) => sig_ro,
+        _ => sig_rw,
+    };
+    let encoded_sig = super::files::encode_token(&sig);
+    // Links are relative to this listing's directory; numeric-key listings
+    // therefore point at the UUID form the signed gate accepts.
+    let by_id_prefix = if request.path.starts_with("/tabs/by-id/") {
+        String::new()
+    } else {
+        format!("../by-id/{tab_id}/")
+    };
+    for file in &mut files {
+        let rel = super::files::encode_query(&format!("{dirname}/{}", file.path));
+        file.url = format!("{by_id_prefix}files?path={rel}&sig={encoded_sig}");
+        if tab_atelier_render::document_kind(&file.path) == tab_atelier_render::DocumentKind::Other {
+            file.inline = super::files::inline_by_default(std::path::Path::new(&file.path));
+        } else {
+            file.view_url = Some(format!("{by_id_prefix}files?path={rel}&view=html&sig={encoded_sig}"));
+            file.inline = false;
+        }
+    }
     Ok(Doc::ok(Tree {
         files,
         dir: dir_path.to_string_lossy().into_owned(),

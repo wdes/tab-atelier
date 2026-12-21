@@ -639,7 +639,7 @@ fn document_value(info: &SpecInfo, routes: &[Route]) -> Value {
                 "shareToken": {
                     "type": "http",
                     "scheme": "bearer",
-                    "description": "A per-tab share token; it reaches only the read routes of that tab.",
+                    "description": "A signed per-tab share link tag (HMAC over the tab secret); it reaches only the routes of that tab at the link's read/write level.",
                 },
             },
             "responses": {

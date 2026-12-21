@@ -6,27 +6,32 @@
 // import stays side-effect-free off-browser.
 "use strict";
 
-// Pure: append the current page's share-token to a viewer URL so a right-click
-// "open viewer" carries it. The viewer routes require a token, and the kiosk
-// token is now a read-only observability credential for the whole fleet, so the
-// page token is exactly what authorises the viewer. Host stays RELATIVE (works
-// loopback AND behind a public host). No url/token -> passthrough.
-export function viewerUrlWithToken(url, token) {
-  if (!url || !token) return url || "";
-  return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
-}
-
 // The READABLE viewer for a linked document: /decisions/view renders Markdown
 // and HTML server-side with a download/PDF toolbar. /decisions/file stays the
 // raw bytes for downloads and subresources.
-export const VIEWER_URL = "/decisions/view";
-
 // The share-token the daemon gated this page on (master or the global kiosk
 // token), carried in the page URL's `?token=` exactly like the tab viewer
 // (main.js). Sent as `Authorization: Bearer` on every fetch so a remote,
 // token-only load authorises. Guarded so importing this module under Node (the
 // self-check) — where `location` is undefined — stays side-effect-free.
-const TOKEN = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("token") || "";
+// The page token also survives a trip to a rendered document: the document's
+// toolbar back-link is a bare "/kiosk", so remember the token in sessionStorage
+// and pick it up again when the shell reloads. It never leaves this origin.
+const TOKEN_STORAGE_KEY = "ta-dash.token";
+function readPageToken() {
+  if (typeof location === "undefined") return "";
+  const fromQuery = new URLSearchParams(location.search).get("token") || "";
+  try {
+    if (fromQuery) {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, fromQuery);
+      return fromQuery;
+    }
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return fromQuery;
+  }
+}
+const TOKEN = readPageToken();
 const AUTH_HEADERS = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
 
 function escapeHtml(s) {
@@ -176,14 +181,13 @@ export const REMOTE_BASE = (function () {
 // loopback/LAN address — we prefix the fixed remote host onto the SAME relative viewer path
 // (/decisions/view?path=…) + the page token, reusing viewerUrlWithToken (auth = the PO tunnel's job,
 // not ours). Segment-encoded (keeps slashes readable, encodes spaces/specials). Empty path → "".
-export function toRemoteLink(localPath, token = TOKEN, base = REMOTE_BASE) {
-  const path = String(localPath == null ? "" : localPath).trim().replace(/^\.?\//, "");
+export function toRemoteLink(signedPath, base = REMOTE_BASE) {
+  const path = String(signedPath == null ? "" : signedPath).trim();
   // No configured host means no remote link. Returning the path anyway would
   // render a *relative* href where a shareable absolute one is promised, which
   // looks like it works and silently points back at the local machine.
   if (!path || !String(base == null ? "" : base).trim()) return "";
-  const enc = path.split("/").map(encodeURIComponent).join("/");
-  return base.replace(/\/$/, "") + viewerUrlWithToken(VIEWER_URL + "?path=" + enc, token);
+  return base.replace(/\/$/, "") + path;
 }
 
 // A decision's files[] mixes reference kinds that must NOT
@@ -215,7 +219,7 @@ export function classifyDecisionFile(f) {
     raw.startsWith("~/Dev/outbox/") ||
     /(?:^|\/)Dev\/outbox\//.test(raw) ||
     /(?:^|\/)(?:outbox|_archive)\//.test(bare);
-  const isDoc = /\.(?:md|markdown|html|htm)$/i.test(bare);
+  const isDoc = /\.(?:md|markdown|html|htm|diff|patch)$/i.test(bare);
   if (inOutbox && isDoc) return { kind: "doc", path: raw, label: raw };
   // Code-source ref → a clickable repo blob link when a base is configured (the default),
   // else honest copyable text. Never the 404 viewer link.
@@ -225,11 +229,15 @@ export function classifyDecisionFile(f) {
 
 // Render one files[] entry per its kind. `canRule` gates the viewer token, as before.
 // XSS-safe: every value is escaped before it reaches the DOM.
-export function decisionFileHtml(f, canRule) {
+export function decisionFileHtml(f, canRule, links = {}) {
   const c = classifyDecisionFile(f);
   if (c.kind === "doc") {
-    const href = `${VIEWER_URL}?path=${encodeURIComponent(c.path)}${canRule ? `&token=${encodeURIComponent(TOKEN)}` : ""}`;
-    return `<a class="kk-file" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(c.label)}</a>`;
+    // The API ships the signed viewer URL; the client never builds it.
+    const href = links && links[f];
+    if (href) {
+      return `<a class="kk-file" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(c.label)}</a>`;
+    }
+    return `<span class="kk-file-ref">${escapeHtml(c.label)}</span>`;
   }
   if (c.kind === "url") {
     return `<a class="kk-file kk-file-repo" href="${escapeHtml(c.href)}" target="_blank" rel="noopener">${escapeHtml(c.label)}</a>`;
@@ -262,7 +270,7 @@ export function decisionCardHtml(d) {
   // subtree), a code-source ref points at the repo / falls back to copyable text (never a
   // 404 /decisions/file link). See `classifyDecisionFile`.
   const links = files.length
-    ? `<div class="kk-files">${files.map((f) => decisionFileHtml(f, canRule)).join("")}</div>`
+    ? `<div class="kk-files">${files.map((f) => decisionFileHtml(f, canRule, d.links || {})).join("")}</div>`
     : "";
   // the verdict flow (#kiosk): the "Lu" mark-read checkbox was removed (the state tag already shows
   // "lu"/"à trancher", and ruling is the explicit Trancher button) — one less useless notch.
@@ -428,14 +436,19 @@ export function reportsView(readModel) {
 export function reportItemHtml(report, canRule, base = REMOTE_BASE) {
   const path = String((report && report.path) || "");
   const name = String((report && report.name) || path);
-  const href = `${VIEWER_URL}?path=${encodeURIComponent(path)}${canRule ? `&token=${encodeURIComponent(TOKEN)}` : ""}`;
-  const remote = canRule ? toRemoteLink(path, TOKEN, base) : "";
-  // rel=noreferrer so the ?token= never leaks to a third party via the Referer header (design pt 3).
+  // The API ships the signed viewer URL; the client never builds it.
+  const href = String((report && report.url) || "");
+  const remoteBase = String(base == null ? "" : base).trim().replace(/\/$/, "");
+  const remote = canRule && href && remoteBase ? remoteBase + href : "";
+  // rel=noreferrer so nothing leaks to a third party via the Referer header.
   const remoteLink = remote
     ? `<a class="kk-remote-link" href="${escapeHtml(remote)}" target="_blank" rel="noopener noreferrer">Ouvrir en distant</a>`
     : "";
+  const localAnchor = href
+    ? `<a class="kk-file" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(name)}</a>`
+    : `<span class="kk-file">${escapeHtml(name)}</span>`;
   return `<div class="kk-report" data-local-path="${escapeHtml(path)}">`
-    + `<a class="kk-file" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(name)}</a>`
+    + localAnchor
     + remoteLink
     + `</div>`;
 }
@@ -839,14 +852,10 @@ async function intentAction(el, verb, slug) {
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const out = await res.json();
-    if (out.tab) {
-      // The launch records the tab; the viewer is a page, so it opens in its own window rather than
-      // replacing the kiosk.
-      window.open(
-        `/kiosk/remotes/${encodeURIComponent(remote.id)}/tabs/${encodeURIComponent(out.tab)}/view`,
-        "_blank",
-        "noopener",
-      );
+    if (out.view_url) {
+      // The launch records the tab; the API returns the signed viewer URL and
+      // the page opens it in its own window rather than replacing the kiosk.
+      window.open(out.view_url, "_blank", "noopener");
     }
     return out;
   }
@@ -977,7 +986,11 @@ function fetchDecisions() {
   const url = kioskIncludeArchived ? `${DECISIONS_URL}?includeArchived=true` : DECISIONS_URL;
   return fetch(url, { headers: { accept: "application/json", ...AUTH_HEADERS } }).then((res) => {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    return res.json().then((model) => {
+      const links = (model && model.links) || {};
+      for (const d of kioskView(model)) d.links = links[d.id] || {};
+      return model;
+    });
   });
 }
 
@@ -1088,8 +1101,8 @@ async function postIntent(el) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const out = await res.json();
-    const href = `${VIEWER_URL}?path=${encodeURIComponent(out.path || "")}&token=${encodeURIComponent(TOKEN)}`;
-    setMsg(`intention posée ✓ — <a class="kk-file kk-intent-created" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(String(out.name || ""))}</a>`, "ok");
+    const label = escapeHtml(String(out.name || ""));
+    setMsg(`intention pos\u00e9e \u2713 \u2014 ${label}`, "ok");
   } catch (err) {
     setMsg(`échec : ${escapeHtml(err.message)}`, "err");
   }
@@ -1339,14 +1352,13 @@ function ledOf(tab) {
 }
 
 // A real link, not a fetch: the terminal viewer is served by the REMOTE and is
-// interactive. `target=_blank` opens it in our own browser tab. The Kiosk's
-// /view route is behind the Kiosk token, and an `<a href>` sends no header —
-// so the token rides in the query, exactly as the page's own `?token=` works.
+// interactive. `target=_blank` opens it in our own browser tab. The server
+// bakes a path-bound `?sig=` link into `view_url` (the kiosk token never
+// appears in a URL or an `<a href>`).
 function openLink(serverId, tab) {
-  return (
-    `<a class="card-open" title="ouvrir le terminal (édition)" target="_blank" rel="noopener" ` +
-    `href="/kiosk/remotes/${encodeURIComponent(serverId)}/tabs/${encodeURIComponent(String(tab.id || ""))}/view?token=${encodeURIComponent(TOKEN)}">↗</a>`
-  );
+  const href = String((tab && tab.view_url) || "");
+  if (!href) return "";
+  return `<a class="card-open" title="ouvrir le terminal (\u00e9dition)" target="_blank" rel="noopener" href="${escapeHtml(href)}">\u2197</a>`;
 }
 
 /** One tab as a compact row: led, name, agent kind, cwd, label, actions. */

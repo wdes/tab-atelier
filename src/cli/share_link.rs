@@ -137,9 +137,23 @@ pub fn run(args: &[String]) -> i32 {
     };
     let ip = crate::api::local_ip();
     let port = http_port(&ep);
-    let suffix = if ro { "&ro=1" } else { "" };
-    println!("http://{ip}:{port}/tabs/by-id/{uuid}/view?token={}{suffix}", ep.token);
-    eprintln!("(uses master token — full API access for the recipient until rotated)");
+    // Ask the daemon for the HMAC-signed viewer path; the user's token never
+    // appears in the link.
+    let link = match super::client::api_post_json_to(&ep, &format!("/tabs/by-id/{uuid}/share"), "{}".to_owned()) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("share-link: {e}");
+            return 1;
+        }
+    };
+    let Some(path) = link
+        .get(if ro { "ro_path" } else { "rw_path" })
+        .and_then(serde_json::Value::as_str)
+    else {
+        eprintln!("share-link: reply carried no signed path");
+        return 1;
+    };
+    println!("http://{ip}:{port}{path}");
     0
 }
 

@@ -17,8 +17,8 @@ operator's — each read and written directly, behind its own token:
 |---|---|
 | `GET /decisions[?includeArchived=true]` | the board, newest first |
 | `GET /decisions/file?path=…` | one linked file, confined to the outbox (`&download=1` attaches it) |
-| `GET /decisions/view?path=…` | a Markdown or HTML document rendered server-side with download/PDF toolbar |
-| `GET /decisions/pdf?path=…` | the document rendered to a PDF attachment (markdown2pdf for `.md`, htmd + markdown2pdf for `.html`) |
+| `GET /decisions/view?path=…` | a Markdown, HTML or delta-style diff document rendered server-side with the download toolbar; document routes take a path-bound `?sig=` link or the bearer token, never the old `?token=` |
+| `GET /decisions/pdf?path=…` | the Markdown document rendered to a PDF attachment (markdown2pdf, dates from the source file) |
 | `POST /decisions/<id>/read` | mark a decision read |
 | `POST /decisions/<id>/tranch` | rule a decision, with a verdict |
 | `POST /decisions/<id>/archive` | take a decision off the board |

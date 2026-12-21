@@ -16,6 +16,8 @@ pub enum DocumentKind {
     Markdown,
     /// HTML source, displayed as HTML.
     Html,
+    /// Unified diff or patch, rendered delta-style (syntax colours, line numbers).
+    Diff,
     /// Anything else: served as raw bytes.
     Other,
 }
@@ -31,6 +33,7 @@ pub fn document_kind(path: &str) -> DocumentKind {
     match extension.as_deref() {
         Some("md" | "markdown") => DocumentKind::Markdown,
         Some("html" | "htm") => DocumentKind::Html,
+        Some("diff" | "patch") => DocumentKind::Diff,
         _ => DocumentKind::Other,
     }
 }
@@ -114,7 +117,7 @@ pub fn rewrite_markdown_for_pdf(markdown: &str, base_dir: &str) -> String {
 fn rewrite_destination(destination: &str, base_dir: &str, resolver: &dyn LinkResolver) -> Option<String> {
     let (path, fragment) = resolve_relative(base_dir, destination)?;
     let url = match document_kind(&path) {
-        DocumentKind::Markdown | DocumentKind::Html => resolver.view(&path),
+        DocumentKind::Markdown | DocumentKind::Html | DocumentKind::Diff => resolver.view(&path),
         DocumentKind::Other => resolver.raw(&path),
     };
     Some(format!("{url}{fragment}"))
@@ -235,6 +238,8 @@ mod tests {
         assert_eq!(document_kind("outbox/a.MARKDOWN"), DocumentKind::Markdown);
         assert_eq!(document_kind("outbox/a.html"), DocumentKind::Html);
         assert_eq!(document_kind("outbox/a.htm"), DocumentKind::Html);
+        assert_eq!(document_kind("outbox/a.diff"), DocumentKind::Diff);
+        assert_eq!(document_kind("outbox/a.PATCH"), DocumentKind::Diff);
         assert_eq!(document_kind("outbox/a.png"), DocumentKind::Other);
         assert_eq!(document_kind("outbox/README"), DocumentKind::Other);
     }
