@@ -123,7 +123,7 @@ pub(crate) struct WindowResource {
 
 impl WindowResource {
     fn of(u: &usage::Store, id: &str, window: usage::Window, now: u64) -> Self {
-        let span = window.span(now);
+        let span = u.window_span(window, now, Some(id));
         let (calls, errors, tokens) = u.totals(id, span);
         Self {
             calls,
@@ -227,7 +227,6 @@ pub(crate) struct UsageResource {
     /// the current hour; whole calendar-period windows end at the period's
     /// final hour (future hours are present and zero).
     pub series_hourly: Vec<BucketResource>,
-    pub retained_hours: u64,
     /// The model whose published rates the money figures used, or `None` when
     /// this account's hop has no published rate at all.
     ///
@@ -268,7 +267,6 @@ impl UsageResource {
                 })
                 .unwrap_or_default(),
             series_hourly: u.series(id, span).iter().map(BucketResource::of).collect(),
-            retained_hours: usage::RETAIN_HOURS,
             // Kept for the label only. The money now comes from the hours
             // themselves, so this says which rate card the hop publishes for the
             // account — it does not price anything.
@@ -451,7 +449,6 @@ mod tests {
         assert_eq!(r.last_24h.tokens.total, 0);
         assert_eq!(r.all_time.calls, 0);
         assert!(r.by_model.is_empty());
-        assert_eq!(r.retained_hours, usage::RETAIN_HOURS);
     }
 
     #[test]
@@ -578,16 +575,6 @@ mod tests {
             7,
             "seven hours inclusive of both ends, with no traffic at all"
         );
-    }
-
-    #[test]
-    fn what_is_held_is_reported_against_the_retention_limit() {
-        // The UI warns when the oldest data is about to fall off, and it cannot
-        // compute that without both numbers.
-        let u = store("retention");
-        let (span, now) = day();
-        let r = UsageResource::of(&u, "acct", span, now, None);
-        assert_eq!(r.retained_hours, usage::RETAIN_HOURS);
     }
 
     // ── the shapes the clients generate types from ──────────────────────────

@@ -145,11 +145,85 @@ fn full_row(kind: &str, text: &str) -> String {
     )
 }
 
-/// Render a unified diff or patch as a delta-style HTML table.
+#[derive(Default)]
+struct FileBlock {
+    name: String,
+    rows: String,
+    added: usize,
+    removed: usize,
+}
+
+fn block_name(old_path: &str, new_path: &str) -> String {
+    if new_path.is_empty() {
+        old_path.to_owned()
+    } else {
+        new_path.to_owned()
+    }
+}
+
+fn ensure_block<'a>(current: &'a mut Option<FileBlock>, old_path: &str, new_path: &str) -> &'a mut FileBlock {
+    let block = current.get_or_insert_with(FileBlock::default);
+    if block.name.is_empty() {
+        block.name = block_name(old_path, new_path);
+    }
+    block
+}
+
+fn render_file_block(block: &FileBlock) -> String {
+    let name = if block.name.is_empty() {
+        "(unknown file)".to_owned()
+    } else {
+        escape_html(&block.name)
+    };
+    let body = if block.rows.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<div class=\"delta-wrap\"><table class=\"delta\">\n{}</table></div>",
+            block.rows
+        )
+    };
+    let mut stats = String::new();
+    if block.added > 0 || block.removed > 0 {
+        stats = format!(
+            "<span class=\"delta-stats\"><span class=\"delta-add-count\">+{}</span> \
+             <span class=\"delta-del-count\">-{}</span></span>",
+            block.added, block.removed
+        );
+    }
+    format!(
+        "<section class=\"delta-file-section\">\n\
+         <details class=\"delta-file-details\" open>\n\
+         <summary class=\"delta-file-summary\"><span class=\"delta-chevron\" aria-hidden=\"true\"></span>\
+         <span class=\"delta-file-name\">{name}</span>{stats}</summary>\n\
+         <div class=\"delta-file-body\">{body}</div>\n\
+         </details>\n\
+         <label class=\"delta-viewed\"><input type=\"checkbox\" class=\"delta-viewed-input\"><span>Viewed</span></label>\n\
+         </section>\n"
+    )
+}
+
+fn flush_block(out: &mut String, current: &mut Option<FileBlock>) {
+    let Some(block) = current.take() else {
+        return;
+    };
+    if block.name.is_empty() && block.rows.is_empty() {
+        return;
+    }
+    out.push_str(&render_file_block(&block));
+}
+
+/// Render a unified diff or patch as a per-file GitHub-style review view.
+///
+/// Each file becomes a `<section>` with a `<details open>` header (manual
+/// collapse), a "Viewed" checkbox (checking it hides the file body via CSS,
+/// with no script so the page's CSP can forbid scripts), and a delta-style
+/// highlighted table inside. Stats (`+N -M`) count changed lines.
 #[must_use]
 pub fn diff_to_html(diff: &str) -> String {
     let assets = assets();
-    let mut out = String::from("<div class=\"delta-wrap\"><table class=\"delta\">\n");
+    let mut out = String::from("<div class=\"delta-review\">\n");
+    let mut current: Option<FileBlock> = None;
     let mut old_path = String::new();
     let mut new_path = String::new();
     let mut header_shown = false;
@@ -158,6 +232,7 @@ pub fn diff_to_html(diff: &str) -> String {
     for raw_line in diff.lines() {
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         if let Some(rest) = line.strip_prefix("diff --git ") {
+            flush_block(&mut out, &mut current);
             let (old, new) = parse_git_paths(rest);
             old_path = strip_side(&old, "a/");
             new_path = strip_side(&new, "b/");
@@ -167,19 +242,18 @@ pub fn diff_to_html(diff: &str) -> String {
         }
         if hunk.is_none() {
             if let Some(rest) = line.strip_prefix("--- ") {
+                flush_block(&mut out, &mut current);
                 old_path = strip_side(rest, "a/");
+                new_path.clear();
                 header_shown = false;
                 continue;
             }
             if let Some(rest) = line.strip_prefix("+++ ") {
                 new_path = strip_side(rest, "b/");
-                let name = if new_path.is_empty() {
-                    old_path.clone()
-                } else {
-                    new_path.clone()
-                };
-                if !header_shown && !name.is_empty() {
-                    out.push_str(&full_row("delta-file", &name));
+                let name = block_name(&old_path, &new_path);
+                let block = ensure_block(&mut current, &old_path, &new_path);
+                if !name.is_empty() {
+                    block.name = name;
                 }
                 header_shown = true;
                 continue;
@@ -188,17 +262,19 @@ pub fn diff_to_html(diff: &str) -> String {
         if line.starts_with("@@") {
             let (old_start, old_count, new_start, new_count) = parse_hunk_header(line);
             let syntax_path = if new_path.is_empty() {
-                old_path.as_str()
+                old_path.clone()
             } else {
-                new_path.as_str()
+                new_path.clone()
             };
+            let block = ensure_block(&mut current, &old_path, &new_path);
             if !header_shown {
                 if !syntax_path.is_empty() {
-                    out.push_str(&full_row("delta-file", syntax_path));
+                    block.name = syntax_path.clone();
                 }
                 header_shown = true;
             }
-            let syntax = syntax_for(assets, syntax_path);
+            block.rows.push_str(&full_row("delta-hunk", line));
+            let syntax = syntax_for(assets, &syntax_path);
             hunk = Some(HunkState {
                 old_line: old_start,
                 new_line: new_start,
@@ -207,7 +283,6 @@ pub fn diff_to_html(diff: &str) -> String {
                 old_hl: HighlightLines::new(syntax, &assets.theme),
                 new_hl: HighlightLines::new(syntax, &assets.theme),
             });
-            out.push_str(&full_row("delta-hunk", line));
             continue;
         }
         if let Some(state) = hunk.as_mut() {
@@ -216,7 +291,11 @@ pub fn diff_to_html(diff: &str) -> String {
                 && let Some(content) = line.strip_prefix('+')
             {
                 let code = highlight_line(&mut state.new_hl, &assets.syntaxes, content);
-                out.push_str(&row("delta-add", "", &state.new_line.to_string(), "+", &code));
+                let block = ensure_block(&mut current, &old_path, &new_path);
+                block
+                    .rows
+                    .push_str(&row("delta-add", "", &state.new_line.to_string(), "+", &code));
+                block.added += 1;
                 state.new_line += 1;
                 state.new_remaining -= 1;
                 consumed = true;
@@ -224,7 +303,11 @@ pub fn diff_to_html(diff: &str) -> String {
                 && let Some(content) = line.strip_prefix('-')
             {
                 let code = highlight_line(&mut state.old_hl, &assets.syntaxes, content);
-                out.push_str(&row("delta-del", &state.old_line.to_string(), "", "-", &code));
+                let block = ensure_block(&mut current, &old_path, &new_path);
+                block
+                    .rows
+                    .push_str(&row("delta-del", &state.old_line.to_string(), "", "-", &code));
+                block.removed += 1;
                 state.old_line += 1;
                 state.old_remaining -= 1;
                 consumed = true;
@@ -232,7 +315,8 @@ pub fn diff_to_html(diff: &str) -> String {
                 let content = line.strip_prefix(' ').unwrap_or("");
                 let code = highlight_line(&mut state.new_hl, &assets.syntaxes, content);
                 let _ = state.old_hl.highlight_line(&format!("{content}\n"), &assets.syntaxes);
-                out.push_str(&row(
+                let block = ensure_block(&mut current, &old_path, &new_path);
+                block.rows.push_str(&row(
                     "delta-ctx",
                     &state.old_line.to_string(),
                     &state.new_line.to_string(),
@@ -245,7 +329,8 @@ pub fn diff_to_html(diff: &str) -> String {
                 state.new_remaining -= 1;
                 consumed = true;
             } else if let Some(content) = line.strip_prefix('\\') {
-                out.push_str(&full_row("delta-meta", &format!("\\{content}")));
+                let block = ensure_block(&mut current, &old_path, &new_path);
+                block.rows.push_str(&full_row("delta-meta", &format!("\\{content}")));
                 consumed = true;
             }
             if consumed {
@@ -266,40 +351,20 @@ pub fn diff_to_html(diff: &str) -> String {
         if line.starts_with("index ") {
             continue;
         }
-        if !header_shown {
-            let name = if new_path.is_empty() {
-                old_path.clone()
-            } else {
-                new_path.clone()
-            };
-            if !name.is_empty() {
-                out.push_str(&full_row("delta-file", &name));
-                header_shown = true;
-            }
-        }
         if let Some(rest) = line.strip_prefix("rename to ") {
             new_path = rest.to_owned();
         } else if let Some(rest) = line.strip_prefix("rename from ") {
             old_path = rest.to_owned();
         }
-        if line.starts_with("rename ")
-            || line.starts_with("similarity ")
-            || line.starts_with("new file mode")
-            || line.starts_with("deleted file mode")
-            || line.starts_with("old mode")
-            || line.starts_with("new mode")
-            || line.starts_with("Binary files ")
-            || line.starts_with("\\ No newline")
-            || line.starts_with("GIT binary patch")
-        {
-            out.push_str(&full_row("delta-meta", line));
-        } else {
-            // Unknown lines between/after hunks (notes, prose, binary
-            // summary text) are metadata, never hunk content.
-            out.push_str(&full_row("delta-meta", line));
+        let name = block_name(&old_path, &new_path);
+        let block = ensure_block(&mut current, &old_path, &new_path);
+        if !name.is_empty() {
+            block.name = name;
         }
+        block.rows.push_str(&full_row("delta-meta", line));
     }
-    out.push_str("</table></div>");
+    flush_block(&mut out, &mut current);
+    out.push_str("</div>\n");
     out
 }
 
@@ -336,9 +401,16 @@ mod tests {
         let diff =
             "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old <tag>\n+new & line\n keep\n";
         let html = diff_to_html(diff);
-        assert!(html.starts_with("<div class=\"delta-wrap\"><table class=\"delta\">"));
-        assert!(html.contains("<tr class=\"delta-file\">"));
-        assert!(html.contains("a.txt"));
+        assert!(html.starts_with("<div class=\"delta-review\">"));
+        assert!(html.contains("<section class=\"delta-file-section\">"));
+        assert!(html.contains("<details class=\"delta-file-details\" open>"));
+        assert!(html.contains("<span class=\"delta-file-name\">a.txt</span>"));
+        assert!(html.contains("class=\"delta-viewed-input\""));
+        assert!(html.contains("<span>Viewed</span>"));
+        assert!(html.contains("<div class=\"delta-wrap\"><table class=\"delta\">"));
+        assert!(html.contains("<span class=\"delta-add-count\">+1</span>"));
+        assert!(html.contains("<span class=\"delta-del-count\">-1</span>"));
+        assert!(!html.contains("<script"));
         assert!(html.contains("<tr class=\"delta-hunk\">"));
         assert!(html.contains("<tr class=\"delta-del\">"));
         assert!(html.contains("<td class=\"delta-sign\">-</td>"));
@@ -399,9 +471,11 @@ mod tests {
     fn two_plain_files_each_get_a_header_and_crlf_is_stripped() {
         let diff = "--- a/one.txt\r\n+++ b/one.txt\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n--- a/two.txt\r\n+++ b/two.txt\r\n@@ -1 +1 @@\r\n-c\r\n+d\r\n";
         let html = diff_to_html(diff);
-        assert_eq!(html.matches("<tr class=\"delta-file\">").count(), 2);
-        assert!(html.contains("one.txt"));
-        assert!(html.contains("two.txt"));
+        assert_eq!(html.matches("<section class=\"delta-file-section\">").count(), 2);
+        assert_eq!(html.matches("class=\"delta-viewed-input\"").count(), 2);
+        assert_eq!(html.matches("<details class=\"delta-file-details\" open>").count(), 2);
+        assert!(html.contains("<span class=\"delta-file-name\">one.txt</span>"));
+        assert!(html.contains("<span class=\"delta-file-name\">two.txt</span>"));
         assert!(!html.contains('\r'));
     }
 
@@ -409,7 +483,7 @@ mod tests {
     fn rename_and_binary_metadata_render_with_a_header() {
         let diff = "diff --git a/old.md b/new.md\nsimilarity index 100%\nrename from old.md\nrename to new.md\n";
         let html = diff_to_html(diff);
-        assert!(html.contains("<tr class=\"delta-file\"><td colspan=\"4\">new.md</td></tr>"));
+        assert!(html.contains("<span class=\"delta-file-name\">new.md</span>"));
         assert!(html.contains("delta-meta"));
         assert!(html.contains("rename to new.md"));
     }

@@ -74,7 +74,7 @@
     // every account here is served by, so they are the rates the figures are built
     // from rather than a second opinion about them.
     const SOURCE_PRICE = {
-        value: "$0.003 cached input · $0.15 uncached input · $0.60 output, per 1M tokens",
+        value: "$0.003 cached input / $0.15 uncached input / $0.60 output, per 1M tokens",
         unit: "DeepSeek Flash list price, off-peak",
     };
     /** The full caveat, shown verbatim wherever a money figure appears. */
@@ -544,12 +544,23 @@
             pts() {
                 return this.points;
             },
-            // Two panels, the gap between them, and the x axis they share.
+            // Three panels (uncached input, cached, output) when the unit is tokens or
+            // energy; money only records input-side and output-side totals, with the
+            // cache portion folded into the input-side price, so the cached panel is
+            // hidden there instead of inventing a split.
+            hasCache() {
+                return this.unit !== "usd";
+            },
+            // The panels, the gap between them, and the x axis they share.
             gap() {
                 return 18;
             },
             panelH() {
-                return (this.plotH - this.gap) / 2;
+                const panels = this.hasCache ? 3 : 2;
+                return (this.plotH - this.gap * (panels - 1)) / panels;
+            },
+            outSlot() {
+                return this.hasCache ? 2 : 1;
             },
             // Energy plots a range: the high/low ratio stretches the bar and the axis
             // together, so the solid low bar and the lighter high extension share the
@@ -557,19 +568,28 @@
             factorIn() {
                 return energyFactor(this.unit, "input");
             },
+            factorCache() {
+                return energyFactor(this.unit, "cache");
+            },
             factorOut() {
                 return energyFactor(this.unit, "output");
             },
             maxIn() {
                 return this.niceMax(Math.max(1, ...this.pts.map((p) => this.valIn(p) * this.factorIn)));
             },
+            maxCache() {
+                return this.niceMax(Math.max(1, ...this.pts.map((p) => this.valCache(p) * this.factorCache)));
+            },
             maxOut() {
                 return this.niceMax(Math.max(1, ...this.pts.map((p) => this.valOut(p) * this.factorOut)));
             },
             // The window's totals, for the panel titles: with separate scales these
-            // numbers are the only place the ratio between the two survives.
+            // numbers are the only place the ratio between the panels survives.
             totalIn() {
                 return this.pts.reduce((a, p) => a + this.valIn(p), 0);
+            },
+            totalCache() {
+                return this.pts.reduce((a, p) => a + this.valCache(p), 0);
             },
             totalOut() {
                 return this.pts.reduce((a, p) => a + this.valOut(p), 0);
@@ -582,7 +602,7 @@
             // same axis "900 kWh" and "1.2 MWh"; the tallest value picks, every tick
             // obeys, and the axis name carries the prefix the numbers dropped.
             axisTop() {
-                return Math.max(convertTokens(this.maxIn, this.unit, "input"), convertTokens(this.maxOut, this.unit, "output"));
+                return Math.max(convertTokens(this.maxIn, this.unit, "input"), this.hasCache ? convertTokens(this.maxCache, this.unit, "cache") : 0, convertTokens(this.maxOut, this.unit, "output"));
             },
             unitStep() {
                 return UNIT_STEPS[this.unit]?.find(([m]) => Math.abs(this.axisTop) >= m);
@@ -652,17 +672,29 @@
             valIn(p) {
                 return rawValues(p, this.unit)[0];
             },
+            valCache(p) {
+                return this.hasCache ? p.cache_read + p.cache_write : 0;
+            },
             valOut(p) {
                 return rawValues(p, this.unit)[1];
             },
-            // The two scales, kept as separate functions rather than one parameterised
+            count(n) {
+                return fmtCount(n);
+            },
+            panelTop(slot) {
+                return PAD.top + slot * (this.panelH + this.gap);
+            },
+            // The three scales, kept as separate functions rather than one parameterised
             // by a panel index — mixing them up would silently plot output against
             // input's axis, which is the bug this whole change exists to avoid.
             yIn(v) {
-                return PAD.top + this.panelH * (1 - v / this.maxIn);
+                return this.panelTop(0) + this.panelH * (1 - v / this.maxIn);
+            },
+            yCache(v) {
+                return this.panelTop(1) + this.panelH * (1 - v / this.maxCache);
             },
             yOut(v) {
-                return PAD.top + this.panelH + this.gap + (1 - v / this.maxOut) * this.panelH;
+                return this.panelTop(this.outSlot) + this.panelH * (1 - v / this.maxOut);
             },
             // A bar is read from ITS panel's baseline, so the height is the difference
             // between the baseline and the value on that panel's own scale.
@@ -671,17 +703,21 @@
                 return { x: this.xOf(i) - this.barW / 2, y: top, width: this.barW, height: Math.max(0, bottom - top) };
             },
             barIn(i, v) {
-                return this.bar(i, v, PAD.top + this.panelH, (n) => this.yIn(n));
+                return this.bar(i, v, this.panelTop(0) + this.panelH, (n) => this.yIn(n));
+            },
+            barCache(i, v) {
+                return this.bar(i, v, this.panelTop(1) + this.panelH, (n) => this.yCache(n));
             },
             barOut(i, v) {
-                return this.bar(i, v, PAD.top + this.panelH + this.gap + this.panelH, (n) => this.yOut(n));
+                return this.bar(i, v, this.panelTop(this.outSlot) + this.panelH, (n) => this.yOut(n));
             },
         },
         template: `
     <div class="ta-chart">
       <svg :viewBox="'0 0 ' + ${W} + ' ' + ${H}" @mousemove="onMove" @mouseleave="onLeave" role="img"
-           :aria-label="'Input and output ' + unitName + ' per hour, on separate scales'">
-        <!-- Input -->
+           :aria-label="(hasCache ? 'Uncached input, cached and output ' : 'Uncached input and output ') +
+                        unitName + ' per hour, on separate scales'">
+        <!-- Uncached input -->
         <g class="ta-grid">
           <line v-for="t in ticks(maxIn)" :key="'gi'+t"
                 :x1="${PAD.left}" :x2="${W - PAD.right}" :y1="yIn(t)" :y2="yIn(t)" />
@@ -689,12 +725,31 @@
                 text-anchor="end">{{ fmt(t, 'input') }}</text>
         </g>
         <text class="ta-panel-title" :x="${PAD.left + 4}" :y="${PAD.top + 10}">
-          <tspan class="ta-key ta-bg-1"></tspan>input: {{ amt(totalIn, 'input') }}
+          <tspan class="ta-key ta-bg-1"></tspan>input (uncached): {{ amt(totalIn, 'input') }}
         </text>
         <g v-for="(p, i) in pts" :key="'bi'+i">
           <rect v-if="valIn(p) && factorIn > 1" v-bind="barIn(i, valIn(p) * factorIn)"
                 class="ta-bar-1 ta-bar-hi" rx="4" />
           <rect v-if="valIn(p)" v-bind="barIn(i, valIn(p))" class="ta-bar-1" rx="4" />
+        </g>
+
+        <!-- Cached input (cache read + cache write), on its own scale so a
+             cached read total far above the uncached input cannot flatten it. -->
+        <g v-if="hasCache">
+          <g class="ta-grid">
+            <line v-for="t in ticks(maxCache)" :key="'gc'+t"
+                  :x1="${PAD.left}" :x2="${W - PAD.right}" :y1="yCache(t)" :y2="yCache(t)" />
+            <text v-for="t in ticks(maxCache)" :key="'lc'+t" :x="${PAD.left - 8}" :y="yCache(t) + 4"
+                  text-anchor="end">{{ fmt(t, 'cache') }}</text>
+          </g>
+          <text class="ta-panel-title" :x="${PAD.left + 4}" :y="yCache(maxCache) + 10">
+            <tspan class="ta-key ta-bg-3"></tspan>cached: {{ amt(totalCache, 'cache') }}
+          </text>
+          <g v-for="(p, i) in pts" :key="'bc'+i">
+            <rect v-if="valCache(p) && factorCache > 1" v-bind="barCache(i, valCache(p) * factorCache)"
+                  class="ta-bar-3 ta-bar-hi" rx="4" />
+            <rect v-if="valCache(p)" v-bind="barCache(i, valCache(p))" class="ta-bar-3" rx="4" />
+          </g>
         </g>
 
         <!-- Output, on its own scale: the point of the split. -->
@@ -713,7 +768,7 @@
           <rect v-if="valOut(p)" v-bind="barOut(i, valOut(p))" class="ta-bar-2" rx="4" />
         </g>
 
-        <!-- One crosshair across both, because the x axis is shared. -->
+        <!-- One crosshair across all panels, because the x axis is shared. -->
         <line v-if="hovering" class="ta-crosshair" :x1="xOf(hover)" :x2="xOf(hover)"
               :y1="${PAD.top}" :y2="${H - PAD.bottom}" />
         <g class="ta-axis">
@@ -723,13 +778,16 @@
       </svg>
       <div v-if="hovering" class="ta-tip" :style="tipStyle(hover)">
         <div class="ta-tip-h">{{ hourLabel(points[hover].hour) }}</div>
-        <div><span class="ta-key ta-bg-1"></span>{{ tip(valIn(points[hover]), 'input') }} in</div>
+        <div><span class="ta-key ta-bg-1"></span>{{ tip(valIn(points[hover]), 'input') }} in (uncached)</div>
+        <div v-if="hasCache && valCache(points[hover])">
+          <span class="ta-key ta-bg-3"></span>{{ tip(valCache(points[hover]), 'cache') }} cached
+        </div>
         <div><span class="ta-key ta-bg-2"></span>{{ tip(valOut(points[hover]), 'output') }} out</div>
+        <div v-if="points[hover].cache_read || points[hover].cache_write" class="ta-tip-sub">
+          cache: {{ count(points[hover].cache_read) }} read / {{ count(points[hover].cache_write) }} write
+        </div>
         <div v-if="unit === 'usd'" class="ta-tip-sub">
           {{ tip(valIn(points[hover]) + valOut(points[hover])) }} this hour
-        </div>
-        <div v-else-if="points[hover].cache_read" class="ta-tip-sub">
-          {{ tip(points[hover].cache_read, 'cache') }} cache read
         </div>
       </div>
     </div>`,

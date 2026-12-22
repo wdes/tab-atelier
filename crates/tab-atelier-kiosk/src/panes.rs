@@ -210,6 +210,7 @@ impl Panes {
                     body_html: &body,
                     toolbar: &toolbar,
                     back: Some(&back),
+                    full_width: false,
                 });
                 html_reply(html)
             }
@@ -226,6 +227,7 @@ impl Panes {
                     body_html: &body,
                     toolbar: &toolbar,
                     back: Some(&back),
+                    full_width: true,
                 }))
             }
         }

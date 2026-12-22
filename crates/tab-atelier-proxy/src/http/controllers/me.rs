@@ -34,10 +34,9 @@ pub(crate) fn me_usage(state: &Arc<State>, who: &Account, window: Option<&str>) 
     // The query arrives as Rocket's typed parameter; the parser wants the raw
     // form. Rebuilding the one key it looks for keeps a single parser rather
     // than two that could drift.
-    let span = window
+    let window = window
         .and_then(|w| resources::path_window(&format!("window={w}")))
-        .unwrap_or(usage::Window::Hours(24 * 7))
-        .span(now);
+        .unwrap_or(usage::Window::Hours(24 * 7));
     // Resolved and released before the usage lock is taken: `who` is a borrow
     // from the guard, so this cannot race a settings write for this account.
     let rate = {
@@ -46,7 +45,10 @@ pub(crate) fn me_usage(state: &Arc<State>, who: &Account, window: Option<&str>) 
     };
     let usage = {
         let u = state.usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        resources::UsageResource::of(&u, &who.id, span, now, rate.as_ref())
+        let span = u.window_span(window, now, Some(&who.id));
+        let usage = resources::UsageResource::of(&u, &who.id, span, now, rate.as_ref());
+        drop(u);
+        usage
     };
     Doc::ok(resources::MeUsageResource {
         account: resources::AccountSummary {

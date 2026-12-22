@@ -31,7 +31,6 @@ fn report(state: &Arc<State>, query: &str) -> resources::UsageReportResource {
     // an hour boundary would answer its totals and its series for two different
     // windows.
     let window = resources::path_window(query).unwrap_or(usage::Window::Hours(24 * 7));
-    let span = window.span(now);
     // Store before usage: the same order `account::remove` takes them, so a
     // report racing a deletion cannot deadlock against it.
     let store = state.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -50,7 +49,10 @@ fn report(state: &Arc<State>, query: &str) -> resources::UsageReportResource {
     };
     {
         let u = state.usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        resources::UsageReportResource {
+        // `All` depends on the oldest recorded bucket, so resolve it under the
+        // usage lock once for the whole response.
+        let span = u.window_span(window, now, None);
+        let resource = resources::UsageReportResource {
             window: window.token(),
             hours: span.hours(),
             window_start: crate::now_rfc3339_at(span.first),
@@ -64,7 +66,10 @@ fn report(state: &Arc<State>, query: &str) -> resources::UsageReportResource {
                     usage: resources::UsageResource::of(&u, &a.id, span, now, rate.as_ref()),
                 })
                 .collect(),
-        }
+        };
+        drop(store);
+        drop(u);
+        resource
     }
 }
 

@@ -696,7 +696,7 @@ const AdminApp = Vue.defineComponent({
             const since = h.last_ok_ts ? `last good reading ${this.whenLocal(h.last_ok_ts)}` : "no good reading yet";
             const n = h.consecutive_failures ?? 0;
             const failures = n === 1 ? "1 failed poll" : `${n} failed polls`;
-            return `${since} · ${failures}`;
+            return `${since} / ${failures}`;
         },
         // Spelled out beside the number, so the state never rests on colour.
         planState() {
@@ -920,7 +920,9 @@ const AdminApp = Vue.defineComponent({
             const errors = sum((b) => b.errors);
             const input = sum((b) => b.input);
             const output = sum((b) => b.output);
-            const cache = sum((b) => b.cache_read);
+            const cacheRead = sum((b) => b.cache_read);
+            const cacheWrite = sum((b) => b.cache_write);
+            const cache = cacheRead + cacheWrite;
             // Any priced hour is enough to make the total meaningful; a view with
             // none reports the dash instead of a confident `$0.00`.
             const priced = this.series.some((b) => b.cost_in_micro != null);
@@ -930,12 +932,18 @@ const AdminApp = Vue.defineComponent({
             // by exactly the search and fetch traffic.
             const paid = sum((b) => (b.cost_in_micro ?? 0) + (b.cost_out_micro ?? 0) + (b.cost_tools_micro ?? 0));
             const toolCharge = sum((b) => b.cost_tools_micro ?? 0);
-            const [energyWhLow, energyWhHigh] = window.TaCharts.energyRange(input, output, cache);
+            const [energyWhLow, energyWhHigh] = window.TaCharts.energyRange(input, output, cacheRead);
             const [energyCostLow, energyCostHigh] = window.TaCharts.energyCost(energyWhLow, energyWhHigh);
             return [
                 { label: "API calls", value: this.fmt(calls), sub: errors ? `${errors} failed` : "none failed" },
-                { label: "Tokens", value: this.fmt(input + output + cache), sub: "input + output + cache" },
-                { label: "Input", value: this.fmt(input), sub: cache ? `${this.fmt(cache)} from cache` : "no cache hits" },
+                { label: "Tokens", value: this.fmt(input + output + cache), sub: "input + output + cached" },
+                {
+                    label: "Input (uncached)",
+                    value: this.fmt(input),
+                    sub: cache
+                        ? `${this.fmt(cacheRead)} read${cacheWrite ? ` / ${this.fmt(cacheWrite)} write` : ""}`
+                        : "no cached input",
+                },
                 { label: "Output", value: this.fmt(output), sub: this.scopeLabel },
                 {
                     label: "Cost",
@@ -943,8 +951,8 @@ const AdminApp = Vue.defineComponent({
                     sub: !priced
                         ? "no price known for this hop"
                         : toolCharge
-                            ? "at list rates · incl. search/fetch"
-                            : "at list rates · see the token chart note",
+                            ? "at list rates / incl. search/fetch"
+                            : "at list rates / see the token chart note",
                 },
                 {
                     label: "Energy",
@@ -1987,7 +1995,7 @@ const AdminApp = Vue.defineComponent({
                         `5m ${this.fmt(t.cache_write_5m ?? 0)}`,
                         `1h ${this.fmt(t.cache_write_1h ?? 0)}`,
                     ];
-                    w += ` (${split.join(" · ")})`;
+                    w += ` (${split.join(" / ")})`;
                 }
                 parts.push(w);
             }
@@ -1999,7 +2007,7 @@ const AdminApp = Vue.defineComponent({
                 parts.push(`web search ×${this.fmt(t.web_search)}`);
             if (t.web_fetch)
                 parts.push(`web fetch ×${this.fmt(t.web_fetch)}`);
-            return parts.join(" · ");
+            return parts.join(" / ");
         },
         async loadInspect() {
             this.inspectBusy = true;
@@ -2404,12 +2412,12 @@ const AdminApp = Vue.defineComponent({
             }
             return [...bySession.values()].sort((a, b) => b.last_seen_at - a.last_seen_at);
         },
-        // `5b91b78b · 323056b1 · 2m ago`, with the full values in the tooltip: a
+        // `5b91b78b / 323056b1 / 2m ago`, with the full values in the tooltip: a
         // session uuid and a 64-hex device fingerprint are far too long for a table
         // cell, but both are needed in full to match against a Claude Code log.
         sessionLabel(s) {
             const parts = [this.shortHash(s.session_id), this.shortHash(s.device_id ?? undefined)];
-            return `${parts.join(" · ")} · ${this.ago(s.last_seen_at)}`;
+            return `${parts.join(" / ")} / ${this.ago(s.last_seen_at)}`;
         },
         sessionTitle(s) {
             return [

@@ -306,6 +306,7 @@ fn view_in(journal: &Journal, request: &Request<'_>, link_sig: &str) -> Reply {
                 body_html: &body,
                 toolbar: &toolbar,
                 back: None,
+                full_width: false,
             });
             html_reply(page)
         }
@@ -329,6 +330,7 @@ fn view_in(journal: &Journal, request: &Request<'_>, link_sig: &str) -> Reply {
                 body_html: &body,
                 toolbar: &toolbar,
                 back: None,
+                full_width: true,
             }))
         }
     }

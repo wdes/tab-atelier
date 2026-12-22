@@ -13,8 +13,8 @@
 //! A busy fleet makes millions of requests and nobody plots them individually;
 //! an append-only log would grow without bound, and answering "last 7 days"
 //! would mean reading all of it. Hourly is the finest granularity any of the
-//! charts draw, [`RETAIN_HOURS`] of them is a bounded amount of state, and
-//! every question the dashboard asks is a sum over a slice.
+//! charts draw, the history is kept in full, and every question the dashboard
+//! asks is a sum over a slice.
 //!
 //! It is deliberately NOT an audit log: no prompts, no request bodies, no
 //! per-call records. Counts and timestamps only.
@@ -33,11 +33,6 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use tab_atelier_api::schemars;
-
-/// Roughly two years — the widest range the dashboard offers (`2y` and a full
-/// previous calendar year need up to 732 days). The per-day files stay small
-/// because buckets are hourly, not per request.
-pub const RETAIN_HOURS: u64 = 24 * 366 * 2;
 
 const HOUR: u64 = 3600;
 
@@ -258,6 +253,10 @@ pub struct Store {
     /// a busy proxy — so writes are coalesced.
     last_save: u64,
     dirty: bool,
+    /// `(account id, UTC day)` pairs whose bucket file changed since the last
+    /// save, so keeping all history does not rewrite the whole archive on
+    /// every recording tick.
+    dirty_days: std::collections::BTreeSet<(String, String)>,
 }
 
 /// How long a change may sit unwritten. A crash loses at most this much
@@ -392,7 +391,8 @@ pub fn week_start(secs: u64) -> u64 {
 /// of hours expresses it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Window {
-    /// Everything retained — [`RETAIN_HOURS`] at most.
+    /// Everything ever recorded (for one account, or across all accounts
+    /// when resolved through [`Store::window_span`]).
     All,
     /// The last `n` hours, the current one included.
     Hours(u64),
@@ -586,8 +586,11 @@ impl Window {
             last: first.saturating_add(23 * HOUR),
         };
         match self {
+            // Mathematical lower bound; `Store::window_span` narrows this to
+            // the oldest bucket actually recorded, so an All request never
+            // materialises decades of empty hours.
             Self::All => Span {
-                first: last_hour.saturating_sub(RETAIN_HOURS.saturating_sub(1).saturating_mul(HOUR)),
+                first: 0,
                 last: last_hour,
             },
             Self::Hours(hours) => Span {
@@ -733,6 +736,7 @@ impl Store {
             accounts,
             last_save: 0,
             dirty: false,
+            dirty_days: std::collections::BTreeSet::new(),
         }
     }
 
@@ -777,24 +781,8 @@ impl Store {
             entry.by_model.entry(m.to_owned()).or_default().add(tokens);
         }
 
-        let cutoff = hour.saturating_sub(RETAIN_HOURS * HOUR);
-        // Deduplicated to days as we go: an expired day holds 24 buckets and
-        // needs one unlink, not 24.
-        let stale: std::collections::BTreeSet<String> = entry
-            .buckets
-            .iter()
-            .filter(|b| b.hour < cutoff)
-            .map(|b| day_of(b.hour))
-            .collect();
-        entry.buckets.retain(|b| b.hour >= cutoff);
-        // Days that fell out of the window lose their file, so retention is a
-        // deletion rather than a file that shrinks to `[]` and stays forever.
-        if safe_id(account_id) {
-            for day in stale {
-                let _ = std::fs::remove_file(self.root.join(account_id).join(format!("{day}_usage.json")));
-            }
-        }
-
+        // History is kept in full: no retention cutoff, no deleted days.
+        self.dirty_days.insert((account_id.to_owned(), day_of(hour)));
         self.dirty = true;
         self.maybe_save();
     }
@@ -808,34 +796,37 @@ impl Store {
 
     /// Write now, whatever the coalescing window says.
     ///
-    /// Only the days that actually hold buckets are written, so a quiet
-    /// account costs nothing and a busy one rewrites one small file rather
-    /// than everybody's history.
+    /// Only the `(account, day)` files that changed since the last save are
+    /// written, so a quiet account costs nothing and a busy one rewrites one
+    /// small file — keeping years of history does not turn each tick into a
+    /// rewrite of the whole archive.
     ///
     /// # Errors
     /// Anything that stops a file reaching disk.
     pub fn save(&mut self) -> Result<(), String> {
-        for (id, usage) in &self.accounts {
-            if !safe_id(id) {
+        let dirty_days: Vec<(String, String)> = self.dirty_days.iter().cloned().collect();
+        let mut written = Vec::new();
+        for (id, day) in dirty_days {
+            if !safe_id(&id) {
+                written.push((id, day));
                 continue;
             }
-            let dir = self.root.join(id);
-            std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-
-            // Split this account's buckets by day, then write each day whole.
-            let mut days: BTreeMap<String, AccountUsage> = BTreeMap::new();
+            let Some(usage) = self.accounts.get(&id) else {
+                written.push((id, day));
+                continue;
+            };
+            let mut doc = AccountUsage::default();
             for b in &usage.buckets {
-                days.entry(day_of(b.hour)).or_default().buckets.push(b.clone());
-            }
-            for (day, mut doc) in days {
-                // The all-time per-model totals belong to the account, not to
-                // a day; recording the day's own split keeps each file
-                // self-describing when read on its own.
-                for b in &doc.buckets {
+                if day_of(b.hour) == day {
                     for (model, t) in &b.by_model {
                         doc.by_model.entry(model.clone()).or_default().add(*t);
                     }
+                    doc.buckets.push(b.clone());
                 }
+            }
+            if !doc.buckets.is_empty() {
+                let dir = self.root.join(&id);
+                std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
                 let path = dir.join(format!("{day}_usage.json"));
                 let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
                 let tmp = path.with_extension("json.tmp");
@@ -847,9 +838,13 @@ impl Store {
                 }
                 std::fs::rename(&tmp, &path).map_err(|e| format!("rename into {}: {e}", path.display()))?;
             }
+            written.push((id, day));
         }
+        for key in written {
+            self.dirty_days.remove(&key);
+        }
+        self.dirty = !self.dirty_days.is_empty();
         self.last_save = now_secs();
-        self.dirty = false;
         Ok(())
     }
 
@@ -903,6 +898,39 @@ impl Store {
     /// Dense matters: hours with no traffic must appear as zeroes, or a chart
     /// drawn from this silently compresses idle time and every gap reads as
     /// activity that never happened.
+    /// Earliest recorded hour that can contribute to `account`, or across all
+    /// accounts when `None`.
+    #[must_use]
+    pub fn earliest_hour(&self, account: Option<&str>) -> Option<u64> {
+        account.map_or_else(
+            || {
+                self.accounts
+                    .values()
+                    .filter_map(|a| a.buckets.first())
+                    .map(|b| b.hour)
+                    .min()
+            },
+            |id| self.accounts.get(id).and_then(|a| a.buckets.first()).map(|b| b.hour),
+        )
+    }
+
+    /// Resolve a window to concrete hour buckets at `now`.
+    ///
+    /// `All` starts at the oldest recorded bucket (one current-hour point when
+    /// there is no history yet) instead of epoch zero; every other window is
+    /// independent of the store.
+    #[must_use]
+    pub fn window_span(&self, window: Window, now: u64, account: Option<&str>) -> Span {
+        if window == Window::All {
+            let last = hour_of(now);
+            return Span {
+                first: self.earliest_hour(account).unwrap_or(last).min(last),
+                last,
+            };
+        }
+        window.span(now)
+    }
+
     #[must_use]
     pub fn series(&self, id: &str, span: Span) -> Vec<Bucket> {
         let (start, hours) = (span.first, span.hours());
@@ -951,7 +979,8 @@ impl Store {
             if safe_id(id) {
                 let _ = std::fs::remove_dir_all(self.root.join(id));
             }
-            self.dirty = true;
+            self.dirty_days.retain(|(account, _)| account != id);
+            self.dirty = !self.dirty_days.is_empty();
             let _ = self.save();
         }
     }
@@ -1479,14 +1508,11 @@ mod tests {
         assert_eq!(day.first, hour - 23 * HOUR, "24 hours ENDS at this one");
         assert_eq!(day.hours(), 24);
 
-        // `All` is everything retention keeps: exactly RETAIN_HOURS buckets
-        // ending at the current hour, never a scan back to 1970.
+        // Bare `Window::All.span` is unbounded; `Store::window_span` narrows
+        // it to the oldest recorded bucket.
         let all = Window::All.span(now);
-        assert_eq!(
-            (all.first, all.last),
-            (hour.saturating_sub((RETAIN_HOURS - 1) * HOUR), hour)
-        );
-        assert_eq!(all.hours(), (hour / HOUR + 1).min(RETAIN_HOURS));
+        assert_eq!((all.first, all.last), (0, hour));
+        assert_eq!(all.hours(), hour / HOUR + 1);
 
         // An early clock cannot produce a window that starts after it ends.
         let early = Window::Hours(24).span(3_600);
@@ -1869,6 +1895,48 @@ mod tests {
             !path.join("ada").exists(),
             "the account's directory goes with it — otherwise 'forget' leaves the \
              history on disk under an id nothing refers to any more"
+        );
+    }
+
+    #[test]
+    fn history_is_kept_in_full_and_all_time_starts_at_the_oldest_bucket() {
+        let root = tmp("all-history");
+        let dir = root.join("ada");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        // A day far older than the old 90-day/2-year windows.
+        let old_hour = 1_704_067_200; // 2024-01-01T00:00:00Z
+        let old_file = dir.join("2024-01-01_usage.json");
+        std::fs::write(
+            &old_file,
+            r#"{"buckets":[{"hour":1704067200,"calls":1,"input":4}],"by_model":{}}"#,
+        )
+        .expect("write old day");
+
+        let mut s = Store::load(&root);
+        s.record(
+            "ada",
+            Some("m"),
+            Tokens {
+                input: 3,
+                ..Tokens::default()
+            },
+            true,
+            None,
+        );
+        s.save().expect("save");
+
+        assert!(old_file.is_file(), "old history is never deleted");
+        let back = Store::load(&root);
+        assert_eq!(back.totals("ada", all()).2.input, 7, "old and new history both count");
+        let now = now_secs();
+        let span = back.window_span(Window::All, now, Some("ada"));
+        assert_eq!(span.first, old_hour, "All starts at the oldest bucket");
+        assert_eq!(span.last, hour_of(now));
+        assert_eq!(back.window_span(Window::All, now, None).first, old_hour);
+        assert_eq!(
+            back.window_span(Window::All, now, Some("nobody")).hours(),
+            1,
+            "an account with no history gets one current-hour point, not 56 years"
         );
     }
 

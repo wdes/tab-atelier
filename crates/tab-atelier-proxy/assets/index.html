@@ -40,6 +40,7 @@
         --grid: #e6e5e0;
         --series-1: #2a78d6;
         --series-2: #eb6834;
+        --series-3: #1baf7a;
         --danger: #c0392b;
         /* One hue per account, in a FIXED order — the ordering is the
            colourblind-safety mechanism, not decoration, so slots are assigned
@@ -61,6 +62,7 @@
           --grid: #33322f;
           --series-1: #3987e5;
           --series-2: #d95926;
+          --series-3: #199e70;
           --danger: #e06c5b;
           /* Dark is its own steps from the same ramps, not an automatic flip:
              the light steps fall outside the dark lightness band. */
@@ -81,6 +83,7 @@
         --grid: #33322f;
         --series-1: #3987e5;
         --series-2: #d95926;
+        --series-3: #199e70;
         --danger: #e06c5b;
         --cat-1: #3987e5;
         --cat-2: #d95926;
@@ -123,6 +126,7 @@
       .ta-panel-title { fill: var(--text-secondary); font-size: 11px; font-weight: 600; }
       .ta-bar-1 { fill: var(--series-1); }
       .ta-bar-2 { fill: var(--series-2); }
+      .ta-bar-3 { fill: var(--series-3); }
       /* The high-bound extension of an energy-range bar; the solid bar on top
          marks the low bound. */
       .ta-bar-hi { opacity: .35; }
@@ -144,6 +148,7 @@
       .ta-key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
       .ta-bg-1 { background: var(--series-1); }
       .ta-bg-2 { background: var(--series-2); }
+      .ta-bg-3 { background: var(--series-3); }
       /* The legend key repeats the dash, so the swatch matches the mark it
          stands for instead of only its hue. */
       .ta-key-dash {
@@ -627,9 +632,13 @@
                         aria-label="What the chart counts">
                   <option v-for="u in tokenUnits" :key="u.id" :value="u.id">{{ u.label }}</option>
                 </select>
-                <!-- Two series, so a legend is always shown. -->
+                <!-- Two or three series, so a legend is always shown. Money
+                     has no cached split (the price is folded into input). -->
                 <span class="small text-body-secondary">
-                  <span class="ta-key ta-bg-1"></span>input
+                  <span class="ta-key ta-bg-1"></span>input (uncached)
+                  <template v-if="unit !== 'usd'">
+                    <span class="ta-key ta-bg-3 ms-3"></span>cached
+                  </template>
                   <span class="ta-key ta-bg-2 ms-3"></span>output
                 </span>
                 <!-- Same series, and so the same fetch, as the card above. A

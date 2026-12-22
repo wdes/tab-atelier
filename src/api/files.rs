@@ -274,6 +274,7 @@ fn serve_path(
                         body_html: &body,
                         toolbar: &toolbar,
                         back: None,
+                        full_width: false,
                     });
                     return Ok(html_page_reply(page));
                 }
@@ -293,6 +294,7 @@ fn serve_path(
                             body_html: &body,
                             toolbar: &toolbar,
                             back: None,
+                            full_width: true,
                         },
                     )));
                 }

@@ -39,6 +39,8 @@ pub struct Page<'a> {
     pub toolbar: &'a Toolbar,
     /// Optional link back.
     pub back: Option<&'a BackLink>,
+    /// Diff reviews use the full page width instead of the prose column.
+    pub full_width: bool,
 }
 
 const VIEWER_CSS: &str = r#"
@@ -66,6 +68,7 @@ body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "He
 .ta-doc {
   max-width: 960px; margin: 0 auto; padding: 28px 22px 64px;
 }
+.ta-doc.ta-doc-wide { max-width: none; padding: 20px 24px 64px; }
 .ta-doc > :first-child { margin-top: 0; }
 .ta-doc h1, .ta-doc h2, .ta-doc h3, .ta-doc h4 { line-height: 1.25; margin: 1.4em 0 .55em; }
 .ta-doc h1 { font-size: 1.9em; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
@@ -102,9 +105,40 @@ body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "He
 .ta-doc table.delta tr.delta-add td { background: rgba(63, 185, 80, .18); }
 .ta-doc table.delta tr.delta-del td { background: rgba(248, 81, 73, .18); }
 .ta-doc table.delta tr.delta-ctx td { background: transparent; }
-.ta-doc table.delta tr.delta-file td {
-  background: #161b22; color: #58a6ff; font-weight: 600; padding: 6px 10px;
+.ta-doc .delta-review { display: flex; flex-direction: column; gap: 14px; }
+.ta-doc .delta-file-section {
+  position: relative; border: 1px solid #30363d; border-radius: 8px;
+  background: #0d1117; color: #c9d1d9; overflow: hidden;
 }
+.ta-doc .delta-file-summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none;
+  padding: 8px 116px 8px 12px; background: #161b22; color: #58a6ff; font-weight: 600;
+}
+.ta-doc .delta-file-summary::-webkit-details-marker { display: none; }
+.ta-doc .delta-chevron {
+  width: 0; height: 0; flex: none; transition: transform .15s ease;
+  border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  border-left: 6px solid #8b949e;
+}
+.ta-doc .delta-file-details[open] .delta-chevron { transform: rotate(90deg); }
+.ta-doc .delta-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ta-doc .delta-stats {
+  margin-left: auto; color: #8b949e; white-space: nowrap;
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.ta-doc .delta-add-count { color: #3fb950; }
+.ta-doc .delta-del-count { color: #f85149; }
+.ta-doc .delta-viewed {
+  position: absolute; top: 8px; right: 12px; z-index: 1; display: flex;
+  align-items: center; gap: 6px; color: #c9d1d9; cursor: pointer;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none; -webkit-user-select: none;
+}
+.ta-doc .delta-viewed input {
+  width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: #2f6fec;
+}
+.ta-doc .delta-file-body .delta-wrap { margin: 0; border-radius: 0; }
+.ta-doc .delta-file-section:has(.delta-viewed-input:checked) .delta-file-body { display: none; }
 .ta-doc table.delta tr.delta-hunk td {
   background: #161b22; color: #79c0ff; padding: 4px 10px;
 }
@@ -176,13 +210,18 @@ pub fn render_markdown_page(page: &Page<'_>) -> String {
         ),
         None => String::new(),
     };
+    let doc_class = if page.full_width {
+        "ta-doc ta-doc-wide"
+    } else {
+        "ta-doc"
+    };
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"referrer\" content=\"no-referrer\">\n\
          <title>{title}</title>\n<style>{css}</style>\n</head>\n<body>\n\
          <header class=\"ta-topbar\">{back}<span class=\"ta-title\">{title}</span></header>\n\
-         {tools}\n<main class=\"ta-doc\">{body}</main>\n</body>\n</html>\n",
+         {tools}\n<main class=\"{doc_class}\">{body}</main>\n</body>\n</html>\n",
         title = escape_html(page.title),
         css = VIEWER_CSS,
         tools = toolbar_html(page.toolbar),
@@ -281,6 +320,7 @@ mod tests {
                 href: "/kiosk".to_owned(),
                 label: "Retour".to_owned(),
             }),
+            full_width: false,
         });
         assert!(html.contains("<title>Report &lt;1&gt;</title>"));
         assert!(html.contains("<h1>Report</h1>"));
@@ -303,6 +343,7 @@ mod tests {
             body_html: "<h1>Page</h1>",
             toolbar: &tools,
             back: None,
+            full_width: false,
         });
         assert!(html.contains("ta-tools"));
         assert!(html.contains("Download source"));
@@ -335,5 +376,20 @@ mod tests {
             Some("Bonjour".to_owned())
         );
         assert_eq!(first_heading("no heading\n"), None);
+    }
+
+    #[test]
+    fn wide_pages_use_the_full_width_and_diff_review_has_viewed_collapse() {
+        let tools = toolbar();
+        let html = render_markdown_page(&Page {
+            title: "Diff",
+            body_html: "<div class=\"delta-review\"></div>",
+            toolbar: &tools,
+            back: None,
+            full_width: true,
+        });
+        assert!(html.contains("<main class=\"ta-doc ta-doc-wide\">"));
+        assert!(html.contains(".ta-doc.ta-doc-wide { max-width: none;"));
+        assert!(html.contains(":has(.delta-viewed-input:checked) .delta-file-body { display: none; }"));
     }
 }
