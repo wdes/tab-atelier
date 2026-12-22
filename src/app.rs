@@ -1200,6 +1200,11 @@ impl AppState {
         .detach();
 
         cx.spawn(async |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            // Publish the initial API snapshot right away (restored tabs are
+            // already known), then keep the 2 s cadence.
+            let _ = this.update(cx, |app, cx| {
+                app.persist(cx);
+            });
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
                 let Ok(()) = this.update(cx, |app, cx| {
@@ -2149,16 +2154,16 @@ impl AppState {
                 }
             })
             .collect();
-        // Anyone actually consuming the API snapshot? With no recent
-        // authenticated request and no WS viewer, grid scans and
-        // SnapshotTab rebuilds produce data nobody reads — staleness is
-        // invisible until a consumer returns, and their first request
-        // flips `api_hot` so the next 2 s tick catches up.
+        // Anyone actually consuming the API snapshot? With a recent
+        // authenticated request or a WS viewer we do the full grid scan and
+        // raw-scrollback extraction; when idle we still publish lightweight
+        // metadata (ids, names, cwd, share tokens, …) every tick without
+        // touching the parser, so the first `/tabs` request never sees an
+        // empty list and a share link copied from the menu authorizes
+        // immediately instead of after that request wakes `api_hot`.
         let api_consumers = api_hot || self.tabs.iter().any(|tab| tab.view.read(cx).viewer_count() > 0);
         let mut api_tabs: Vec<api::SnapshotTab> = Vec::with_capacity(self.tabs.len());
-        // Loop-invariant consumer gate — `filter` keeps the long body
-        // un-reindented; with no consumers the loop runs zero times.
-        for (tab, ts) in self.tabs.iter_mut().zip(tabs.iter()).filter(|_| api_consumers) {
+        for (tab, ts) in self.tabs.iter_mut().zip(tabs.iter()) {
             let view = tab.view.read(cx);
             let shell_pid = view.pid();
             let pty_ring = view.pty_ring();
@@ -2188,7 +2193,15 @@ impl AppState {
             // a silent tab would pin megabytes of scrollback text nobody
             // can read anymore. Shed it without rescanning the grid.
             let needs_raw_drop = !want_raw && tab.snap_cache.as_ref().is_some_and(|c| !c.raw_output.is_empty());
-            let fresh = if stale || needs_raw_backfill {
+            // Cold (no API consumer / viewer): never scan the grid. Reuse
+            // the last cache if one exists, or build an empty grid snapshot
+            // with the tab's real dimensions so the metadata still reaches
+            // `/tabs`. The placeholder is not stored on `tab.snap_cache`, so
+            // the first hot tick scans and fills the terminal content.
+            let (cold_cols, cold_rows) = view.dims();
+            let fresh = if !api_consumers {
+                None
+            } else if stale || needs_raw_backfill {
                 let (output, cursor) = view.ansi_text_with_cursor(Some(200));
                 let (raw_output, raw_cursor) = if want_raw {
                     view.raw_screen_text(Some(2000))
@@ -2211,9 +2224,22 @@ impl AppState {
             if let Some(c) = fresh {
                 tab.snap_cache = Some(c);
             }
+            let grid = tab.snap_cache.clone().or_else(|| {
+                (!api_consumers).then(|| {
+                    crate::term_export::GridSnapshotCache::new(
+                        ring_len,
+                        String::new(),
+                        None,
+                        String::new(),
+                        None,
+                        cold_cols,
+                        cold_rows,
+                    )
+                })
+            });
             // Populated just above; if somehow absent, skip this tab in the
             // snapshot this tick rather than panic (next tick refills it).
-            let Some(grid) = tab.snap_cache.clone() else {
+            let Some(grid) = grid else {
                 continue;
             };
             let folder = crate::folder_style_of(tab.last_known_cwd_string.as_deref());
@@ -2247,8 +2273,11 @@ impl AppState {
             // Per-tab RSS (#28 S1/S5): one /proc-subtree walk at the 2 s persist
             // cadence, cached on the tab for the tab-bar gauge and mirrored to
             // the snapshot below.
-            let rss_bytes = crate::agent_probe::sample_tree(shell_pid).map(|s| s.rss_kb.saturating_mul(1024));
-            tab.rss_bytes.set(rss_bytes);
+            if api_consumers {
+                let rss_bytes = crate::agent_probe::sample_tree(shell_pid).map(|s| s.rss_kb.saturating_mul(1024));
+                tab.rss_bytes.set(rss_bytes);
+            }
+            let rss_bytes = tab.rss_bytes.get();
             // Fold in the ring's viewer-focus timestamp: a viewer (browser /
             // mobile remote) stamps this on an explicit `TAG_FOCUS` frame (the
             // user focused the tab) — NOT on a bare connect/reconnect — so
@@ -2481,11 +2510,10 @@ impl AppState {
             return;
         }
 
-        // Skipped entirely while nobody consumes the API — the previous
-        // snapshot stays in place (never wiped with an empty one) and
-        // the first request after idle serves it, at most 2 s + idle
-        // staleness, then flips `api_hot` for the next tick.
-        if api_consumers {
+        // Always publish the snapshot (metadata-only when idle, full when a
+        // consumer is attached) so `/tabs` is never empty after startup/idle
+        // and freshly minted share tokens authorize immediately.
+        {
             let mut snapshot = self.api_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // A rotation or token mint that landed since the runtime tabs were
             // read above is queued here; keep it on the snapshot so this tick
@@ -2514,19 +2542,20 @@ impl AppState {
             // the meta generation so WS meta ticks rebuild.
             snapshot.invalidate_tabs();
             #[cfg(feature = "energy")]
-            snapshot.power.clone_from(
-                &self
-                    .power_watts
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-            #[cfg(feature = "energy")]
-            {
+            if api_consumers {
+                snapshot.power.clone_from(
+                    &self
+                        .power_watts
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
                 snapshot.battery_percent = *self
                     .battery_percent
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
+            #[cfg(not(feature = "energy"))]
+            let _ = api_consumers;
         }
 
         #[cfg(feature = "energy")]
@@ -3998,6 +4027,38 @@ impl AppState {
                                         tab.share_token_rw.clone()
                                     }
                                 };
+                                // Publish the freshly minted token into the
+                                // API snapshot immediately, or the viewer
+                                // answers 401 until the next 2 s tick.
+                                let (rw_now, ro_now, secret_now) = {
+                                    let tab = &this.tabs[index];
+                                    (
+                                        tab.share_token_rw.clone(),
+                                        tab.share_token_ro.clone(),
+                                        tab.link_secret.clone(),
+                                    )
+                                };
+                                let mut need_publish = false;
+                                {
+                                    let mut snapshot =
+                                        this.api_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    if let Some(snap) =
+                                        snapshot.tabs.iter_mut().find(|t| t.id.as_ref() == tab_id.as_ref())
+                                    {
+                                        snap.share_token_rw = rw_now;
+                                        snap.share_token_ro = ro_now;
+                                        snap.link_secret = secret_now;
+                                    } else {
+                                        // Tab created since the last publish:
+                                        // build the metadata snapshot now
+                                        // instead of leaving a dead link for
+                                        // the next tick.
+                                        need_publish = true;
+                                    }
+                                }
+                                if need_publish {
+                                    this.persist(cx);
+                                }
                                 let path = crate::tab_view_link(&token, tab_id.as_ref(), ro);
                                 let url = format!("{base}{path}");
                                 cx.write_to_clipboard(ClipboardItem::new_string(url));
