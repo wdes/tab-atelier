@@ -34,9 +34,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tab_atelier_api::schemars;
 
-/// Roughly 90 days. Long enough to see a quarter's shape, short enough that
-/// the file stays small even with a large team.
-pub const RETAIN_HOURS: u64 = 24 * 90;
+/// Roughly two years — the widest range the dashboard offers (`2y` and a full
+/// previous calendar year need up to 732 days). The per-day files stay small
+/// because buckets are hourly, not per request.
+pub const RETAIN_HOURS: u64 = 24 * 366 * 2;
 
 const HOUR: u64 = 3600;
 
@@ -298,6 +299,65 @@ pub const fn hour_of(ts: u64) -> u64 {
     ts - (ts % HOUR)
 }
 
+fn utc_date(secs: u64) -> Option<jiff::civil::Date> {
+    i64::try_from(secs)
+        .ok()
+        .and_then(|s| jiff::Timestamp::from_second(s).ok())
+        .map(|ts| ts.to_zoned(jiff::tz::TimeZone::UTC).date())
+}
+
+fn date_start_hour(date: jiff::civil::Date) -> Option<u64> {
+    let secs = date
+        .at(0, 0, 0, 0)
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .ok()?
+        .timestamp()
+        .as_second();
+    u64::try_from(secs).ok()
+}
+
+/// Timestamp of `count` calendar months or years before `now`, preserving the
+/// UTC wall-clock time where the day exists.
+fn calendar_ago(now: u64, count: u64, in_months: bool) -> Option<u64> {
+    let now_secs = i64::try_from(now).ok()?;
+    let count = i64::try_from(count).ok()?;
+    let zoned = jiff::Timestamp::from_second(now_secs)
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::UTC);
+    let span = if in_months {
+        jiff::Span::new().try_months(count).ok()?
+    } else {
+        jiff::Span::new().try_years(count).ok()?
+    };
+    let earlier = zoned.datetime().checked_sub(span).ok()?;
+    let secs = earlier.to_zoned(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_second();
+    u64::try_from(secs).ok()
+}
+
+/// First and last hour bucket of the calendar month `months_back` months
+/// before the month `now` falls in, in UTC.
+fn month_bounds(now: u64, months_back: u64) -> Option<(u64, u64)> {
+    let date = utc_date(now)?;
+    let total = i64::from(date.year()) * 12 + (i64::from(date.month()) - 1) - i64::try_from(months_back).ok()?;
+    let year = i16::try_from(total.div_euclid(12)).ok()?;
+    let month = i8::try_from(total.rem_euclid(12) + 1).ok()?;
+    let start = jiff::civil::Date::new(year, month, 1).ok()?;
+    let first = date_start_hour(start)?;
+    let last = first + u64::try_from(start.days_in_month() - 1).ok()? * 86_400 + 23 * HOUR;
+    Some((first, last))
+}
+
+/// First and last hour bucket of the calendar year `years_back` years before
+/// the year `now` falls in, in UTC.
+fn year_bounds(now: u64, years_back: u64) -> Option<(u64, u64)> {
+    let date = utc_date(now)?;
+    let year = i16::try_from(i64::from(date.year()) - i64::try_from(years_back).ok()?).ok()?;
+    let start = jiff::civil::Date::new(year, 1, 1).ok()?;
+    let first = date_start_hour(start)?;
+    let last = first + u64::try_from(start.days_in_year() - 1).ok()? * 86_400 + 23 * HOUR;
+    Some((first, last))
+}
+
 /// The start of the calendar week `secs` falls in, in UTC: Monday 00:00.
 ///
 /// Deliberately the ISO week rather than the subscription plan's own weekly
@@ -336,9 +396,39 @@ pub enum Window {
     All,
     /// The last `n` hours, the current one included.
     Hours(u64),
+    /// The last `n` calendar months through now.
+    Months(u64),
+    /// The last `n` calendar years through now.
+    Years(u64),
     /// The current calendar week in UTC, Monday 00:00 through now. See
-    /// [`week_start`].
+    /// [`week_start`]. Token `week`; labelled "This week so far".
     ThisWeek,
+    /// Today's UTC calendar day, 00:00 through 23:00.
+    Today,
+    /// Today from 00:00 UTC through the current hour.
+    TodaySoFar,
+    /// Yesterday's full UTC calendar day.
+    Yesterday,
+    /// The full UTC day before yesterday.
+    DayBeforeYesterday,
+    /// The full UTC day falling seven days before today.
+    DayLastWeek,
+    /// The full current UTC calendar week, Monday through Sunday.
+    ThisWeekFull,
+    /// The full previous UTC calendar week.
+    PreviousWeek,
+    /// The full current UTC calendar month.
+    ThisMonth,
+    /// The current UTC calendar month from the 1st through the current hour.
+    ThisMonthSoFar,
+    /// The full previous UTC calendar month.
+    PreviousMonth,
+    /// The full current UTC calendar year.
+    ThisYear,
+    /// The current UTC calendar year from January 1st through the current hour.
+    ThisYearSoFar,
+    /// The full previous UTC calendar year.
+    PreviousYear,
 }
 
 /// An inclusive range of hour buckets.
@@ -358,97 +448,222 @@ impl Span {
     /// How many hour buckets this covers, always at least one.
     #[must_use]
     pub const fn hours(self) -> u64 {
-        (self.last - self.first) / HOUR + 1
+        (self.last.saturating_sub(self.first)) / HOUR + 1
     }
 }
 
 impl Window {
-    /// What `?window=` accepts, and what the admin UI offers, in the order the
-    /// dropdown shows them.
+    /// The windows the dashboard offers, in dropdown order.
     ///
-    /// The list is here and the `<option>` markup is in `assets/index.html`,
-    /// because the tokens are a wire contract and the labels are a language.
-    /// A test reads the markup and asserts every value in it parses back to
-    /// the same window, so the two cannot drift into a dropdown that 400s.
-    pub const TOKENS: [&'static str; 9] = ["week", "24h", "2d", "3d", "4d", "5d", "6d", "7d", "30d"];
+    /// Every token here parses and round-trips to itself via [`Self::token`].
+    /// Sub-hour ranges (5/15/30 minutes) are deliberately absent: usage is
+    /// stored in hourly buckets, so they cannot be answered honestly.
+    pub const TOKENS: [&'static str; 34] = [
+        "1h",
+        "3h",
+        "6h",
+        "12h",
+        "24h",
+        "2d",
+        "3d",
+        "4d",
+        "5d",
+        "6d",
+        "7d",
+        "30d",
+        "90d",
+        "1mo",
+        "2mo",
+        "3mo",
+        "6mo",
+        "1y",
+        "2y",
+        "all",
+        "yesterday",
+        "day-before-yesterday",
+        "day-last-week",
+        "previous-week",
+        "previous-month",
+        "previous-year",
+        "today",
+        "today-so-far",
+        "this-week",
+        "week",
+        "this-month",
+        "this-month-so-far",
+        "this-year",
+        "this-year-so-far",
+    ];
 
-    /// Parse one `?window=` token.
+    /// Parse a `?window=` token. `None` if the token is not recognized.
     ///
-    /// `12h`, `48h` and `2d` all parse even though only some are offered: the
-    /// parser is `n` plus a unit, so a link written by hand for 36 hours works
-    /// without anybody having to add it to a list first.
+    /// Spellings not in [`Self::TOKENS`] still parse when the unit is known
+    /// (`12h`, `14d`, `12mo`, `3y`); canonical aliases collapse to one token
+    /// (`48h` renders as `2d`) so the dropdown reflects the real selection.
     #[must_use]
     pub fn parse(token: &str) -> Option<Self> {
-        if token == "week" {
-            return Some(Self::ThisWeek);
+        match token {
+            "all" => return Some(Self::All),
+            "week" => return Some(Self::ThisWeek),
+            "today" => return Some(Self::Today),
+            "today-so-far" => return Some(Self::TodaySoFar),
+            "yesterday" => return Some(Self::Yesterday),
+            "day-before-yesterday" => return Some(Self::DayBeforeYesterday),
+            "day-last-week" => return Some(Self::DayLastWeek),
+            "this-week" => return Some(Self::ThisWeekFull),
+            "previous-week" => return Some(Self::PreviousWeek),
+            "this-month" => return Some(Self::ThisMonth),
+            "this-month-so-far" => return Some(Self::ThisMonthSoFar),
+            "previous-month" => return Some(Self::PreviousMonth),
+            "this-year" => return Some(Self::ThisYear),
+            "this-year-so-far" => return Some(Self::ThisYearSoFar),
+            "previous-year" => return Some(Self::PreviousYear),
+            _ => {}
         }
-        if token == "all" {
-            return Some(Self::All);
-        }
-        let unit_at = token.find(|c: char| c.is_ascii_alphabetic())?;
-        let (count, unit) = token.split_at(unit_at);
-        let count: u64 = count.parse().ok()?;
+        let idx = token.find(|c: char| c.is_ascii_alphabetic())?;
+        let (count_text, unit) = token.split_at(idx);
+        let count: u64 = count_text.parse().ok()?;
         if count == 0 {
             return None;
         }
         match unit {
             "h" => Some(Self::Hours(count)),
-            // Saturating rather than wrapping: `999999999999d` is a nonsense
-            // window, and the honest answer to it is "everything", not a small
-            // number produced by an overflow.
             "d" => Some(Self::Hours(count.saturating_mul(24))),
+            "mo" => Some(Self::Months(count)),
+            "y" => Some(Self::Years(count)),
             _ => None,
         }
     }
 
-    /// The canonical token for this window.
-    ///
-    /// Prefers a token from [`Window::TOKENS`] and only falls back to `Nh`
-    /// when the window has no offered spelling, so `parse` and `token` are
-    /// inverses on everything the UI can send. `24h` is the case that makes the
-    /// order matter: it IS 1 day, but `1d` is not offered, so canonicalising on
-    /// the arithmetic alone would echo back a value the dropdown cannot show
-    /// and the menu would fall blank on the first refresh.
-    ///
-    /// Not necessarily byte-equal to what the caller sent: `48h` and `2d` are
-    /// both accepted by [`Window::parse`] and both settle to `2d`. That is
-    /// deliberate — a hand-written URL then lives on as one window rather than
-    /// two spellings of one.
-    ///
-    /// `All` has no entry in [`Window::TOKENS`] and no `<option>` in the UI; it
-    /// is reachable by hand and is not a default anywhere.
+    /// The canonical token for this window — always the one [`Self::TOKENS`]
+    /// (and the dropdown) carries when it is offered.
     #[must_use]
     pub fn token(self) -> String {
         match self {
             Self::All => "all".to_owned(),
-            Self::ThisWeek => "week".to_owned(),
-            Self::Hours(h) => {
-                let offered = if h % 24 == 0 {
-                    format!("{}d", h / 24)
+            Self::Hours(hours) => {
+                let day = hours % 24 == 0;
+                let candidate = if day {
+                    format!("{}d", hours / 24)
                 } else {
-                    String::new()
+                    format!("{hours}h")
                 };
-                if Self::TOKENS.contains(&offered.as_str()) {
-                    offered
+                if Self::TOKENS.contains(&candidate.as_str()) {
+                    candidate
                 } else {
-                    format!("{h}h")
+                    format!("{hours}h")
                 }
             }
+            Self::Months(months) => format!("{months}mo"),
+            Self::Years(years) => format!("{years}y"),
+            Self::ThisWeek => "week".to_owned(),
+            Self::Today => "today".to_owned(),
+            Self::TodaySoFar => "today-so-far".to_owned(),
+            Self::Yesterday => "yesterday".to_owned(),
+            Self::DayBeforeYesterday => "day-before-yesterday".to_owned(),
+            Self::DayLastWeek => "day-last-week".to_owned(),
+            Self::ThisWeekFull => "this-week".to_owned(),
+            Self::PreviousWeek => "previous-week".to_owned(),
+            Self::ThisMonth => "this-month".to_owned(),
+            Self::ThisMonthSoFar => "this-month-so-far".to_owned(),
+            Self::PreviousMonth => "previous-month".to_owned(),
+            Self::ThisYear => "this-year".to_owned(),
+            Self::ThisYearSoFar => "this-year-so-far".to_owned(),
+            Self::PreviousYear => "previous-year".to_owned(),
         }
     }
 
-    /// The range this covers, given the current time.
+    /// The inclusive hour-bucket range this window selects at `now`.
+    ///
+    /// The last bucket is the current hour for rolling and "so far" windows,
+    /// and the period's final hour for whole-day/week/month/year windows.
     #[must_use]
     pub fn span(self, now: u64) -> Span {
-        let last = hour_of(now);
-        let first = match self {
-            Self::All => 0,
-            Self::Hours(hours) => last.saturating_sub(hours.saturating_sub(1).saturating_mul(HOUR)),
-            Self::ThisWeek => week_start(now),
+        let last_hour = hour_of(now);
+        let today = now - now % 86_400;
+        let whole_day = |first: u64| Span {
+            first,
+            last: first.saturating_add(23 * HOUR),
         };
-        Span {
-            first: first.min(last),
-            last,
+        match self {
+            Self::All => Span {
+                first: last_hour.saturating_sub(RETAIN_HOURS.saturating_sub(1).saturating_mul(HOUR)),
+                last: last_hour,
+            },
+            Self::Hours(hours) => Span {
+                first: last_hour.saturating_sub(hours.saturating_sub(1).saturating_mul(HOUR)),
+                last: last_hour,
+            },
+            Self::Months(months) => Span {
+                first: calendar_ago(now, months, true).map_or(0, hour_of).min(last_hour),
+                last: last_hour,
+            },
+            Self::Years(years) => Span {
+                first: calendar_ago(now, years, false).map_or(0, hour_of).min(last_hour),
+                last: last_hour,
+            },
+            Self::ThisWeek => Span {
+                first: week_start(now).min(last_hour),
+                last: last_hour,
+            },
+            Self::Today => whole_day(today),
+            Self::TodaySoFar => Span {
+                first: today,
+                last: last_hour,
+            },
+            Self::Yesterday => whole_day(today.saturating_sub(86_400)),
+            Self::DayBeforeYesterday => whole_day(today.saturating_sub(2 * 86_400)),
+            Self::DayLastWeek => whole_day(today.saturating_sub(7 * 86_400)),
+            Self::ThisWeekFull => {
+                let first = week_start(now);
+                Span {
+                    first,
+                    last: first.saturating_add(7 * 86_400 - HOUR),
+                }
+            }
+            Self::PreviousWeek => {
+                let first = week_start(now).saturating_sub(7 * 86_400);
+                Span {
+                    first,
+                    last: first.saturating_add(7 * 86_400 - HOUR),
+                }
+            }
+            Self::ThisMonth => month_bounds(now, 0).map_or(
+                Span {
+                    first: today,
+                    last: last_hour,
+                },
+                |(first, last)| Span { first, last },
+            ),
+            Self::ThisMonthSoFar => Span {
+                first: month_bounds(now, 0).map_or(today, |(first, _)| first),
+                last: last_hour,
+            },
+            Self::PreviousMonth => month_bounds(now, 1).map_or_else(
+                || Span {
+                    first: today.saturating_sub(31 * 86_400),
+                    last: last_hour,
+                },
+                |(first, last)| Span { first, last },
+            ),
+            Self::ThisYear => year_bounds(now, 0).map_or(
+                Span {
+                    first: today,
+                    last: last_hour,
+                },
+                |(first, last)| Span { first, last },
+            ),
+            Self::ThisYearSoFar => Span {
+                first: year_bounds(now, 0).map_or(today, |(first, _)| first),
+                last: last_hour,
+            },
+            Self::PreviousYear => year_bounds(now, 1).map_or_else(
+                || Span {
+                    first: today.saturating_sub(366 * 86_400),
+                    last: last_hour,
+                },
+                |(first, last)| Span { first, last },
+            ),
         }
     }
 }
@@ -1106,7 +1321,27 @@ mod tests {
         assert_eq!(Window::parse("2d"), Some(Window::Hours(48)));
         assert_eq!(Window::parse("7d"), Some(Window::Hours(168)));
         assert_eq!(Window::parse("30d"), Some(Window::Hours(720)));
+        assert_eq!(Window::parse("90d"), Some(Window::Hours(2_160)));
+        assert_eq!(Window::parse("1mo"), Some(Window::Months(1)));
+        assert_eq!(Window::parse("2mo"), Some(Window::Months(2)));
+        assert_eq!(Window::parse("3mo"), Some(Window::Months(3)));
+        assert_eq!(Window::parse("6mo"), Some(Window::Months(6)));
+        assert_eq!(Window::parse("1y"), Some(Window::Years(1)));
+        assert_eq!(Window::parse("2y"), Some(Window::Years(2)));
         assert_eq!(Window::parse("week"), Some(Window::ThisWeek));
+        assert_eq!(Window::parse("this-week"), Some(Window::ThisWeekFull));
+        assert_eq!(Window::parse("yesterday"), Some(Window::Yesterday));
+        assert_eq!(Window::parse("day-before-yesterday"), Some(Window::DayBeforeYesterday));
+        assert_eq!(Window::parse("day-last-week"), Some(Window::DayLastWeek));
+        assert_eq!(Window::parse("previous-week"), Some(Window::PreviousWeek));
+        assert_eq!(Window::parse("previous-month"), Some(Window::PreviousMonth));
+        assert_eq!(Window::parse("previous-year"), Some(Window::PreviousYear));
+        assert_eq!(Window::parse("today"), Some(Window::Today));
+        assert_eq!(Window::parse("today-so-far"), Some(Window::TodaySoFar));
+        assert_eq!(Window::parse("this-month"), Some(Window::ThisMonth));
+        assert_eq!(Window::parse("this-month-so-far"), Some(Window::ThisMonthSoFar));
+        assert_eq!(Window::parse("this-year"), Some(Window::ThisYear));
+        assert_eq!(Window::parse("this-year-so-far"), Some(Window::ThisYearSoFar));
         assert_eq!(Window::parse("all"), Some(Window::All));
         // Not windows, and not silently something else.
         for bad in [
@@ -1135,6 +1370,76 @@ mod tests {
             .expect("parses")
             .span(1_800_000_000);
         assert_eq!(span.first, 0, "which reaches back to the beginning of time");
+    }
+
+    #[test]
+    fn calendar_windows_land_on_utc_boundaries() {
+        let day = |n: u64| n * 86_400;
+        // 2026-09-09 (Wednesday) 12:30 UTC. 2026-09-07 is epoch day 20_703
+        // (a Monday, per the week test), so today is 20_705.
+        let now = day(20_705) + 12 * HOUR + 1_800;
+        let hour = hour_of(now);
+        let span = |window: Window| {
+            let s = window.span(now);
+            (s.first, s.last)
+        };
+
+        assert_eq!(
+            span(Window::Today),
+            (day(20_705), day(20_705) + 23 * HOUR),
+            "Today is the whole UTC day"
+        );
+        assert_eq!(
+            span(Window::TodaySoFar),
+            (day(20_705), hour),
+            "Today so far stops at the current hour"
+        );
+        assert_eq!(span(Window::Yesterday), (day(20_704), day(20_704) + 23 * HOUR));
+        assert_eq!(span(Window::DayBeforeYesterday), (day(20_703), day(20_703) + 23 * HOUR));
+        assert_eq!(span(Window::DayLastWeek), (day(20_698), day(20_698) + 23 * HOUR));
+        assert_eq!(
+            span(Window::ThisWeekFull),
+            (day(20_703), day(20_703) + 7 * 86_400 - HOUR),
+            "This week is Monday through Sunday"
+        );
+        assert_eq!(
+            span(Window::ThisWeek),
+            (day(20_703), hour),
+            "existing `week` token still means this week so far"
+        );
+        assert_eq!(
+            span(Window::PreviousWeek),
+            (day(20_696), day(20_696) + 7 * 86_400 - HOUR)
+        );
+        assert_eq!(
+            span(Window::ThisMonth),
+            (day(20_697), day(20_697) + 29 * 86_400 + 23 * HOUR),
+            "September 2026 has 30 days"
+        );
+        assert_eq!(span(Window::ThisMonthSoFar), (day(20_697), hour));
+        assert_eq!(
+            span(Window::PreviousMonth),
+            (day(20_666), day(20_697) - HOUR),
+            "August 2026 has 31 days"
+        );
+        assert_eq!(
+            span(Window::ThisYear),
+            (day(20_454), day(20_454) + 364 * 86_400 + 23 * HOUR),
+            "2026 is a 365-day year"
+        );
+        assert_eq!(span(Window::ThisYearSoFar), (day(20_454), hour));
+        assert_eq!(
+            span(Window::PreviousYear),
+            (day(20_089), day(20_454) - HOUR),
+            "2025 is a 365-day year"
+        );
+
+        // Relative calendar months/years keep the wall clock (12:30 floors to
+        // the 12:00 bucket). 2026-09-09 minus 1 month is 2026-08-09, 31 days
+        // earlier; 1 and 2 years earlier are 365 and 730 days before.
+        assert_eq!(span(Window::Months(1)), (day(20_674) + 12 * HOUR, hour));
+        assert_eq!(span(Window::Years(1)), (day(20_340) + 12 * HOUR, hour));
+        assert_eq!(span(Window::Years(2)), (day(19_975) + 12 * HOUR, hour));
     }
 
     /// `token` is the inverse of `parse` on every window the UI can offer.
@@ -1174,11 +1479,14 @@ mod tests {
         assert_eq!(day.first, hour - 23 * HOUR, "24 hours ENDS at this one");
         assert_eq!(day.hours(), 24);
 
-        // `All` reaches back further than anything retained, which is the
-        // point: the totals filter by `first`, so 0 means "no cutoff".
+        // `All` is everything retention keeps: exactly RETAIN_HOURS buckets
+        // ending at the current hour, never a scan back to 1970.
         let all = Window::All.span(now);
-        assert_eq!((all.first, all.last), (0, hour));
-        assert_eq!(all.hours(), hour / HOUR + 1);
+        assert_eq!(
+            (all.first, all.last),
+            (hour.saturating_sub((RETAIN_HOURS - 1) * HOUR), hour)
+        );
+        assert_eq!(all.hours(), (hour / HOUR + 1).min(RETAIN_HOURS));
 
         // An early clock cannot produce a window that starts after it ends.
         let early = Window::Hours(24).span(3_600);

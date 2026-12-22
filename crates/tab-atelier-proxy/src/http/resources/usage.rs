@@ -223,7 +223,9 @@ pub(crate) struct UsageResource {
     pub last_24h: WindowResource,
     pub last_7d: WindowResource,
     pub by_model: BTreeMap<String, TokenResource>,
-    /// Dense hourly buckets, oldest first, ending at the current hour.
+    /// Dense hourly buckets, oldest first. Rolling and "so far" windows end at
+    /// the current hour; whole calendar-period windows end at the period's
+    /// final hour (future hours are present and zero).
     pub series_hourly: Vec<BucketResource>,
     pub retained_hours: u64,
     /// The model whose published rates the money figures used, or `None` when

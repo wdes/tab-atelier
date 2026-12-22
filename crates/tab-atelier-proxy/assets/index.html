@@ -562,20 +562,52 @@
                     value parses, so a token renamed on one side fails the
                     build rather than 400ing a dropdown at runtime.
 
-                    One entry per DISTINCT window. 48h is 2 d and 1 w is 7 d,
-                    and `Window::parse` accepts either spelling — but offering
-                    both would put two rows in this list that draw the same
-                    graph, which reads as a bug in the data.
+                    Full-period entries (Today, This week, This month, This
+                    year) span the whole calendar period; their "... so far"
+                    counterparts stop at the current hour. Usage is bucketed
+                    hourly, so the 5/15/30-minute Grafana presets are omitted
+                    rather than showing a misleading current-hour total.
                   -->
-                  <option value="week">This week</option>
-                  <option value="24h">Last 24 h</option>
-                  <option value="2d">Last 2 d</option>
-                  <option value="3d">Last 3 d</option>
-                  <option value="4d">Last 4 d</option>
-                  <option value="5d">Last 5 d</option>
-                  <option value="6d">Last 6 d</option>
-                  <option value="7d">Last 7 d</option>
-                  <option value="30d">Last 30 d</option>
+                  <optgroup label="Relative">
+                    <option value="1h">Last 1 hour</option>
+                    <option value="3h">Last 3 hours</option>
+                    <option value="6h">Last 6 hours</option>
+                    <option value="12h">Last 12 hours</option>
+                    <option value="24h">Last 24 hours</option>
+                    <option value="2d">Last 2 days</option>
+                    <option value="3d">Last 3 days</option>
+                    <option value="4d">Last 4 days</option>
+                    <option value="5d">Last 5 days</option>
+                    <option value="6d">Last 6 days</option>
+                    <option value="7d">Last 7 days</option>
+                    <option value="30d">Last 30 days</option>
+                    <option value="90d">Last 90 days</option>
+                    <option value="1mo">Last 1 month</option>
+                    <option value="2mo">Last 2 months</option>
+                    <option value="3mo">Last 3 months</option>
+                    <option value="6mo">Last 6 months</option>
+                    <option value="1y">Last 1 year</option>
+                    <option value="2y">Last 2 years</option>
+                    <option value="all">All time</option>
+                  </optgroup>
+                  <optgroup label="Calendar">
+                    <option value="yesterday">Yesterday</option>
+                    <option value="day-before-yesterday">Day before yesterday</option>
+                    <option value="day-last-week">Day last week</option>
+                    <option value="previous-week">Previous week</option>
+                    <option value="previous-month">Previous month</option>
+                    <option value="previous-year">Previous year</option>
+                  </optgroup>
+                  <optgroup label="Calendar to date">
+                    <option value="today">Today</option>
+                    <option value="today-so-far">Today so far</option>
+                    <option value="this-week">This week</option>
+                    <option value="week">This week so far</option>
+                    <option value="this-month">This month</option>
+                    <option value="this-month-so-far">This month so far</option>
+                    <option value="this-year">This year</option>
+                    <option value="this-year-so-far">This year so far</option>
+                  </optgroup>
                 </select>
                 <busy-button class="ms-2" :busy="usageBusy" label="Refresh"
                              busy-label="Refreshing…" @click="reloadUsage"></busy-button>
