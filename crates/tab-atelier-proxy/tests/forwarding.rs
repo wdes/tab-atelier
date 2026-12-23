@@ -125,6 +125,7 @@ fn a_users_key_is_exchanged_for_the_providers_key() {
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
+            price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
             providers: vec![stub_provider("primary", upstream_port, 0, &stub_key)],
         }),
         registry_path: dir.join("providers.json"),
@@ -311,6 +312,7 @@ fn a_429_moves_the_next_request_to_another_provider() {
     let stub_key = dir.join("stub.key");
     std::fs::write(&stub_key, "sk-stub-provider").expect("write stub key");
     let registry = Registry {
+        price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
         providers: vec![
             stub_provider("primary", refuser, 0, &stub_key),
             stub_provider("backup", backup, 1, &stub_key),
@@ -478,6 +480,7 @@ fn compaction_reaches_upstream_and_only_where_it_is_configured() {
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
+            price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
             providers: vec![provider],
         }),
         registry_path: dir.join("providers.json"),
@@ -601,6 +604,7 @@ fn the_attribution_replaces_the_clients_identity_upstream() {
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
+            price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
             providers: vec![provider],
         }),
         registry_path: dir.join("providers.json"),
@@ -716,6 +720,7 @@ fn the_auto_mode_classifier_is_not_retargeted_by_a_mapping() {
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
+            price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
             providers: vec![provider],
         }),
         registry_path: dir.join("providers.json"),
@@ -833,6 +838,7 @@ fn a_local_tool_is_resolved_by_the_proxy_and_never_asked_upstream() {
         inspect: Mutex::new(tab_atelier_proxy::inspect::Store::load(std::env::temp_dir())),
         wake: tokio::sync::Notify::new(),
         registry: Mutex::new(Registry {
+            price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
             providers: vec![provider],
         }),
         registry_path: dir.join("providers.json"),
@@ -922,6 +928,7 @@ fn an_openai_upstream_receives_a_user_agent() {
     let mut provider = stub_provider("oai", upstream, 0, &stub_key);
     provider.wire = Wire::Openai;
     let registry = Registry {
+        price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
         providers: vec![provider],
     };
 
@@ -992,6 +999,7 @@ fn codex_chat_completions_reaches_the_provider_as_messages() {
     let stub_key = dir.join("stub.key");
     std::fs::write(&stub_key, "sk-stub-provider").expect("write stub key");
     let registry = Registry {
+        price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
         providers: vec![stub_provider("codex", upstream, 0, &stub_key)],
     };
     let mut store = Store::load(dir.join("users.json")).expect("store");
@@ -1077,6 +1085,7 @@ fn codex_streamed_chat_completions_are_translated() {
     let stub_key = dir.join("stub.key");
     std::fs::write(&stub_key, "sk-stub-provider").expect("write stub key");
     let registry = Registry {
+        price_book: tab_atelier_proxy::prices::PriceBook::builtin(),
         providers: vec![stub_provider("codex", upstream, 0, &stub_key)],
     };
     let mut store = Store::load(dir.join("users.json")).expect("store");

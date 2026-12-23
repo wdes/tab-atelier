@@ -233,11 +233,24 @@ function loadViewer() {
     const keyHandlers = [];
     const document = fakeDocument();
     const sandbox = {
-        TAB: { key: "12", name: "a tab", buildHash: "test" },
+        TAB: {
+            key: "12",
+            name: "a tab",
+            buildHash: "test",
+            // The server builds these URLs in the viewer page; the test stub
+            // provides the same map so wsUrl() can resolve relative links.
+            urls: {
+                outbox: "/tabs/12/outbox",
+                inbox: "/tabs/12/inbox",
+                files: "/tabs/12/files",
+                ws: "/tabs/12/ws",
+            },
+        },
         document,
         // A real pathname: the viewer derives its base path from it, so a stub that returned
         // nothing would throw before the code under test ever ran.
         location: {
+            href: "http://127.0.0.1:7890/tabs/12/view",
             search: "",
             pathname: "/tabs/12/view",
             protocol: "http:",
@@ -274,6 +287,7 @@ function loadViewer() {
             if (id) timers[id - 1] = null;
         },
         console,
+        URL,
         URLSearchParams,
         TextEncoder,
         TextDecoder,

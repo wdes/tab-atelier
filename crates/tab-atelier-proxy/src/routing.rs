@@ -805,7 +805,10 @@ mod tests {
 
     #[test]
     fn nothing_configured_means_no_route_rather_than_a_guess() {
-        let empty = Registry { providers: vec![] };
+        let empty = Registry {
+            providers: vec![],
+            price_book: crate::prices::PriceBook::builtin(),
+        };
         assert_eq!(
             choose(&empty, "claude-opus-5-5", None, classifier::Kind::Work, &healthy, 0),
             None

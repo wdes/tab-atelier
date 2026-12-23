@@ -151,10 +151,20 @@ pub(crate) struct CompactLevelResource {
 
 /// Everything the providers panel needs, and no credential anywhere in it.
 #[derive(Serialize, tab_atelier_api::schemars::JsonSchema)]
+pub(crate) struct PriceSourceResource {
+    pub source: String,
+    pub source_url: String,
+    pub license: String,
+    pub generated_at: String,
+    pub last_verified_at: String,
+}
+
+#[derive(Serialize, tab_atelier_api::schemars::JsonSchema)]
 pub(crate) struct CatalogResource {
     pub providers: Vec<ProviderResource>,
     pub presets: Vec<PresetResource>,
     pub compact_levels: Vec<CompactLevelResource>,
+    pub price_source: PriceSourceResource,
 }
 
 /// The whole providers page in one response.
@@ -165,7 +175,15 @@ pub(crate) struct CatalogResource {
 pub(crate) fn providers_json(state: &State) -> CatalogResource {
     let reg = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let now = usage::now_secs();
+    let price_catalogue = reg.price_book.catalogue();
     let catalog = CatalogResource {
+        price_source: PriceSourceResource {
+            source: price_catalogue.source.clone(),
+            source_url: price_catalogue.source_url.clone(),
+            license: price_catalogue.license.clone(),
+            generated_at: price_catalogue.generated_at.clone(),
+            last_verified_at: price_catalogue.last_verified_at.clone(),
+        },
         providers: reg.providers.iter().map(|p| ProviderResource::of(p, now)).collect(),
         presets: provider::Preset::ALL
             .into_iter()
@@ -218,6 +236,7 @@ mod tests {
     /// A fixture provider carrying one model per class, with a price.
     fn fixture_registry() -> Registry {
         Registry {
+            price_book: crate::prices::PriceBook::builtin(),
             providers: vec![provider::Provider {
                 user_id: None,
                 id: "hermes".to_owned(),

@@ -245,6 +245,8 @@ const AdminApp = Vue.defineComponent({
             // Per-panel, for the same reason as the chart flags: a fetch that greys
             // out unrelated controls reads as the page being broken.
             providersBusy: false,
+            pricesBusy: false,
+            priceNotice: "",
             bodyView: "structure",
             /**
              * The key dialog, when open.
@@ -1281,6 +1283,37 @@ const AdminApp = Vue.defineComponent({
             }
             finally {
                 this.providersBusy = false;
+            }
+        },
+        /** Open a documentation/attribution link in a new tab. */
+        openExternal(url) {
+            if (url)
+                window.open(url, "_blank", "noopener,noreferrer");
+        },
+        /** Fetch the vendor pricing feed and apply it to the configured providers. */
+        async refreshPrices() {
+            this.pricesBusy = true;
+            this.priceNotice = "";
+            this.error = "";
+            try {
+                const result = await api.providers.refreshPrices();
+                const parts = [`updated ${result.updated.length} rate(s)`];
+                if (result.unchanged)
+                    parts.push(`${result.unchanged} unchanged`);
+                if (result.skipped.length)
+                    parts.push(`${result.skipped.length} skipped`);
+                if (result.providers_without_source.length) {
+                    parts.push(`no source for ${result.providers_without_source.join(", ")}`);
+                }
+                const when = result.last_verified_at || result.generated_at;
+                this.priceNotice = `Prices: ${parts.join(", ")}${when ? ` (verified ${when})` : ""}`;
+                await this.loadProviders();
+            }
+            catch (e) {
+                this.error = e instanceof Error ? e.message : String(e);
+            }
+            finally {
+                this.pricesBusy = false;
             }
         },
         async addPreset(p) {

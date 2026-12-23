@@ -1,0 +1,53 @@
+{
+  "source": "aicostbudget/ai-api-pricing-data",
+  "source_url": "https://github.com/aicostbudget/ai-api-pricing-data",
+  "license": "CC BY 4.0",
+  "generated_at": "2026-12-23T08:29:32Z",
+  "last_verified_at": "2026-12-23T08:28:14Z",
+  "prices": {
+    "deepseek": {
+      "deepseek-flash": {
+        "cache_hit": 3000,
+        "input": 150000,
+        "output": 600000
+      }
+    },
+    "openai": {
+      "gpt-5.6-luna": {
+        "cache_hit": 20000,
+        "input": 200000,
+        "output": 1200000
+      },
+      "gpt-5.6-sol": {
+        "cache_hit": 500000,
+        "input": 5000000,
+        "output": 30000000
+      },
+      "gpt-5.6-terra": {
+        "cache_hit": 200000,
+        "input": 2000000,
+        "output": 12000000
+      },
+      "gpt-6-astra": {
+        "cache_hit": 1000000,
+        "input": 10000000,
+        "output": 50000000
+      },
+      "gpt-6-luna": {
+        "cache_hit": 10000,
+        "input": 100000,
+        "output": 500000
+      },
+      "gpt-6.1-sol": {
+        "cache_hit": 100000,
+        "input": 2000000,
+        "output": 10000000
+      },
+      "gpt-6.1-terra": {
+        "cache_hit": 50000,
+        "input": 1000000,
+        "output": 5000000
+      }
+    }
+  }
+}

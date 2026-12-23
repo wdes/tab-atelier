@@ -35,6 +35,7 @@
 //! is the whole reroute story: when the subscription's five-hour window is
 //! spent, the work does not have to stop or get worse, it moves.
 
+use crate::prices::PriceBook;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -949,9 +950,18 @@ impl Provider {
     /// only restore what the catalogue itself declares, so a model deliberately
     /// left unpriced stays unpriced, and a rate set by hand is left alone.
     pub fn adopt_published_rates(&mut self) {
+        self.adopt_published_rates_in(&PriceBook::builtin());
+    }
+
+    /// Put back missing rates from an explicit active price book.
+    pub fn adopt_published_rates_in(&mut self, book: &PriceBook) {
         for model in &mut self.models {
-            if model.price.is_none() && !model.deprecated {
-                model.price = published_price(&model.id);
+            if model.price.is_none()
+                && !model.deprecated
+                && let Some(price) = published_price_in(book, &model.id)
+            {
+                model.price = Some(price);
+                model.relative_cost = PriceBook::relative_cost(price);
             }
         }
     }
@@ -1017,7 +1027,12 @@ impl Provider {
     /// Nothing is written here. `Registry::load` repairs in memory, so a row on
     /// disk is exactly as the operator left it until something saves it.
     pub fn adopt_published_models(&mut self) {
-        let Some(published) = published_models(&self.base_url) else {
+        self.adopt_published_models_in(&PriceBook::builtin());
+    }
+
+    /// Add catalogue models from an explicit active price book.
+    pub fn adopt_published_models_in(&mut self, book: &PriceBook) {
+        let Some(published) = published_models_in(book, &self.base_url) else {
             return;
         };
         for model in published {
@@ -1092,6 +1107,12 @@ impl Preset {
         self.provider_named(config_dir, self.id())
     }
 
+    /// Like [`Preset::provider`] but with an explicit active price book.
+    #[must_use]
+    pub fn provider_with_book(self, config_dir: &Path, book: &PriceBook) -> Provider {
+        self.provider_named_with_book(config_dir, self.id(), book)
+    }
+
     /// The next free provider for this preset among `taken`.
     ///
     /// Two keys for one provider coexist only if their ids differ — and the id
@@ -1100,6 +1121,17 @@ impl Preset {
     /// stored at that path.
     #[must_use]
     pub fn provider_for<'a>(self, config_dir: &Path, taken: impl IntoIterator<Item = &'a str>) -> Provider {
+        self.provider_for_with_book(config_dir, taken, &PriceBook::builtin())
+    }
+
+    /// Like [`Preset::provider_for`] but with an explicit active price book.
+    #[must_use]
+    pub fn provider_for_with_book<'a>(
+        self,
+        config_dir: &Path,
+        taken: impl IntoIterator<Item = &'a str>,
+        book: &PriceBook,
+    ) -> Provider {
         let taken: Vec<&str> = taken.into_iter().collect();
         let base = self.id();
         let mut id = base.to_owned();
@@ -1108,13 +1140,19 @@ impl Preset {
             n += 1;
             id = format!("{base}-{n}");
         }
-        self.provider_named(config_dir, &id)
+        self.provider_named_with_book(config_dir, &id, book)
     }
 
     /// The body of [`Preset::provider`], with the name supplied rather than
     /// derived from the preset.
     #[must_use]
     pub fn provider_named(self, config_dir: &Path, id: &str) -> Provider {
+        self.provider_named_with_book(config_dir, id, &PriceBook::builtin())
+    }
+
+    /// The body of [`Preset::provider_named`] using an explicit price book.
+    #[must_use]
+    pub fn provider_named_with_book(self, config_dir: &Path, id: &str, book: &PriceBook) -> Provider {
         match self {
             Self::Deepseek => Provider {
                 user_id: None,
@@ -1164,7 +1202,7 @@ impl Preset {
                     // so the one the money unit can price. Published per 1M,
                     // as the comment above gives them: $0.003 cached input,
                     // $0.15 uncached, $0.60 output. Peak doubles all three.
-                    Model::new("deepseek-flash", Class::Balanced, 15).priced(3_000, 150_000, 600_000),
+                    with_catalogue_price(Model::new("deepseek-flash", Class::Balanced, 15), "deepseek", book),
                     // Withdrawn 2026-09-14, after which requests to it are
                     // served by Flash at Flash's price. Listed so an operator
                     // can see it existed and why it is not offered — not
@@ -1292,13 +1330,13 @@ impl Preset {
                 peak: None,
                 server_tools: None,
                 models: vec![
-                    Model::new("gpt-6-astra", Class::Heavy, 1_000).priced(1_000_000, 10_000_000, 50_000_000),
-                    Model::new("gpt-6.1-sol", Class::Heavy, 200).priced(200_000, 2_000_000, 10_000_000),
-                    Model::new("gpt-6.1-terra", Class::Balanced, 100).priced(100_000, 1_000_000, 5_000_000),
-                    Model::new("gpt-6-luna", Class::Fast, 10).priced(10_000, 100_000, 500_000),
-                    Model::new("gpt-5.6-sol", Class::Heavy, 400).priced(400_000, 4_000_000, 20_000_000),
-                    Model::new("gpt-5.6-terra", Class::Balanced, 200).priced(200_000, 2_000_000, 12_000_000),
-                    Model::new("gpt-5.6-luna", Class::Fast, 20).priced(20_000, 200_000, 1_200_000),
+                    with_catalogue_price(Model::new("gpt-6-astra", Class::Heavy, 1_000), "openai", book),
+                    with_catalogue_price(Model::new("gpt-6.1-sol", Class::Heavy, 200), "openai", book),
+                    with_catalogue_price(Model::new("gpt-6.1-terra", Class::Balanced, 100), "openai", book),
+                    with_catalogue_price(Model::new("gpt-6-luna", Class::Fast, 10), "openai", book),
+                    with_catalogue_price(Model::new("gpt-5.6-sol", Class::Heavy, 400), "openai", book),
+                    with_catalogue_price(Model::new("gpt-5.6-terra", Class::Balanced, 200), "openai", book),
+                    with_catalogue_price(Model::new("gpt-5.6-luna", Class::Fast, 20), "openai", book),
                 ],
             },
         }
@@ -1312,7 +1350,29 @@ impl Preset {
     /// builds on the way is discarded, and no directory is read or written.
     #[must_use]
     pub fn models(self) -> Vec<Model> {
-        self.provider_named(Path::new(""), "catalogue").models
+        self.models_with_book(&PriceBook::builtin())
+    }
+
+    /// Like [`Preset::models`] but with an explicit active price book.
+    #[must_use]
+    pub fn models_with_book(self, book: &PriceBook) -> Vec<Model> {
+        self.provider_named_with_book(Path::new(""), "catalogue", book).models
+    }
+}
+
+/// Put a model's recorded rate on it from the active catalogue, deriving its
+/// routing weight from the miss-input rate. Deprecated rows stay unpriced.
+fn with_catalogue_price(model: Model, vendor: &str, book: &PriceBook) -> Model {
+    if model.deprecated {
+        return model;
+    }
+    match book.price(vendor, &model.id) {
+        Some(price) => Model {
+            price: Some(price),
+            relative_cost: PriceBook::relative_cost(price),
+            ..model
+        },
+        None => model,
     }
 }
 
@@ -1326,9 +1386,15 @@ impl Preset {
 /// the presets say cannot invent a figure for either.
 #[must_use]
 pub fn published_price(model_id: &str) -> Option<Price> {
+    published_price_in(&PriceBook::builtin(), model_id)
+}
+
+/// The rate the active catalogue records for a model id.
+#[must_use]
+pub fn published_price_in(book: &PriceBook, model_id: &str) -> Option<Price> {
     Preset::ALL
         .iter()
-        .flat_map(|preset| preset.models())
+        .flat_map(|preset| preset.models_with_book(book))
         .find(|model| model.id == model_id && !model.deprecated)
         .and_then(|model| model.price)
 }
@@ -1358,9 +1424,15 @@ pub fn published_peak(base_url: &str) -> Option<Peak> {
 /// [`Provider::adopt_published_models`] for what it is used for.
 #[must_use]
 pub fn published_models(base_url: &str) -> Option<Vec<Model>> {
+    published_models_in(&PriceBook::builtin(), base_url)
+}
+
+/// The model list the active catalogue records for a provider at `base_url`.
+#[must_use]
+pub fn published_models_in(book: &PriceBook, base_url: &str) -> Option<Vec<Model>> {
     Preset::ALL
         .iter()
-        .map(|preset| preset.provider_named(Path::new(""), "catalogue"))
+        .map(|preset| preset.provider_named_with_book(Path::new(""), "catalogue", book))
         .find(|provider| provider.base_url == base_url)
         .map(|provider| provider.models)
 }
@@ -1604,6 +1676,9 @@ pub fn parse_models(spec: &str) -> Result<Vec<Model>, String> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Registry {
     pub providers: Vec<Provider>,
+    /// Active price catalogue: embedded fallback merged with `<config>/prices.json`.
+    #[serde(skip)]
+    pub price_book: PriceBook,
 }
 
 impl Default for Registry {
@@ -1611,7 +1686,10 @@ impl Default for Registry {
     /// with its own credential. The `DeepSeek` and `OpenAI` presets in the UI carry
     /// their model catalogue; the proxy only switches between what is configured.
     fn default() -> Self {
-        Self { providers: Vec::new() }
+        Self {
+            providers: Vec::new(),
+            price_book: PriceBook::builtin(),
+        }
     }
 }
 
@@ -1661,13 +1739,17 @@ impl Registry {
         }
         match serde_json::from_value::<Self>(value) {
             Ok(mut r) if !r.providers.is_empty() => {
+                // The active price book is the embedded fallback overlaid by
+                // the local cache the Update-prices button writes.
+                r.price_book = PriceBook::from_config(Some(&path.with_file_name("prices.json")));
+                let book = r.price_book.clone();
                 // A row can be missing rates it ought to have: the form cannot
                 // express one, and a file older than the field deserialises
                 // without them. Put back what the catalogue publishes before
                 // anything reads them, so that a provider which was saved once
                 // does not cost nothing for ever.
                 for p in &mut r.providers {
-                    p.adopt_published_rates();
+                    p.adopt_published_rates_in(&book);
                     // And the billing calendar, for the same reason: a save
                     // through the form drops it, and a missing calendar is not
                     // "no peak" — the windows survive, so every holiday that
@@ -1679,7 +1761,7 @@ impl Registry {
                     // catalogue afterwards would reach a fresh install and no
                     // other. A row configured before that model existed would
                     // simply never offer it.
-                    p.adopt_published_models();
+                    p.adopt_published_models_in(&book);
                 }
                 // Loud at LOAD, not only at the first request that would have
                 // used it. A provider that can never be used still sits in the
@@ -2409,6 +2491,7 @@ mod tests {
 
     fn fixture_registry() -> Registry {
         Registry {
+            price_book: crate::prices::PriceBook::builtin(),
             providers: vec![Provider {
                 user_id: None,
                 id: "anthropic".to_owned(),
@@ -2826,6 +2909,7 @@ mod tests {
     #[test]
     fn an_unrecognised_model_name_is_billed_at_the_providers_rate() {
         let registry = Registry {
+            price_book: crate::prices::PriceBook::builtin(),
             providers: vec![Preset::Deepseek.provider(Path::new("/tmp"))],
         };
 
@@ -2845,6 +2929,7 @@ mod tests {
         // A provider with no prices still has no rate: the fallback settles
         // which model, never whether there is one.
         let mut unpaid = Registry {
+            price_book: crate::prices::PriceBook::builtin(),
             providers: vec![Preset::Deepseek.provider(Path::new("/tmp"))],
         };
         for model in &mut unpaid.providers[0].models {
@@ -3073,9 +3158,9 @@ mod tests {
         };
 
         let sol = rate("gpt-5.6-sol");
-        assert_eq!(sol.cache_hit, 400_000, "$0.40/1M cached");
-        assert_eq!(sol.input, 4_000_000, "$4.00/1M");
-        assert_eq!(sol.output, 20_000_000, "$20.00/1M");
+        assert_eq!(sol.cache_hit, 500_000, "$0.50/1M cached");
+        assert_eq!(sol.input, 5_000_000, "$5.00/1M");
+        assert_eq!(sol.output, 30_000_000, "$30.00/1M");
 
         let terra = rate("gpt-5.6-terra");
         assert_eq!(terra.cache_hit, 200_000, "$0.20/1M cached");
@@ -3087,22 +3172,24 @@ mod tests {
         assert_eq!(luna.input, 200_000, "$0.20/1M");
         assert_eq!(luna.output, 1_200_000, "$1.20/1M");
 
-        // The GPT-6 line. Its input and output are what the catalogue page
-        // publishes; its cached-input column is the tenth below, which that page
-        // does not state — see the reasoning above the preset.
+        // The GPT-6 line, with cache-read rates as published in the feed.
         let astra = rate("gpt-6-astra");
+        assert_eq!(astra.cache_hit, 1_000_000, "$1.00/1M cached");
         assert_eq!(astra.input, 10_000_000, "$10.00/1M");
         assert_eq!(astra.output, 50_000_000, "$50.00/1M");
 
         let sol6 = rate("gpt-6.1-sol");
+        assert_eq!(sol6.cache_hit, 100_000, "$0.10/1M cached");
         assert_eq!(sol6.input, 2_000_000, "$2.00/1M");
         assert_eq!(sol6.output, 10_000_000, "$10.00/1M");
 
         let terra6 = rate("gpt-6.1-terra");
+        assert_eq!(terra6.cache_hit, 50_000, "$0.05/1M cached");
         assert_eq!(terra6.input, 1_000_000, "$1.00/1M");
         assert_eq!(terra6.output, 5_000_000, "$5.00/1M");
 
         let luna6 = rate("gpt-6-luna");
+        assert_eq!(luna6.cache_hit, 10_000, "$0.01/1M cached");
         assert_eq!(luna6.input, 100_000, "$0.10/1M");
         assert_eq!(luna6.output, 500_000, "$0.50/1M");
 
@@ -3116,24 +3203,15 @@ mod tests {
         );
     }
 
-    /// Every `OpenAI` model is priced, and caches at a tenth of its input rate.
-    ///
-    /// Two claims, both about what a missing or invented figure costs, and both
-    /// of them holes the test above leaves open because it `continue`s past a
-    /// model with no price.
+    /// Every `OpenAI` model is priced and carries a sane cache-read rate.
     ///
     /// A model with no `price` cannot be billed: `billing_price` skips it and
     /// bills the hour at the provider's cheapest priced model, which here is
-    /// `gpt-6-luna` — fortyfold below Astra's. And a cache-hit rate guessed at
-    /// anything other than the ratio `OpenAI` uses would misprice cache reads
-    /// silently, because no published table is consulted at runtime. That is the
-    /// one column the GPT-6 block of the catalogue page does not state.
-    ///
-    /// Held over the whole preset rather than the models above, so a generation
-    /// added later fails here instead of shipping unpriced. `relative_cost`
-    /// against `price.input` is checked by the test above and not repeated.
+    /// `gpt-6-luna` — fortyfold below Astra's. Held over the whole preset
+    /// rather than the models above, so a generation added later fails here
+    /// instead of shipping unpriced.
     #[test]
-    fn every_openai_model_is_priced_and_caches_at_a_tenth() {
+    fn every_openai_model_is_priced_with_a_sane_cache_rate() {
         // A directory, not an installation: this test reads the preset's model
         // list and never touches a file, so naming the packaged state directory
         // would only put an install path in a source line that has no use for
@@ -3144,10 +3222,9 @@ mod tests {
             let price = model
                 .price
                 .unwrap_or_else(|| panic!("{} must carry a rate, or its traffic cannot be billed", model.id));
-            assert_eq!(
-                price.cache_hit * 10,
-                price.input,
-                "{} caches at a tenth of its input rate",
+            assert!(
+                price.cache_hit > 0 && price.cache_hit <= price.input,
+                "{} caches at a positive rate no higher than its input rate",
                 model.id
             );
         }

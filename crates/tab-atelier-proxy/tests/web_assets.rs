@@ -161,6 +161,24 @@ fn select_values(html: &str, model: &str) -> Vec<String> {
 /// set-membership check. If one ever legitimately does, this test is where that
 /// shows up, and `methods` is the clearer home for a callable anyway.
 #[test]
+fn update_prices_button_sits_before_refresh_and_names_the_source() {
+    let html = include_str!("../assets/index.html");
+    let update = html.find("label=\"Update prices\"").expect("Update prices button");
+    let refresh = html[update..]
+        .find("label=\"Refresh\"")
+        .map(|offset| update + offset)
+        .expect("Providers Refresh button");
+    assert!(
+        update < refresh,
+        "Update prices must come before the Providers Refresh button"
+    );
+    assert!(html.contains("refreshPrices"));
+    assert!(html.contains("providers.price_source"));
+    let api = include_str!("../web/src/api.ts");
+    assert!(api.contains("/api/providers/prices/refresh"));
+}
+
+#[test]
 fn every_function_the_template_calls_is_a_method() {
     let html = std::fs::read_to_string(crate_dir().join("assets/index.html")).expect("index.html");
     let ts = std::fs::read_to_string(crate_dir().join("web/src/app.ts")).expect("app.ts");

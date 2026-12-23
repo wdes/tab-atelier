@@ -1,0 +1,77 @@
+{
+  "generated_at": "2026-12-23T08:29:32Z",
+  "last_verified_at": "2026-12-23T08:28:14Z",
+  "models": [
+    {
+      "provider_id": "deepseek",
+      "model_id": "deepseek-flash",
+      "pricing": {
+        "input": 0.3,
+        "output": 1.2,
+        "cached_input": 0.006,
+        "currency": "USD",
+        "unit": "1M tokens"
+      },
+      "time_pricing": {
+        "default_period_id": "off_peak",
+        "periods": [
+          {
+            "id": "peak",
+            "is_default": false,
+            "pricing": {
+              "input": 0.3,
+              "output": 1.2,
+              "cached_input": 0.006,
+              "currency": "USD",
+              "unit": "1M tokens"
+            }
+          },
+          {
+            "id": "off_peak",
+            "is_default": true,
+            "pricing": {
+              "input": 0.15,
+              "output": 0.6,
+              "cached_input": 0.003,
+              "currency": "USD",
+              "unit": "1M tokens"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "provider_id": "openai",
+      "model_id": "gpt-5.6-sol",
+      "pricing": {
+        "input": 5.0,
+        "output": 30.0,
+        "cached_input": 0.5,
+        "currency": "USD",
+        "unit": "1M tokens"
+      }
+    },
+    {
+      "provider_id": "openai",
+      "model_id": "broken-cache",
+      "pricing": {
+        "input": 1.0,
+        "output": 2.0,
+        "cached_input": 3.0,
+        "currency": "USD",
+        "unit": "1M tokens"
+      }
+    },
+    {
+      "provider_id": "other",
+      "model_id": "ignored",
+      "pricing": {
+        "input": 1.0,
+        "output": 2.0,
+        "cached_input": 0.1,
+        "currency": "USD",
+        "unit": "1M tokens"
+      }
+    }
+  ]
+}

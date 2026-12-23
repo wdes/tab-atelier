@@ -714,9 +714,19 @@
                   DeepSeek's endpoint for this is <code>/anthropic</code>, not its bare host.
                 </p>
               </div>
-              <busy-button class="ms-3" :busy="providersBusy" label="Refresh"
-                           busy-label="Loading…" @click="loadProviders"></busy-button>
+              <div class="d-flex align-items-center ms-3 gap-2">
+                <busy-button :busy="pricesBusy" label="Update prices"
+                             busy-label="Updating…" @click="refreshPrices"></busy-button>
+                <busy-button :busy="providersBusy" label="Refresh"
+                             busy-label="Loading…" @click="loadProviders"></busy-button>
+              </div>
             </div>
+            <p v-if="priceNotice" class="small text-success mb-0 mt-2">{{ priceNotice }}</p>
+            <p v-if="providers && providers.price_source" class="small text-body-secondary mb-0 mt-2">
+              Prices from
+              <a href="#" @click.prevent="openExternal(providers.price_source.source_url)">{{ providers.price_source.source }}</a>
+              ({{ providers.price_source.license }}), verified {{ providers.price_source.last_verified_at || providers.price_source.generated_at }}.
+            </p>
 
             <div v-if="providers" class="mt-3">
               <table class="table table-sm align-middle mb-3">

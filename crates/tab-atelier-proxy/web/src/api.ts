@@ -126,6 +126,8 @@ interface ProvidersApi {
    */
   rename(id: string, to: string): Promise<IdResponse>;
   remove(id: string): Promise<IdResponse>;
+  /** Fetch the public vendor pricing feed and apply it to configured providers. */
+  refreshPrices(): Promise<PriceRefreshResponse>;
 }
 
 /** The read-only reports. */
@@ -229,6 +231,7 @@ class ApiClient {
       rotateKey: (id, key) => this.request("POST", `/api/providers/${seg(id)}/key`, { key }),
       rename: (id, to) => this.request("POST", `/api/providers/${seg(id)}/rename`, { id: to }),
       remove: (id) => this.request("DELETE", `/api/providers/${seg(id)}`),
+      refreshPrices: () => this.request("POST", "/api/providers/prices/refresh", {}),
     };
 
 

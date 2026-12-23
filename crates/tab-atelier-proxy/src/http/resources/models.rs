@@ -203,6 +203,7 @@ mod tests {
 
     fn deepseek() -> Registry {
         Registry {
+            price_book: crate::prices::PriceBook::builtin(),
             providers: vec![Preset::Deepseek.provider(Path::new("/tmp/tab-atelier-test"))],
         }
     }

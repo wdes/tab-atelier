@@ -732,10 +732,39 @@ interface PresetView {
     configured: boolean;
 }
 
+interface PriceSourceView {
+    source: string;
+    source_url: string;
+    license: string;
+    generated_at: string;
+    last_verified_at: string;
+}
+
+interface PriceRefreshChange {
+    provider: string;
+    vendor: string;
+    model: string;
+    old: ModelPrice | null;
+    new: ModelPrice;
+}
+
+interface PriceRefreshResponse {
+    source: string;
+    source_url: string;
+    license: string;
+    generated_at: string;
+    last_verified_at: string;
+    updated: PriceRefreshChange[];
+    unchanged: number;
+    skipped: { provider: string; model: string; reason: string }[];
+    providers_without_source: string[];
+}
+
 interface ProvidersResponse {
     providers: ProviderView[];
     presets: PresetView[];
     compact_levels: CompactLevel[];
+    price_source?: PriceSourceView;
 }
 
 interface InspectState {
@@ -1067,6 +1096,10 @@ interface AppState {
     usageBusy: boolean;
     pressureBusy: boolean;
     providersBusy: boolean;
+    /** Fetching the live vendor price feed. */
+    pricesBusy: boolean;
+    /** Result line under the Providers heading after an Update prices click. */
+    priceNotice: string;
     inspectBusy: boolean;
     origin: string;
     usage: Record<string, AccountUsage>;

@@ -333,6 +333,16 @@ pub(crate) fn list_providers(
     crate::transport::Doc::ok(crate::http::resources::providers_json(state.inner()))
 }
 
+/// Fetch public vendor pricing and apply it to the configured providers.
+#[openapi]
+#[post("/api/providers/prices/refresh")]
+pub(crate) fn refresh_provider_prices(
+    state: &State<Arc<AppState>>,
+    _admin: Admin,
+) -> Result<crate::transport::Doc<crate::prices::PriceRefreshReport>, crate::transport::Failure> {
+    provider::refresh_prices(state.inner())
+}
+
 /// Add or change a provider.
 #[openapi]
 #[post("/api/providers", data = "<body>")]
@@ -593,6 +603,7 @@ pub fn all_and_spec() -> (Vec<Route>, tab_atelier_api::rocket_okapi::okapi::open
         remove_key,
         list_providers,
         save_provider,
+        refresh_provider_prices,
         provider_key,
         rotate_provider_key,
         rename_provider,

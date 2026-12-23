@@ -112,6 +112,7 @@ class ApiClient {
             rotateKey: (id, key) => this.request("POST", `/api/providers/${seg(id)}/key`, { key }),
             rename: (id, to) => this.request("POST", `/api/providers/${seg(id)}/rename`, { id: to }),
             remove: (id) => this.request("DELETE", `/api/providers/${seg(id)}`),
+            refreshPrices: () => this.request("POST", "/api/providers/prices/refresh", {}),
         };
         this.usage = {
             report: (window) => this.request("GET", `/api/usage?window=${encodeURIComponent(window)}`),

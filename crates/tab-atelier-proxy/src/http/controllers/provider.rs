@@ -23,6 +23,7 @@ use crate::transport::{Doc, Failure};
 pub(crate) fn save(request: &SaveProvider, state: &Arc<State>) -> Result<Doc<IdResource>, Failure> {
     let dir = registry_dir(state);
     let mut reg = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let price_book = reg.price_book.clone();
 
     // A second key for a provider that already has one. The preset names a
     // single provider, so a plain save would be an edit of the row already
@@ -39,7 +40,7 @@ pub(crate) fn save(request: &SaveProvider, state: &Arc<State>) -> Result<Doc<IdR
             // for a name.
             let wanted = request.id.trim();
             if wanted.is_empty() {
-                preset.provider_for(&dir, reg.providers.iter().map(|x| x.id.as_str()))
+                preset.provider_for_with_book(&dir, reg.providers.iter().map(|x| x.id.as_str()), &price_book)
             } else {
                 if let Err(why) = provider::validate_provider_id(wanted) {
                     return Err(Failure::problem(400, format!("id: {why}")));
@@ -50,10 +51,10 @@ pub(crate) fn save(request: &SaveProvider, state: &Arc<State>) -> Result<Doc<IdR
                         format!("a provider called {wanted} already exists"),
                     ));
                 }
-                preset.provider_named(&dir, wanted)
+                preset.provider_named_with_book(&dir, wanted, &price_book)
             }
         } else {
-            preset.provider(&dir)
+            preset.provider_with_book(&dir, &price_book)
         }
     } else {
         let id = request.id.trim();
@@ -126,7 +127,7 @@ pub(crate) fn save(request: &SaveProvider, state: &Arc<State>) -> Result<Doc<IdR
     // Neither branch can supply a rate the form never had a field for. Take back
     // the one the catalogue publishes, which for a preset provider is where it
     // came from before the first save dropped it.
-    new.adopt_published_rates();
+    new.adopt_published_rates_in(&price_book);
 
     let id = new.id.clone();
     let key = request.key.trim();
@@ -146,6 +147,36 @@ pub(crate) fn save(request: &SaveProvider, state: &Arc<State>) -> Result<Doc<IdR
     }
     log::info!("proxy: provider {id} saved");
     Ok(Doc::ok(IdResource::of(id)))
+}
+
+/// Fetch the public vendor price feed and apply it to the configured providers.
+///
+/// Network work happens before the registry lock is taken; a feed/parse failure
+/// returns 502 and leaves providers.json and the local price cache untouched.
+pub(crate) fn refresh_prices(state: &Arc<State>) -> Result<Doc<crate::prices::PriceRefreshReport>, Failure> {
+    refresh_prices_from(state, None)
+}
+
+/// Test/fixture hook: `source` overrides the public feed URL.
+pub(crate) fn refresh_prices_from(
+    state: &Arc<State>,
+    source: Option<&str>,
+) -> Result<Doc<crate::prices::PriceRefreshReport>, Failure> {
+    let fetched = source
+        .map_or_else(crate::prices::fetch_feed, crate::prices::fetch_feed_url)
+        .map_err(|error| Failure::problem(502, format!("price feed: {error}")))?;
+    let mut reg = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let report = crate::prices::apply_refresh(&mut reg, &fetched, &state.registry_path)
+        .map_err(|error| Failure::problem(500, format!("prices: {error}")))?;
+    drop(reg);
+    log::info!(
+        "proxy: updated {} provider model price(s) from {} ({} unchanged, {} skipped)",
+        report.updated.len(),
+        report.source,
+        report.unchanged,
+        report.skipped.len()
+    );
+    Ok(Doc::ok(report))
 }
 
 /// What the key dialog shows: is a credential installed, which kind, and a masked
@@ -1119,5 +1150,87 @@ mod tests {
             .provider
             .clone();
         assert_eq!(pinned.as_deref(), Some("survivor"), "untouched");
+    }
+    #[test]
+    fn refresh_prices_fetches_applies_and_persists() {
+        use std::io::{Read, Write};
+        let fixture = include_str!("../../../tests/fixtures/price-feed.json").to_owned();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else {
+                return;
+            };
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                fixture.len(),
+                fixture
+            );
+            let _ = socket.write_all(response.as_bytes());
+        });
+        let state = state_for("refresh-prices");
+        seed(&state, Preset::Deepseek.provider(&registry_dir(&state)));
+        {
+            let mut reg = state.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let model = &mut reg.providers[0].models[0];
+            model.price = Some(crate::provider::Price {
+                cache_hit: 1_000,
+                input: 100_000,
+                output: 400_000,
+            });
+            drop(reg);
+        }
+        let reply = refresh_prices_from(&state, Some(&format!("http://127.0.0.1:{port}/prices.json")));
+        let doc = reply.expect("refresh should succeed");
+        assert_eq!(doc.status, 200);
+        let report = doc.body();
+        assert_eq!(report.updated.len(), 1, "one changed model: {report:?}");
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|skip| skip.model == "my-custom" || skip.model == "broken-cache")
+        );
+        let flash = state
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .providers[0]
+            .models
+            .iter()
+            .find(|m| m.id == "deepseek-flash")
+            .cloned()
+            .expect("flash");
+        assert_eq!(
+            flash.price,
+            Some(crate::provider::Price {
+                cache_hit: 3_000,
+                input: 150_000,
+                output: 600_000,
+            })
+        );
+        assert!(state.registry_path.is_file());
+        assert!(state.registry_path.with_file_name("prices.json").is_file());
+
+        // A dead feed returns 502 and leaves the registry untouched.
+        let before = state
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .providers[0]
+            .models[0]
+            .price;
+        let failed = refresh_prices_from(&state, Some("http://127.0.0.1:1/prices.json"));
+        assert!(failed.is_err(), "unreachable feed must fail");
+        let after = state
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .providers[0]
+            .models[0]
+            .price;
+        assert_eq!(before, after, "failed refresh leaves prices unchanged");
     }
 }

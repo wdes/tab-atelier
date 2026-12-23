@@ -395,6 +395,18 @@ alone. A provider that ends up with no rate at all is named in the log at load:
 nothing errors and no token is lost, which is exactly why the one symptom — a
 money figure that never appears — has to be said out loud.
 
+The shipped preset rates are not compiled into the binary: they live in
+`crates/tab-atelier-proxy/assets/preset-prices.json`, generated from the
+public `aicostbudget/ai-api-pricing-data` dataset (CC BY 4.0, provenance and
+verification date in the file). The **Update prices** button in the Providers
+panel fetches that feed through the proxy (no provider key is sent), validates
+the rate triples, updates matching configured provider models and writes a
+local `prices.json` overlay beside `providers.json`; an overlay takes precedence
+over the embedded fallback for presets and newly adopted models. Historical
+usage is never repriced: token costs were stored in their bucket when the
+request was served. `scripts/update-prices.py` refreshes the embedded fallback
+catalogue (and can apply offline to a `providers.json`) with the same rules.
+
 **A chart and a total are not the same query.** The window's own cost is summed
 straight off the stored hours, and the per-hour series the chart is drawn from
 is built by a second path that copies each hour field by field. The two agreed
