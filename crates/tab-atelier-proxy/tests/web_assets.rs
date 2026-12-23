@@ -49,7 +49,7 @@ fn the_committed_ui_bundle_matches_its_typescript() {
     // source like the other two. A stale copy would be a client calling routes
     // the server no longer has — which is the failure this test exists for,
     // and the one hardest to see, since the page would still load.
-    for name in ["api.js", "app.js", "charts.js"] {
+    for name in ["api.js", "app.js", "charts.js", "storage.js"] {
         let fresh = std::fs::read_to_string(out.join(name)).expect("compiler output");
         let committed = std::fs::read_to_string(assets.join(name)).expect("committed asset");
         assert_eq!(

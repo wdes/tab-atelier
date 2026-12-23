@@ -129,6 +129,7 @@ const VERSIONED: &[&str] = &[
     // request to the wrong path.
     "api.js",
     "charts.js",
+    "storage.js",
     "app.js",
 ];
 

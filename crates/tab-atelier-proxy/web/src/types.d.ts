@@ -7,7 +7,7 @@
 // a generator would be a second build step for the sake of a file that changes
 // when the API does — which is exactly when you want to be made to look at it.
 //
-// Ambient (`.d.ts`, no import/export) because the compiled output is two plain
+// Ambient (`.d.ts`, no import/export) because the compiled output is plain
 // <script> tags sharing one global scope. `"module": "none"` in tsconfig makes
 // an accidental `import` a compile error rather than a runtime one.
 
@@ -1165,13 +1165,26 @@ interface ToolsDraft {
     rewrite: string;
 }
 
+/** Storage access that never throws and falls back to memory. */
+interface BrowserStorageService {
+    /** localStorage-backed (persists across sessions when available). */
+    get(key: string): string | null;
+    set(key: string, value: string): void;
+    remove(key: string): void;
+
+    /** sessionStorage-backed (per-tab, gone on tab close). */
+    sessionGet(key: string): string | null;
+    sessionSet(key: string, value: string): void;
+    sessionRemove(key: string): void;
+}
+
 /**
  * The vendored Vue 3 global build.
  *
  * `typeof import("vue")` is a TYPE-level import inside an ambient declaration:
  * it pulls Vue's own types in — so `defineComponent` infers `this` across data,
  * computed and methods — while emitting nothing and leaving this file global.
- * That is what lets the output stay two plain <script> tags with no module
+ * That is what lets the output stay plain <script> tags with no module
  * loader, no bundler and no runtime dependency on the npm package, which is
  * present only as a devDependency for these types.
  */
@@ -1186,6 +1199,16 @@ declare const Vue: typeof import("vue");
  * downstream annotations went implicit-any.
  */
 interface Window {
+    /**
+     * The browser storage service, from storage.ts.
+     *
+     * Namespaced on `window` like `TaCharts` and `TaApi`: these files are plain
+     * scripts sharing one scope rather than modules.
+     */
+    TaStorage: {
+        /** localStorage/sessionStorage with an in-memory fallback. */
+        storage: BrowserStorageService;
+    };
     TaCharts: {
         CallsChart: import("vue").Component;
         TokensChart: import("vue").Component;

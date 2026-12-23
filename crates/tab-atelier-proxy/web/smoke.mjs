@@ -277,7 +277,7 @@ for (const name of ["window", "document", "sessionStorage", "localStorage", "loc
 }
 globalThis.console = console;
 dom.document.write(read("index.html"));
-dom.sessionStorage.setItem("ta-proxy-admin", "smoke-token");
+dom.localStorage.setItem("ta-proxy-admin", "smoke-token");
 
 // The page as it looks *before* any script runs, which is what a slow first
 // fetch leaves on screen. Modals here are `v-if`-guarded only once Vue has read

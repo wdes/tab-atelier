@@ -134,10 +134,10 @@ check_licence() {
 
 # ── generated assets ──────────────────────────────────────────────────
 #
-# `web/src/*.ts` compiles into `assets/app.js` and `assets/charts.js`,
-# and the committed .js is what the running proxy serves — there is no
-# build step at deploy time. So a commit that changes the sources without
-# the output ships a UI that does not match its own source, and nothing
+# `web/src/*.ts` compiles into `assets/app.js`, `assets/charts.js` and
+# `assets/storage.js`, and the committed .js is what the running proxy serves —
+# there is no build step at deploy time. So a commit that changes the sources
+# without the output ships a UI that does not match its own source, and nothing
 # fails: the tests pass, the bundle is simply old.
 #
 # (assets/index.html is hand-maintained, not generated. Only the two .js
@@ -165,14 +165,14 @@ check_assets() {
         return 1
     fi
 
-    for f in crates/tab-atelier-proxy/assets/app.js crates/tab-atelier-proxy/assets/charts.js; do
+    for f in crates/tab-atelier-proxy/assets/app.js crates/tab-atelier-proxy/assets/charts.js crates/tab-atelier-proxy/assets/storage.js; do
         if ! git diff --quiet -- "$f"; then assets=1; fi
     done
     ((assets)) || return 0
 
     note "the committed UI bundle is stale: web/src changed but assets/*.js did not."
     note "  the build just rewrote the output — stage it and commit again:"
-    note "    git add crates/tab-atelier-proxy/assets/app.js crates/tab-atelier-proxy/assets/charts.js"
+    note "    git add crates/tab-atelier-proxy/assets/app.js crates/tab-atelier-proxy/assets/charts.js crates/tab-atelier-proxy/assets/storage.js"
     return 1
 }
 

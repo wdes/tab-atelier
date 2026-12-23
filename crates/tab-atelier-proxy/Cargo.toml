@@ -111,6 +111,8 @@ assets = [
     # `tests/web_assets.rs` now checks every script the page references against
     # this array, so the next one cannot be.
     ["assets/api.js", "/usr/share/tab-atelier-proxy/web/", "644"],
+    # Browser storage service; `app.js` reads the admin token through it.
+    ["assets/storage.js", "/usr/share/tab-atelier-proxy/web/", "644"],
     ["assets/robots.txt", "/usr/share/tab-atelier-proxy/web/", "644"],
     # Copied from the web viewer's own icon so a tab shows the same mark
     # whichever of the two it is pointed at. Served without a credential, like

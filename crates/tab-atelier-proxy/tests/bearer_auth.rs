@@ -198,7 +198,7 @@ fn the_page_loads_without_a_credential() {
     let proxy = Proxy::start("open-page");
     let port = proxy.port;
 
-    for path in ["/", "/index.html", "/app.js", "/api.js", "/charts.js"] {
+    for path in ["/", "/index.html", "/app.js", "/api.js", "/charts.js", "/storage.js"] {
         let response = get(port, path);
         assert_eq!(status(&response), 200, "{path} should load for anyone");
     }
@@ -371,12 +371,13 @@ fn a_relay_request_without_a_key_is_refused() {
 #[test]
 fn every_asset_the_page_needs_is_served() {
     /// Files the package carries, so they must be served anywhere.
-    const OURS: [&str; 8] = [
+    const OURS: [&str; 9] = [
         "/",
         "/index.html",
         "/app.js",
         "/api.js",
         "/charts.js",
+        "/storage.js",
         "/vendor/vue.global.prod.js",
         "/robots.txt",
         "/favicon.ico",
@@ -431,6 +432,7 @@ fn each_asset_is_served_with_the_type_a_browser_needs() {
         ("/app.js", "application/javascript"),
         ("/api.js", "application/javascript"),
         ("/charts.js", "application/javascript"),
+        ("/storage.js", "application/javascript"),
         ("/vendor/vue.global.prod.js", "application/javascript"),
         ("/robots.txt", "text/plain"),
         ("/favicon.ico", "image/x-icon"),
@@ -480,11 +482,12 @@ fn the_page_names_scripts_that_are_all_served_and_versioned() {
         seen,
         vec![
             "vendor/vue.global.prod.js".to_owned(),
+            "storage.js".to_owned(),
             "api.js".to_owned(),
             "charts.js".to_owned(),
             "app.js".to_owned(),
         ],
-        "Vue first, then the client, the charts, and the app that uses them"
+        "Vue first, then storage, the client, the charts, and the app that uses them"
     );
 }
 

@@ -12,6 +12,25 @@ const { createApp } = Vue;
 // top-level `api` const over there: both files are scripts sharing one scope,
 // so a name declared in one is visible — and can collide — in the other.
 const { api } = window.TaApi;
+const { storage } = window.TaStorage;
+/** The admin token key, shared by reads, saves and sign-out. */
+const ADMIN_TOKEN_KEY = "ta-proxy-admin";
+/**
+ * Read the persisted admin token, adopting one left in sessionStorage by the
+ * session-only version of the dashboard so an upgrade does not log the operator
+ * out mid-tab.
+ */
+function storedAdminToken() {
+    const persisted = storage.get(ADMIN_TOKEN_KEY);
+    if (persisted)
+        return persisted;
+    const legacy = storage.sessionGet(ADMIN_TOKEN_KEY);
+    if (!legacy)
+        return "";
+    storage.set(ADMIN_TOKEN_KEY, legacy);
+    storage.sessionRemove(ADMIN_TOKEN_KEY);
+    return legacy;
+}
 /** The tool policy every request already gets, and the one an account that
  *  predates the field is carrying. `all` sends the client's toolkit through
  *  untouched — the only default that cannot silently break a session. */
@@ -228,11 +247,11 @@ const AdminApp = Vue.defineComponent({
     },
     data() {
         return {
-            // sessionStorage, not localStorage: the operator token should not outlive
-            // the tab it was typed into. And not a cookie: a cookie would be attached
+            // localStorage, not sessionStorage: the operator is tired of signing in
+            // every time the tab closes. And not a cookie: a cookie would be attached
             // to every request the origin makes, including the vendored scripts, and
             // the token has no business travelling on those.
-            token: sessionStorage.getItem("ta-proxy-admin") || "",
+            token: storedAdminToken(),
             authed: false,
             users: [],
             form: { first_name: "", last_name: "", email: "" },
@@ -1029,8 +1048,8 @@ const AdminApp = Vue.defineComponent({
         },
     },
     mounted() {
-        // A token already in this session means a reload should land straight back
-        // on the list rather than asking for it again.
+        // A stored token means a reload should land straight back on the list
+        // rather than asking for it again.
         if (this.token) {
             api.token = this.token;
             void this.load();
@@ -1218,7 +1237,7 @@ const AdminApp = Vue.defineComponent({
                 // providers at all.
                 await this.loadProviders();
                 this.authed = true;
-                sessionStorage.setItem("ta-proxy-admin", this.token);
+                storage.set(ADMIN_TOKEN_KEY, this.token);
                 // The plan moves on its own, independently of anything done here.
                 this.pressureTimer ??= setInterval(() => this.loadPressure(), 30_000);
             }
@@ -1242,9 +1261,10 @@ const AdminApp = Vue.defineComponent({
             api.token = this.token;
             await this.load();
         },
-        /** Forget the token, in the client and in this session. */
+        /** Forget the token, in the client and in browser storage. */
         signOut() {
-            sessionStorage.removeItem("ta-proxy-admin");
+            storage.remove(ADMIN_TOKEN_KEY);
+            storage.sessionRemove(ADMIN_TOKEN_KEY);
             this.token = "";
             api.token = "";
             this.authed = false;
