@@ -78,14 +78,24 @@ pub(super) struct Queued {
     queued: &'static str,
 }
 
+/// Non-secret environment variable names whose values are safe to show even
+/// when they are not boolean flags (for example the daemon base URL an in-tab
+/// tool should call). Never add tokens or credentials here.
+pub const SHOWN_ENV_NAMES: &[&str] = &["TAB_ATELIER_API_URL"];
+
 /// Mask a single env value for the `env list` API.
 ///
 /// Boolean-ish flags (`0`/`1`/`true`/`false`, the last two case-insensitively)
-/// are not secrets and pass through in the clear so an operator can eyeball a
-/// feature toggle; everything else — API keys, tokens, connection strings — is
-/// replaced by `******` so the real value never leaves the daemon.
-fn mask_env_value(v: &str) -> &str {
-    if matches!(v, "0" | "1") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("false") {
+/// and values of the explicitly shown names in [`SHOWN_ENV_NAMES`] are not
+/// secrets and pass through in the clear so an operator can eyeball them;
+/// everything else — API keys, tokens, connection strings — is replaced by
+/// `******` so the real value never leaves the daemon.
+fn mask_env_value<'a>(name: &str, v: &'a str) -> &'a str {
+    if SHOWN_ENV_NAMES.contains(&name)
+        || matches!(v, "0" | "1")
+        || v.eq_ignore_ascii_case("true")
+        || v.eq_ignore_ascii_case("false")
+    {
         v
     } else {
         "******"
@@ -96,7 +106,7 @@ fn mask_env_value(v: &str) -> &str {
 /// ⇒ sorted). The returned map is safe to serialize over the wire.
 fn mask_env_map(map: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     map.iter()
-        .map(|(k, v)| (k.clone(), mask_env_value(v).to_string()))
+        .map(|(k, v)| (k.clone(), mask_env_value(k, v).to_string()))
         .collect()
 }
 
@@ -124,15 +134,20 @@ fn parse_env_body(body: &[u8]) -> Result<EnvChange, String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn mask_env_value_covers_flags_and_secrets() {
-        assert_eq!(super::mask_env_value("0"), "0");
-        assert_eq!(super::mask_env_value("1"), "1");
-        assert_eq!(super::mask_env_value("true"), "true");
-        assert_eq!(super::mask_env_value("True"), "True");
-        assert_eq!(super::mask_env_value("FALSE"), "FALSE");
-        assert_eq!(super::mask_env_value("sk-abc123"), "******");
-        assert_eq!(super::mask_env_value("2"), "******");
-        assert_eq!(super::mask_env_value(""), "******");
-        assert_eq!(super::mask_env_value("truthy"), "******");
+    fn mask_env_value_covers_flags_shown_names_and_secrets() {
+        assert_eq!(super::mask_env_value("FLAG", "0"), "0");
+        assert_eq!(super::mask_env_value("FLAG", "1"), "1");
+        assert_eq!(super::mask_env_value("FLAG", "true"), "true");
+        assert_eq!(super::mask_env_value("FLAG", "True"), "True");
+        assert_eq!(super::mask_env_value("FLAG", "FALSE"), "FALSE");
+        assert_eq!(super::mask_env_value("API_KEY", "sk-abc123"), "******");
+        assert_eq!(super::mask_env_value("FLAG", "2"), "******");
+        assert_eq!(super::mask_env_value("FLAG", ""), "******");
+        assert_eq!(super::mask_env_value("FLAG", "truthy"), "******");
+        assert_eq!(
+            super::mask_env_value("TAB_ATELIER_API_URL", "http://127.0.0.1:7900"),
+            "http://127.0.0.1:7900"
+        );
+        assert_eq!(super::mask_env_value("TAB_ATELIER_API_TOKEN", "tok"), "******");
     }
 }

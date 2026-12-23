@@ -6222,6 +6222,12 @@ mod tests {
             s.tabs[0].tab_env.insert("DEBUG".into(), "1".into());
             s.tabs[0].tab_env.insert("VERBOSE".into(), "true".into());
             s.tabs[0].tab_env.insert("QUIET".into(), "FALSE".into());
+            s.tabs[0]
+                .tab_env
+                .insert("TAB_ATELIER_API_URL".into(), "http://127.0.0.1:7900".into());
+            s.tabs[0]
+                .tab_env
+                .insert("TAB_ATELIER_API_TOKEN".into(), "tok-secret".into());
         }
         let resp = request(
             port,
@@ -6235,7 +6241,16 @@ mod tests {
         assert!(b.contains(r#""DEBUG":"1""#), "flag shown: {b}");
         assert!(b.contains(r#""VERBOSE":"true""#), "flag shown: {b}");
         assert!(b.contains(r#""QUIET":"FALSE""#), "case-insensitive flag shown: {b}");
+        assert!(
+            b.contains(r#""TAB_ATELIER_API_URL":"http://127.0.0.1:7900""#),
+            "shown env value passes through: {b}"
+        );
+        assert!(
+            b.contains(r#""TAB_ATELIER_API_TOKEN":"******""#),
+            "token form stays masked: {b}"
+        );
         assert!(!b.contains("s3cret"), "value must not leak: {b}");
+        assert!(!b.contains("tok-secret"), "token must not leak: {b}");
     }
 
     #[test]
