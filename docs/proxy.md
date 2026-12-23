@@ -266,10 +266,16 @@ request you just made is the one thing not shown.
 
 Credentials are removed before anything is written. Headers are an allowlist,
 so `Authorization` and `x-api-key` are absent by construction rather than by a
-rule someone could forget to update, and both bodies are additionally swept for
-`sk-ant-…` and `tap_…` runs — because a prompt can contain a key that no header
-rule would catch, and "why is my key not working, here it is" is exactly the
-kind of session that gets inspected.
+rule someone could forget to update. Paths/query strings, request bodies,
+response excerpts and reply logs are swept for known token syntaxes — GitHub
+(`ghp_`, `gho_`, `ghu_`, `ghr_`, `github_pat_`, `ghs_`, `gh[a-z]_`), GitLab
+(`glpat-`, `gloas-`, `gldt-`, `glcbt-`, `glrt-`, and the rest of its token
+family), OpenAI (`sk-proj-`, `sk-svcacct-`, `sk-service-`, `sk-admin-`, legacy
+`sk-…T3BlbkFJ…`), Anthropic (`sk-ant-`), the proxy's own `tap_` keys, and the
+project's `kalpin_`/`mounch_` tokens — because a prompt can contain a key that
+no header rule would catch, and "why is my key not working, here it is" is
+exactly the kind of session that gets inspected. Older captures in
+`inspect.jsonl` are re-scrubbed when the proxy loads them.
 
 ## A second provider
 

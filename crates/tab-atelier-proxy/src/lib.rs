@@ -43,6 +43,7 @@ pub mod openai_in;
 pub mod prices;
 pub mod provider;
 pub mod qos;
+pub mod redact;
 pub mod routing;
 pub mod server;
 pub mod tools;

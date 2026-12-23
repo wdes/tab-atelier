@@ -822,7 +822,8 @@
                 <p class="small text-body-secondary mb-0">
                   Records the JSON actually sent to Anthropic — after routing rewrites the model and
                   the beta flags are merged. Captures contain <strong>prompts</strong>. Credentials
-                  are stripped; the rest is not. Recording stops by itself.
+                  and known token formats (GitHub, GitLab, OpenAI, Anthropic, kalpin_, mounch_) are
+                  redacted; the rest is kept. Recording stops by itself.
                 </p>
               </div>
               <div class="text-end ms-3">

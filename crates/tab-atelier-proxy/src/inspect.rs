@@ -34,6 +34,8 @@
 //! (someone pasting their own key in to ask why it is failing is precisely the
 //! kind of session that gets inspected).
 
+use crate::redact::{scrub, scrub_capture};
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -268,31 +270,6 @@ impl Compaction {
     pub const fn saved(&self) -> u64 {
         self.bytes_before.saturating_sub(self.bytes_after)
     }
-}
-
-/// Replace credential-shaped runs with a marker.
-///
-/// Belt to the header allowlist's braces. Anthropic tokens are
-/// `sk-ant-…` and this proxy's keys are `tap_…`; both are long unbroken runs
-/// of URL-safe characters, so they are recognisable without knowing the value.
-/// A prompt that contains one — someone pasting a key in to ask why it does
-/// not work — must not turn a debugging aid into a second place the key lives.
-#[must_use]
-pub fn scrub(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find("sk-ant-").or_else(|| rest.find("tap_")) {
-        out.push_str(&rest[..pos]);
-        let tail = &rest[pos..];
-        let end = tail
-            .char_indices()
-            .position(|(_, c)| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            .unwrap_or(tail.len());
-        out.push_str("<redacted-credential>");
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// The nearest char boundary at or before `index`.
@@ -589,7 +566,7 @@ pub fn capture(o: &Outgoing<'_>) -> Capture {
         account_id: (*account_id).to_owned(),
         account_email: (*account_email).to_owned(),
         method: (*method).to_owned(),
-        path: (*path).to_owned(),
+        path: scrub(path),
         provider: (*provider).to_owned(),
         model,
         client,
@@ -663,16 +640,24 @@ impl Store {
         // existed carries `id: 0` on every line, and several captures sharing
         // one id would make the panel's "open the one I clicked" a guess.
         let mut next_id = 1;
+        let mut scrubbed = false;
         for c in &mut recent {
             c.id = next_id;
             next_id += 1;
+            scrubbed |= scrub_capture(c);
         }
-        Self {
+        let store = Self {
             path,
             armed_until: 0,
             next_id,
             recent,
+        };
+        if scrubbed {
+            // Captures written before a token format was added are cleaned on
+            // load so old prompts do not keep a live credential on disk.
+            let _ = store.persist();
         }
+        store
     }
 
     /// Turn capture on for `minutes`, capped at [`MAX_ARM_MINUTES`].
@@ -1221,5 +1206,59 @@ mod tests {
     fn no_tools_means_no_server_tool() {
         assert_eq!(server_tool(&json!({})), None);
         assert_eq!(server_tool(&json!({"tools": []})), None);
+    }
+
+    #[test]
+    fn capture_scrubs_path_headers_and_response_excerpt() {
+        let gh = format!("ghp_{}", "a".repeat(36));
+        let kalpin = format!("kalpin_{}", "b".repeat(16));
+        let mounch = format!("mounch_{}", "c".repeat(64));
+        let headers = vec![("content-type".to_owned(), gh.clone())];
+        let body = format!(r#"{{"prompt":"{kalpin} and {mounch}"}}"#);
+        let path = format!("/v1/messages?key={gh}");
+        let mut c = capture(&Outgoing {
+            ts: "2026-12-23T00:00:00Z".to_owned(),
+            account_id: "a",
+            account_email: "e",
+            method: "POST",
+            path: &path,
+            provider: "anthropic",
+            kind: crate::classifier::Kind::Work,
+            headers: &headers,
+            origin: None,
+            wire: crate::provider::Wire::Anthropic,
+            body: body.as_bytes(),
+        });
+        c.response_excerpt = Some(format!("reply {gh} tail"));
+        assert!(scrub_capture(&mut c));
+        assert!(!c.path.contains(&gh));
+        assert!(!c.request_body.contains(&kalpin));
+        assert!(!c.request_body.contains(&mounch));
+        assert!(!c.response_excerpt.as_deref().unwrap_or("").contains(&gh));
+        assert!(c.response_excerpt.as_deref().unwrap_or("").contains("tail"));
+        for (_, value) in &c.request_headers {
+            assert!(!value.contains(&gh));
+        }
+    }
+
+    #[test]
+    fn loading_old_history_scrubs_and_rewrites_the_file() {
+        let gh = format!("ghp_{}", "a".repeat(36));
+        let mounch = format!("mounch_{}", "c".repeat(64));
+        let d = tmp("old-scan");
+        let path = d.join("inspect.jsonl");
+        let line = format!(
+            r#"{{"id":0,"ts":"2026-12-23T00:00:00Z","account_id":"a","account_email":"e","method":"POST","path":"/v1/messages?key={gh}","provider":"anthropic","request_headers":[],"request_body":"reply {gh}","request_truncated":false,"response_excerpt":"{mounch}"}}"#
+        );
+        std::fs::write(&path, line).expect("write");
+        let store = Store::load(&d);
+        assert_eq!(store.recent().len(), 1);
+        let c = &store.recent()[0];
+        assert!(!c.path.contains(&gh));
+        assert!(!c.request_body.contains(&gh));
+        assert!(!c.response_excerpt.as_deref().unwrap_or("").contains(&mounch));
+        let on_disk = std::fs::read_to_string(&path).expect("read");
+        assert!(!on_disk.contains(&gh));
+        assert!(!on_disk.contains(&mounch));
     }
 }

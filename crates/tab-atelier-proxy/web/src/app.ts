@@ -2024,8 +2024,9 @@ const AdminApp = Vue.defineComponent({
     async armInspect() {
       const raw = prompt(
         `Capture the JSON sent to Anthropic for how many minutes? (max ${this.inspect?.max_arm_minutes ?? 60})\n\n` +
-          "Captures contain PROMPTS — whatever people are working on. Credentials are stripped, " +
-          "the rest is not. Recording stops by itself when the time is up.",
+          "Captures contain PROMPTS — whatever people are working on. Credentials and known token " +
+          "formats (GitHub, GitLab, OpenAI, Anthropic, kalpin_, mounch_) are redacted; the rest is " +
+          "kept. Recording stops by itself when the time is up.",
         "15",
       );
       if (!raw) return;

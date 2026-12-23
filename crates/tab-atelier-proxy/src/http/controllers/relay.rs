@@ -1091,7 +1091,7 @@ pub(crate) fn finish_capture(f: &Forward, pending: Option<inspect::Capture>, o: 
     // The reply as it went to the client, capped by `tap`. Kept verbatim --
     // newlines and all -- because the panel is where a reply is read
     // properly, and reflowing it here would destroy the shape being read.
-    c.response_excerpt = (!o.excerpt.is_empty()).then(|| String::from_utf8_lossy(o.excerpt).into_owned());
+    c.response_excerpt = (!o.excerpt.is_empty()).then(|| crate::redact::scrub(&String::from_utf8_lossy(o.excerpt)));
     c.response_truncated = o.dropped > 0;
     // What compaction removed from THIS request, so the panel can show the
     // saving rather than only the compacted result.
@@ -1130,7 +1130,7 @@ const MAX_LOGGED_REPLY: usize = 512;
 /// become a dozen log records, and the prefix that says which request it
 /// belongs to would land on the first of them only.
 pub(crate) fn one_line(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
+    let text = crate::redact::scrub(&String::from_utf8_lossy(bytes));
     let mut out = String::new();
     for c in text.chars() {
         if out.len() >= MAX_LOGGED_REPLY {
@@ -2113,5 +2113,16 @@ mod tests {
             vec!["user-agent", "x-stainless-lang"],
             "identity and SDK telemetry only"
         );
+    }
+
+    #[test]
+    fn one_line_scrubs_tokens_before_logging() {
+        let gh = format!("ghp_{}", "a".repeat(36));
+        let kalpin = format!("kalpin_{}", "b".repeat(16));
+        let payload = format!(r#"{{"error":"bad {gh} and {kalpin}"}}"#);
+        let line = one_line(payload.as_bytes());
+        assert!(!line.contains(&gh));
+        assert!(!line.contains(&kalpin));
+        assert_eq!(line.matches(crate::redact::MARKER).count(), 2);
     }
 }
