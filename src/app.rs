@@ -636,6 +636,10 @@ struct AppState {
     /// `render` has a `Window`, so it settles the debt on the next frame. Same
     /// trick as the `pending_new_tabs` drain below it.
     refocus_active: bool,
+    /// Replies to API `POST /tabs` callers, held until `persist` has published
+    /// the new tab into the API snapshot (otherwise an immediate follow-up
+    /// `/rename` sees a stale snapshot and 404s).
+    pending_new_tab_replies: Vec<(api::NewTabReply, api::NewTabCreated)>,
     context_menu: Option<ContextMenu>,
     /// The desktop screen-mate pet — all its state + rendering lives in
     /// [`crate::pet::PetOverlay`]; summoned/dismissed from the background menu.
@@ -1568,6 +1572,7 @@ impl AppState {
             active,
             // The boot path focuses the active tab itself, with a Window.
             refocus_active: false,
+            pending_new_tab_replies: Vec::new(),
             context_menu: None,
             #[cfg(feature = "pets")]
             pet: crate::pet::PetOverlay::default(),
@@ -2556,6 +2561,11 @@ impl AppState {
             }
             #[cfg(not(feature = "energy"))]
             let _ = api_consumers;
+        }
+        // Answer creating callers only after the snapshot includes the tab(s).
+        let replies = std::mem::take(&mut self.pending_new_tab_replies);
+        for (reply, created) in replies {
+            let _ = reply.send(Ok(created));
         }
 
         #[cfg(feature = "energy")]
@@ -6621,12 +6631,23 @@ impl Render for AppState {
                 .or_else(|| self.tabs.get(self.active).and_then(|t| t.last_known_cwd.clone()))
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
             let id = self.add_tab_in_background(cwd.clone(), pending.meta, window, cx);
-            // Answer the creating caller with the uuid this process minted. A
-            // caller that gave up first has dropped its receiver and the send
-            // fails — the tab exists either way, so it is not an error. The
-            // GUI cannot fail synchronously (its views are lazy), so it only
-            // ever sends `Ok`.
-            let _ = pending.reply.send(Ok(api::NewTabCreated { id, cwd: Some(cwd) }));
+            // Hold the answer until `persist` publishes this tab into the API
+            // snapshot: `add` immediately follows create with `/rename`, and
+            // answering first made that request race the old snapshot (404).
+            self.pending_new_tab_replies
+                .push((pending.reply, api::NewTabCreated { id, cwd: Some(cwd) }));
+        }
+        if !self.pending_new_tab_replies.is_empty() {
+            // Publish on the next tick instead of waiting for the 2 s timer.
+            cx.spawn(async |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.persist(cx);
+                });
+            })
+            .detach();
         }
         // No tab to show yet (transient empty state / future async boot): the
         // reusable centered screen stands in rather than indexing a missing tab.

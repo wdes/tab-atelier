@@ -1228,7 +1228,7 @@ pub fn run() -> std::io::Result<()> {
 
         // Drain pending actions EVERY tick (~16 ms) — this is the
         // latency-critical input path (WS `in` frames / POST /input).
-        let drained = drain_pending(
+        let (drained, created_replies) = drain_pending(
             &mut tabs,
             &mut active,
             &api_state,
@@ -1239,6 +1239,7 @@ pub fn run() -> std::io::Result<()> {
             &mut default_limits,
             &default_net_allow,
         );
+        let awaiting_created = !created_replies.is_empty();
 
         // Everything below is not latency-critical and is gated to
         // ~10 Hz so the fast input loop doesn't pay for grid scans,
@@ -1249,7 +1250,7 @@ pub fn run() -> std::io::Result<()> {
             // THIS slow pass, not survive until the 2 s heartbeat.
             last_snap_key = (0, 0, 0);
         }
-        if slow_ctr < 6 {
+        if slow_ctr < 6 && !awaiting_created {
             continue;
         }
         slow_ctr = 0;
@@ -1272,7 +1273,9 @@ pub fn run() -> std::io::Result<()> {
         // snapshot once and flips the loop hot; the 2 s heartbeat is then
         // long overdue, so the next slow pass refreshes everything.
         let consumers = tick_interval == TICK_FAST || snap_key.2 > 0;
-        if consumers && (snap_key != last_snap_key || last_snap_refresh.elapsed() >= Duration::from_secs(2)) {
+        if awaiting_created
+            || (consumers && (snap_key != last_snap_key || last_snap_refresh.elapsed() >= Duration::from_secs(2)))
+        {
             last_snap_key = snap_key;
             last_snap_refresh = Instant::now();
             refresh_snapshot(
@@ -1288,6 +1291,12 @@ pub fn run() -> std::io::Result<()> {
                 // whose numbers only exist for API consumers.
                 tick_interval == TICK_FAST,
             );
+        }
+        // Now that the snapshot includes the freshly created tab(s), answer
+        // their creators. A caller that gave up first dropped its receiver;
+        // the tab exists either way, so the failed send is ignored.
+        for (reply, created) in created_replies {
+            let _ = reply.send(Ok(created));
         }
 
         // Persist on a 2 Hz tick like the GUI's `cx.spawn(timer(2s))`.
@@ -1979,7 +1988,7 @@ fn drain_pending(
     pty_rows: usize,
     default_limits: &mut crate::TabResourceLimits,
     default_net_allow: &crate::net_policy::AllowConfig,
-) -> bool {
+) -> (bool, Vec<(crate::api::NewTabReply, crate::api::NewTabCreated)>) {
     // Pick up an edited `style --folder` rule without a restart (see the GUI's
     // `persist`): a stat per tick, parsed only when the file moved.
     crate::refresh_folder_styles();
@@ -2549,6 +2558,7 @@ fn drain_pending(
     }
 
     // New tabs from the API.
+    let mut created_replies: Vec<(crate::api::NewTabReply, crate::api::NewTabCreated)> = Vec::new();
     for pending in new_tabs {
         let cwd = pending.cwd.filter(|p| p.is_dir()).or_else(|| {
             if *active < tabs.len() {
@@ -2606,15 +2616,15 @@ fn drain_pending(
             // focus alone for the same reason. An explicit `activate` still
             // works if a caller really wants the switch.
             tabs.push(t);
-            // Answer the creating caller with the uuid this loop minted. A
-            // caller that gave up first has dropped its receiver, and the send
-            // fails — the tab exists either way, so it is not an error.
-            let _ = pending.reply.send(Ok(crate::api::NewTabCreated { id, cwd }));
+            // Hold the answer until the main loop refreshes the snapshot with
+            // this tab: an immediate `add` follows create with `/rename`, and
+            // answering first made that request race a stale snapshot (404).
+            created_replies.push((pending.reply, crate::api::NewTabCreated { id, cwd }));
         } else {
             // Nothing was created: a caller waiting on this creation must be
             // told, not left waiting out a tab that will never exist.
             let _ = pending.reply.send(Err("PTY spawn failed".to_string()));
         }
     }
-    did_work
+    (did_work, created_replies)
 }
