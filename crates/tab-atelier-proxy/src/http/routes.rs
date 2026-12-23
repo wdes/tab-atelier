@@ -47,7 +47,7 @@ use crate::http::controllers::{account, hello, inspect, key, me, models, provide
 use crate::http::guards::{Admin, Arrival, ClientKey};
 use crate::http::raw::Raw;
 use crate::http::requests::compact::SetCompact;
-use crate::http::requests::inspect::ArmInspect;
+use crate::http::requests::inspect::{ArmInspect, SaveReplacements};
 use crate::http::requests::key::{AddKey, SetKeyDisabled};
 use crate::http::requests::provider::{RenameProvider, RotateProviderKey, SaveProvider};
 use crate::http::requests::user::{AddUser, PinModel, PinProvider, SetDisabled, SetRoute, SetTools, SetWeight};
@@ -471,6 +471,17 @@ pub(crate) fn arm_inspect(
     inspect::arm(&body.0, state)
 }
 
+/// Save the operator's literal replacement table.
+#[openapi]
+#[post("/api/inspect/replacements", data = "<body>")]
+pub(crate) fn save_inspect_replacements(
+    state: &State<Arc<AppState>>,
+    _admin: Admin,
+    body: Json<SaveReplacements>,
+) -> Result<crate::transport::Doc<crate::http::resources::ReplacementsResource>, crate::transport::Failure> {
+    inspect::save_replacements(&body.0, state)
+}
+
 /// Stop recording.
 #[openapi]
 #[delete("/api/inspect")]
@@ -614,6 +625,7 @@ pub fn all_and_spec() -> (Vec<Route>, tab_atelier_api::rocket_okapi::okapi::open
         read_capture,
         arm_inspect,
         disarm_inspect,
+        save_inspect_replacements,
     ];
     let opaque = routes![ui, preflight];
     documented.extend(opaque);

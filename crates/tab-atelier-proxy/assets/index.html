@@ -856,6 +856,49 @@
               </div>
             </div>
 
+            <div v-if="inspect" class="mt-3 p-3 border rounded">
+              <div class="small fw-semibold mb-1">Text replacements</div>
+              <div class="small text-body-secondary mb-2">
+                Literal key/value replacements applied after token redaction to new captures and
+                reply logs. Longest key wins and replacements do not cascade.
+              </div>
+              <div class="table-responsive">
+                <table class="table table-sm align-middle mb-2">
+                  <thead>
+                    <tr class="text-body-secondary">
+                      <th style="width:45%">Replace</th>
+                      <th style="width:45%">With</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(r, i) in replacementsDraft" :key="i">
+                      <td>
+                        <input class="form-control form-control-sm font-monospace" v-model="r.key"
+                               placeholder="project name" :aria-label="'Text to replace, row ' + (i + 1)" />
+                      </td>
+                      <td>
+                        <input class="form-control form-control-sm font-monospace" v-model="r.value"
+                               placeholder="[project]" :aria-label="'Replacement, row ' + (i + 1)" />
+                      </td>
+                      <td class="text-end">
+                        <button class="btn btn-sm btn-outline-danger" @click="removeReplacement(i)">Remove</button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="d-flex align-items-center flex-wrap gap-2">
+                <button class="btn btn-sm btn-outline-primary" @click="addReplacement">Add rule</button>
+                <busy-button :busy="replacementsBusy" label="Save replacements"
+                             busy-label="Saving…" @click="saveReplacements"></busy-button>
+                <span v-if="replacementsNotice" class="small"
+                      :class="replacementsFailed ? 'text-danger' : 'text-body-secondary'">
+                  {{ replacementsNotice }}
+                </span>
+              </div>
+            </div>
+
             <div v-if="inspect && inspect.captures.length" class="table-responsive mt-3">
               <!-- Striped: six columns of small monospace, read down a column
                    to compare one call against the next. The banding is what

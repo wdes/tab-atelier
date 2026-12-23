@@ -767,6 +767,12 @@ interface ProvidersResponse {
     price_source?: PriceSourceView;
 }
 
+/** One literal key/value replacement from the operator's table. */
+interface InspectReplacement {
+    key: string;
+    value: string;
+}
+
 interface InspectState {
     armed: boolean;
     armed_until: number;
@@ -780,6 +786,8 @@ interface InspectState {
      * hundred megabytes of prompts to draw a table that reads none of it.
      */
     captures: CaptureSummary[];
+    /** Literal replacements applied after token scrubbing. */
+    replacements: InspectReplacement[];
 }
 
 /**
@@ -1126,6 +1134,11 @@ interface AppState {
     inspectOpen: Capture | null;
     /** The id whose body is being fetched, so its row can say so. */
     inspectOpening: number | null;
+    /** Editable draft of the inspect replacement table. */
+    replacementsDraft: InspectReplacement[];
+    replacementsBusy: boolean;
+    replacementsNotice: string;
+    replacementsFailed: boolean;
     providers: ProvidersResponse | null;
     /**
      * The tool policy being edited, or null when no account has its editor

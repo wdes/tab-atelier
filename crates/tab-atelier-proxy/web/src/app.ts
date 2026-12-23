@@ -313,6 +313,11 @@ const AdminApp = Vue.defineComponent({
       inspectOpen: null as Capture | null,
       /** The id being fetched, so the row that was clicked can say so. */
       inspectOpening: null as number | null,
+      /** Draft rows for the literal replacement table, saved as one table. */
+      replacementsDraft: [] as InspectReplacement[],
+      replacementsBusy: false,
+      replacementsNotice: "",
+      replacementsFailed: false,
       providers: null,
       tools: null,
       // The route editor. Opened from the row, saved per row rather than whole:
@@ -1979,6 +1984,7 @@ const AdminApp = Vue.defineComponent({
       this.inspectBusy = true;
       try {
         this.inspect = await api.inspect.get();
+        this.replacementsDraft = (this.inspect.replacements ?? []).map((r) => ({ ...r }));
       } finally {
         this.inspectBusy = false;
       }
@@ -2042,6 +2048,34 @@ const AdminApp = Vue.defineComponent({
       await api.inspect.disarm();
       this.inspectOpen = null;
       await this.loadInspect();
+    },
+    addReplacement() {
+      this.replacementsDraft.push({ key: "", value: "" });
+      this.replacementsNotice = "";
+      this.replacementsFailed = false;
+    },
+    removeReplacement(index: number) {
+      this.replacementsDraft.splice(index, 1);
+      this.replacementsNotice = "";
+      this.replacementsFailed = false;
+    },
+    async saveReplacements() {
+      this.replacementsBusy = true;
+      this.replacementsNotice = "";
+      this.replacementsFailed = false;
+      try {
+        const saved = await api.inspect.saveReplacements(
+          this.replacementsDraft.map((r) => ({ key: r.key, value: r.value })),
+        );
+        if (this.inspect) this.inspect.replacements = saved.replacements;
+        this.replacementsDraft = saved.replacements.map((r) => ({ ...r }));
+        this.replacementsNotice = "Saved.";
+      } catch (e) {
+        this.replacementsNotice = e instanceof Error ? e.message : String(e);
+        this.replacementsFailed = true;
+      } finally {
+        this.replacementsBusy = false;
+      }
     },
     prettyJson(body: string): string {
       try {

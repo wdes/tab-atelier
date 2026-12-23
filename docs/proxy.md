@@ -277,6 +277,18 @@ no header rule would catch, and "why is my key not working, here it is" is
 exactly the kind of session that gets inspected. Older captures in
 `inspect.jsonl` are re-scrubbed when the proxy loads them.
 
+A second, operator-defined layer runs after the token scan: the **Text
+replacements** table in the Inspect panel is a list of literal key/value rows
+(for example `Project X` to `<project>`). Matching is case-sensitive, the longest
+key at a position wins, values are inserted once without cascading into another
+rule, and an empty value deletes the matching text. The table is stored as
+`replacements.json` in the proxy config directory (mode `0600`, because the keys
+themselves may be sensitive) and can also be edited there while the proxy is
+stopped. It applies to new captures, response excerpts and reply logs; captures
+already on disk keep what they had recorded. The proxy refuses to start if
+`replacements.json` is invalid rather than silently running without the
+redactions.
+
 ## A second provider
 
 `providers.json` takes several providers. Add one from the UI, or paste this

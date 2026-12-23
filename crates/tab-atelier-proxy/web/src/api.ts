@@ -145,6 +145,7 @@ interface InspectApi {
   capture(id: number): Promise<Capture>;
   arm(minutes: number): Promise<InspectState>;
   disarm(): Promise<OkResponse>;
+  saveReplacements(replacements: InspectReplacement[]): Promise<{ replacements: InspectReplacement[] }>;
 }
 
 /**
@@ -248,6 +249,10 @@ class ApiClient {
       capture: (id) => this.request<Capture>("GET", `/api/inspect/${seg(String(id))}`),
       arm: (minutes) => this.request<InspectState>("POST", "/api/inspect", { minutes }),
       disarm: () => this.request("DELETE", "/api/inspect"),
+      saveReplacements: (replacements: InspectReplacement[]) =>
+        this.request<{ replacements: InspectReplacement[] }>("POST", "/api/inspect/replacements", {
+          replacements,
+        }),
     };
   }
 

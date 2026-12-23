@@ -32,7 +32,7 @@ pub mod provider;
 pub mod user;
 
 pub use compact::SetCompact;
-pub use inspect::ArmInspect;
+pub use inspect::{ArmInspect, SaveReplacements};
 pub use key::{AddKey, SetKeyDisabled};
 pub use provider::{RenameProvider, RotateProviderKey, SaveProvider};
 pub use user::{AddUser, PinModel, PinProvider, SetDisabled, SetWeight};

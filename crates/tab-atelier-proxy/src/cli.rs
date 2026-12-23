@@ -58,11 +58,22 @@ pub fn serve(listen: &str) -> Result<(), String> {
     let store = store()?;
 
     // First run leaves an editable providers.json rather than a mystery.
-    let providers_path = config_dir()?.join("providers.json");
+    let config_path = config_dir()?;
+    let providers_path = config_path.join("providers.json");
     let registry = tab_atelier_proxy::provider::Registry::load(&providers_path);
     if !providers_path.exists() {
         let _ = registry.save(&providers_path);
         log::info!("wrote {} — add providers from the web UI", providers_path.display());
+    }
+    let replacements_path = config_path.join("replacements.json");
+    let replacements = tab_atelier_proxy::redact::Replacements::load(&replacements_path)
+        .map_err(|e| format!("{}: {e}", replacements_path.display()))?;
+    if !replacements.is_empty() {
+        log::info!(
+            "loaded {} text replacement rule(s) from {}",
+            replacements.entries().len(),
+            replacements_path.display()
+        );
     }
     // Say where the token was read from: "admin token required" with no idea
     // which file the server is actually using is a miserable thing to debug.
@@ -86,6 +97,8 @@ pub fn serve(listen: &str) -> Result<(), String> {
         registry: Mutex::new(registry),
         registry_path: providers_path,
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(replacements)),
+        replacements_path,
         admin_token: token,
         web_root: root,
     });

@@ -32,6 +32,8 @@ pub(crate) struct InspectStatusResource {
     pub max_arm_minutes: u64,
     /// Everything caught, newest last — as rows, without their bytes.
     pub captures: Vec<CaptureSummary>,
+    /// Operator literal replacements applied after token scrubbing.
+    pub replacements: Vec<crate::redact::Replacement>,
 }
 
 /// One capture, as the list draws it: the row, and none of the payload.
@@ -112,4 +114,10 @@ impl CaptureSummary {
 pub(crate) struct InspectStateResource {
     /// The Unix second at which the recorder disarms itself.
     pub armed_until: u64,
+}
+
+/// The saved replacement table, echoed back after an update.
+#[derive(Serialize, tab_atelier_api::schemars::JsonSchema)]
+pub(crate) struct ReplacementsResource {
+    pub replacements: Vec<crate::redact::Replacement>,
 }

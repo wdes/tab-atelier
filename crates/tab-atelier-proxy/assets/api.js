@@ -126,6 +126,9 @@ class ApiClient {
             capture: (id) => this.request("GET", `/api/inspect/${seg(String(id))}`),
             arm: (minutes) => this.request("POST", "/api/inspect", { minutes }),
             disarm: () => this.request("DELETE", "/api/inspect"),
+            saveReplacements: (replacements) => this.request("POST", "/api/inspect/replacements", {
+                replacements,
+            }),
         };
     }
     /**

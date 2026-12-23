@@ -166,6 +166,7 @@ const TaApi = {
         armed_until: 0,
         seconds_left: 600,
         max_arm_minutes: 60,
+        replacements: [],
         captures: [
           {
             id: 7,
@@ -239,6 +240,7 @@ const TaApi = {
       }),
       arm: async () => {},
       disarm: async () => {},
+      saveReplacements: async (replacements) => ({ replacements }),
     },
   },
 };
@@ -387,6 +389,16 @@ const clickText = (label) => {
 // button of the same name, which is why this is specific.
 check(clickText("Open"), "the inspect panel can be opened");
 await settle();
+check(
+  [...dom.document.querySelectorAll(".fw-semibold")].some((el) => el.textContent.trim() === "Text replacements"),
+  "the replacement table is shown with the inspect panel",
+);
+check(clickText("Add rule"), "a replacement row can be added");
+await settle();
+check(
+  dom.document.querySelectorAll('input[placeholder="project name"]').length === 1,
+  "the added replacement row renders inputs",
+);
 // The row's own button, which fetches that capture's body. It also reads
 // "Open", and the one above has by now become "Refresh", so this finds the row.
 check(clickText("Open"), "a capture can be opened from the inspect panel");

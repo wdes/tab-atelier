@@ -81,6 +81,8 @@ impl Proxy {
             registry: Mutex::new(tab_atelier_proxy::provider::Registry::default()),
             registry_path: dir.join("providers.json"),
             provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+            replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+            replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
             admin_token: token.clone(),
             // The repository's own assets, so `/` serves a real page rather than
             // whatever the installed package happens to hold.

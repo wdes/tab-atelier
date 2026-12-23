@@ -130,6 +130,8 @@ fn a_users_key_is_exchanged_for_the_providers_key() {
         }),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin_not_valid_here".to_owned(),
         web_root: None,
     });
@@ -233,6 +235,8 @@ fn a_revoked_key_stops_working_without_reaching_upstream() {
         registry: Mutex::new(tab_atelier_proxy::provider::Registry::default()),
         registry_path: std::env::temp_dir().join("ta-proxy-providers-test.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -332,6 +336,8 @@ fn a_429_moves_the_next_request_to_another_provider() {
         registry: Mutex::new(registry),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -485,6 +491,8 @@ fn compaction_reaches_upstream_and_only_where_it_is_configured() {
         }),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -609,6 +617,8 @@ fn the_attribution_replaces_the_clients_identity_upstream() {
         }),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -725,6 +735,8 @@ fn the_auto_mode_classifier_is_not_retargeted_by_a_mapping() {
         }),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -843,6 +855,8 @@ fn a_local_tool_is_resolved_by_the_proxy_and_never_asked_upstream() {
         }),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -944,6 +958,8 @@ fn an_openai_upstream_receives_a_user_agent() {
         registry: Mutex::new(registry),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -1014,6 +1030,8 @@ fn codex_chat_completions_reaches_the_provider_as_messages() {
         registry: Mutex::new(registry),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });
@@ -1100,6 +1118,8 @@ fn codex_streamed_chat_completions_are_translated() {
         registry: Mutex::new(registry),
         registry_path: dir.join("providers.json"),
         provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
+        replacements: std::sync::RwLock::new(Arc::new(tab_atelier_proxy::redact::Replacements::default())),
+        replacements_path: std::env::temp_dir().join("ta-proxy-replacements-test.json"),
         admin_token: "tap_admin".to_owned(),
         web_root: None,
     });

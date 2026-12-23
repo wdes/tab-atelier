@@ -3,6 +3,7 @@
 //! Arming request inspection.
 
 use super::{Rejection, Validated};
+use crate::redact::{Replacement, Replacements};
 use tab_atelier_api::schemars;
 
 /// How long to capture requests for.
@@ -33,6 +34,23 @@ impl ArmInspect {
 impl Validated for ArmInspect {
     fn validate(&self) -> Result<(), String> {
         Ok(())
+    }
+
+    fn accept(body: &bytes::Bytes) -> Result<Self, Rejection> {
+        super::parse(body)
+    }
+}
+
+/// Replace the operator's literal replacement table.
+#[derive(Debug, serde::Deserialize, tab_atelier_api::schemars::JsonSchema)]
+pub struct SaveReplacements {
+    #[serde(default)]
+    pub replacements: Vec<Replacement>,
+}
+
+impl Validated for SaveReplacements {
+    fn validate(&self) -> Result<(), String> {
+        Replacements::compile(self.replacements.clone()).map(|_| ())
     }
 
     fn accept(body: &bytes::Bytes) -> Result<Self, Rejection> {

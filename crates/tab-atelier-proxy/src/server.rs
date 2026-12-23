@@ -45,6 +45,12 @@ pub struct State {
     /// Captured requests, when inspection is armed. Off by default and
     /// self-disarming — see [`crate::inspect`].
     pub inspect: Mutex<inspect::Store>,
+    /// Operator literal replacements applied after token scrubbing.
+    /// Swapped atomically when the table is saved so a request never observes a
+    /// half-built index; cloned as an `Arc` per capture/log call.
+    pub replacements: std::sync::RwLock<Arc<crate::redact::Replacements>>,
+    /// Where the replacement table is written back to when it changes.
+    pub replacements_path: std::path::PathBuf,
     pub admin_token: String,
     pub web_root: Option<std::path::PathBuf>,
 }
@@ -91,9 +97,22 @@ impl State {
             provider_backoff: Mutex::new(std::collections::BTreeMap::new()),
             wake: tokio::sync::Notify::new(),
             inspect: Mutex::new(inspect::Store::load(&dir)),
+            replacements: std::sync::RwLock::new(Arc::new(crate::redact::Replacements::default())),
+            replacements_path: dir.join("replacements.json"),
             admin_token,
             web_root: None,
         }
+    }
+
+    /// Snapshot the active replacement table for one capture or log line.
+    #[must_use]
+    pub fn replacements(&self) -> Arc<crate::redact::Replacements> {
+        Arc::clone(
+            &self
+                .replacements
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 }
 

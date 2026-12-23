@@ -34,7 +34,7 @@
 //! (someone pasting their own key in to ask why it is failing is precisely the
 //! kind of session that gets inspected).
 
-use crate::redact::{scrub, scrub_capture};
+use crate::redact::{Replacements, scrub_capture, scrub_with};
 
 use std::path::{Path, PathBuf};
 
@@ -534,7 +534,7 @@ pub struct Origin {
 
 /// Build a capture from the request as it is about to leave.
 #[must_use]
-pub fn capture(o: &Outgoing<'_>) -> Capture {
+pub fn capture(o: &Outgoing<'_>, replacements: &Replacements) -> Capture {
     let Outgoing {
         ts,
         account_id,
@@ -550,7 +550,7 @@ pub fn capture(o: &Outgoing<'_>) -> Capture {
         ..
     } = o;
     let raw = String::from_utf8_lossy(body);
-    let scrubbed = scrub(&raw);
+    let scrubbed = scrub_with(&raw, replacements);
     let parsed = serde_json::from_str::<serde_json::Value>(&raw).ok();
     let model = parsed
         .as_ref()
@@ -566,7 +566,7 @@ pub fn capture(o: &Outgoing<'_>) -> Capture {
         account_id: (*account_id).to_owned(),
         account_email: (*account_email).to_owned(),
         method: (*method).to_owned(),
-        path: scrub(path),
+        path: scrub_with(path, replacements),
         provider: (*provider).to_owned(),
         model,
         client,
@@ -575,7 +575,7 @@ pub fn capture(o: &Outgoing<'_>) -> Capture {
         request_headers: headers
             .iter()
             .filter(|(k, _)| KEEP_HEADERS.contains(&k.to_ascii_lowercase().as_str()))
-            .map(|(k, v)| (k.clone(), scrub(v)))
+            .map(|(k, v)| (k.clone(), scrub_with(v, replacements)))
             .collect(),
         request_body,
         request_truncated,
@@ -759,6 +759,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::redact::scrub;
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -875,19 +876,22 @@ mod tests {
             ("content-type".to_owned(), "application/json".to_owned()),
             ("anthropic-beta".to_owned(), "oauth-2025-04-20".to_owned()),
         ];
-        let c = capture(&Outgoing {
-            ts: "2026-09-10T12:00:00Z".to_owned(),
-            account_id: "id",
-            account_email: "ada@example.org",
-            method: "POST",
-            path: "/v1/messages",
-            provider: "anthropic",
-            kind: crate::classifier::Kind::Work,
-            headers: &headers,
-            origin: None,
-            wire: crate::provider::Wire::Anthropic,
-            body: br#"{"model":"claude-haiku-5-5"}"#,
-        });
+        let c = capture(
+            &Outgoing {
+                ts: "2026-09-10T12:00:00Z".to_owned(),
+                account_id: "id",
+                account_email: "ada@example.org",
+                method: "POST",
+                path: "/v1/messages",
+                provider: "anthropic",
+                kind: crate::classifier::Kind::Work,
+                headers: &headers,
+                origin: None,
+                wire: crate::provider::Wire::Anthropic,
+                body: br#"{"model":"claude-haiku-5-5"}"#,
+            },
+            &Replacements::default(),
+        );
         let names: Vec<_> = c.request_headers.iter().map(|(k, _)| k.to_ascii_lowercase()).collect();
         assert!(!names.contains(&"authorization".to_owned()), "{names:?}");
         assert!(!names.contains(&"x-api-key".to_owned()), "{names:?}");
@@ -927,19 +931,22 @@ mod tests {
         let dir = tmp("ring");
         let mut s = Store::load(&dir);
         let one = |n: usize| {
-            capture(&Outgoing {
-                ts: format!("2026-09-10T12:00:{n:02}Z"),
-                account_id: "id",
-                account_email: "ada@example.org",
-                method: "POST",
-                path: "/v1/messages",
-                provider: "anthropic",
-                kind: crate::classifier::Kind::Work,
-                headers: &[],
-                origin: None,
-                wire: crate::provider::Wire::Anthropic,
-                body: br#"{"model":"m"}"#,
-            })
+            capture(
+                &Outgoing {
+                    ts: format!("2026-09-10T12:00:{n:02}Z"),
+                    account_id: "id",
+                    account_email: "ada@example.org",
+                    method: "POST",
+                    path: "/v1/messages",
+                    provider: "anthropic",
+                    kind: crate::classifier::Kind::Work,
+                    headers: &[],
+                    origin: None,
+                    wire: crate::provider::Wire::Anthropic,
+                    body: br#"{"model":"m"}"#,
+                },
+                &Replacements::default(),
+            )
         };
         for n in 0..KEEP + 10 {
             s.push(one(n));
@@ -977,19 +984,22 @@ mod tests {
     /// left blank rather than carrying a plausible-looking address into a
     /// fixture that never reads one.
     fn fixture_capture(n: usize) -> Capture {
-        capture(&Outgoing {
-            ts: format!("2026-09-10T12:00:{n:02}Z"),
-            account_id: "id",
-            account_email: "",
-            method: "POST",
-            path: "/v1/messages",
-            provider: "anthropic",
-            kind: crate::classifier::Kind::Work,
-            headers: &[],
-            origin: None,
-            wire: crate::provider::Wire::Anthropic,
-            body: br#"{"model":"m"}"#,
-        })
+        capture(
+            &Outgoing {
+                ts: format!("2026-09-10T12:00:{n:02}Z"),
+                account_id: "id",
+                account_email: "",
+                method: "POST",
+                path: "/v1/messages",
+                provider: "anthropic",
+                kind: crate::classifier::Kind::Work,
+                headers: &[],
+                origin: None,
+                wire: crate::provider::Wire::Anthropic,
+                body: br#"{"model":"m"}"#,
+            },
+            &Replacements::default(),
+        )
     }
 
     /// The panel lists captures with their bodies withheld and asks for one at a
@@ -1100,19 +1110,22 @@ mod tests {
             r#"{{"model":"claude-opus-5-5","messages":[{{"role":"user","content":[{{"type":"text","text":"{}"}}]}}]}}"#,
             "x".repeat(MAX_BODY + 1024)
         );
-        let c = capture(&Outgoing {
-            ts: "t".to_owned(),
-            account_id: "id",
-            account_email: "",
-            method: "POST",
-            path: "/v1/messages",
-            provider: "anthropic",
-            kind: crate::classifier::Kind::Work,
-            headers: &[],
-            origin: None,
-            wire: crate::provider::Wire::Anthropic,
-            body: big.as_bytes(),
-        });
+        let c = capture(
+            &Outgoing {
+                ts: "t".to_owned(),
+                account_id: "id",
+                account_email: "",
+                method: "POST",
+                path: "/v1/messages",
+                provider: "anthropic",
+                kind: crate::classifier::Kind::Work,
+                headers: &[],
+                origin: None,
+                wire: crate::provider::Wire::Anthropic,
+                body: big.as_bytes(),
+            },
+            &Replacements::default(),
+        );
         assert!(c.request_truncated, "truncation must be declared, not silent");
         assert!(c.request_body.len() <= MAX_BODY);
 
@@ -1216,19 +1229,22 @@ mod tests {
         let headers = vec![("content-type".to_owned(), gh.clone())];
         let body = format!(r#"{{"prompt":"{kalpin} and {mounch}"}}"#);
         let path = format!("/v1/messages?key={gh}");
-        let mut c = capture(&Outgoing {
-            ts: "2026-12-23T00:00:00Z".to_owned(),
-            account_id: "a",
-            account_email: "e",
-            method: "POST",
-            path: &path,
-            provider: "anthropic",
-            kind: crate::classifier::Kind::Work,
-            headers: &headers,
-            origin: None,
-            wire: crate::provider::Wire::Anthropic,
-            body: body.as_bytes(),
-        });
+        let mut c = capture(
+            &Outgoing {
+                ts: "2026-12-23T00:00:00Z".to_owned(),
+                account_id: "a",
+                account_email: "e",
+                method: "POST",
+                path: &path,
+                provider: "anthropic",
+                kind: crate::classifier::Kind::Work,
+                headers: &headers,
+                origin: None,
+                wire: crate::provider::Wire::Anthropic,
+                body: body.as_bytes(),
+            },
+            &Replacements::default(),
+        );
         c.response_excerpt = Some(format!("reply {gh} tail"));
         assert!(scrub_capture(&mut c));
         assert!(!c.path.contains(&gh));
@@ -1239,6 +1255,50 @@ mod tests {
         for (_, value) in &c.request_headers {
             assert!(!value.contains(&gh));
         }
+    }
+
+    #[test]
+    fn capture_applies_operator_replacements_after_token_redaction() {
+        let gh = format!("ghp_{}", "a".repeat(36));
+        let table = Replacements::compile(vec![
+            crate::redact::Replacement {
+                key: "Project X".to_owned(),
+                value: "<project>".to_owned(),
+            },
+            crate::redact::Replacement {
+                key: "ghp".to_owned(),
+                value: "not-a-token".to_owned(),
+            },
+        ])
+        .expect("valid replacement table");
+        let headers = vec![("x-app".to_owned(), "Project X".to_owned())];
+        let body = format!(r#"{{"prompt":"Project X sent {gh}"}}"#);
+        let c = capture(
+            &Outgoing {
+                ts: "2026-12-23T00:00:00Z".to_owned(),
+                account_id: "a",
+                account_email: "e",
+                method: "POST",
+                path: "/v1/Project X/messages",
+                provider: "anthropic",
+                kind: crate::classifier::Kind::Work,
+                headers: &headers,
+                origin: None,
+                wire: crate::provider::Wire::Anthropic,
+                body: body.as_bytes(),
+            },
+            &table,
+        );
+        assert_eq!(c.path, "/v1/<project>/messages");
+        assert_eq!(c.request_headers[0].1, "<project>");
+        assert!(!c.request_body.contains("Project X"));
+        assert!(c.request_body.contains("<project>"));
+        assert!(c.request_body.contains(crate::redact::MARKER));
+        assert!(!c.request_body.contains(&gh));
+        assert!(
+            !c.request_body.contains("not-a-token"),
+            "the token layer runs first, so a user rule cannot mask a credential"
+        );
     }
 
     #[test]

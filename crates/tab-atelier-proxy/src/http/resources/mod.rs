@@ -23,7 +23,7 @@ pub(crate) use account::{
     AccountEnvelope, AccountResource, AccountsResource, KeyEnvelope, NewKeyResource, RemovedAccountEnvelope,
     RemovedKeyEnvelope,
 };
-pub(crate) use inspect::{InspectStateResource, InspectStatusResource};
+pub(crate) use inspect::{InspectStateResource, InspectStatusResource, ReplacementsResource};
 pub(crate) use models::PriceListResource;
 pub(crate) use pressure::PressureResource;
 pub(crate) use provider::{CatalogResource, ProviderKeyResource, providers_json};

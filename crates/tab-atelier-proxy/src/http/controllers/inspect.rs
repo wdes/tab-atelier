@@ -9,10 +9,11 @@
 
 use std::sync::Arc;
 
-use crate::http::requests::inspect::ArmInspect;
-use crate::http::resources::inspect::CaptureSummary;
+use crate::http::requests::inspect::{ArmInspect, SaveReplacements};
+use crate::http::resources::inspect::{CaptureSummary, ReplacementsResource};
 use crate::http::resources::{InspectStateResource, InspectStatusResource, OkResource};
 use crate::inspect::Capture;
+use crate::redact::Replacements;
 use crate::server::State;
 use crate::transport::{Doc, Failure};
 
@@ -30,6 +31,7 @@ fn snapshot(state: &Arc<State>) -> InspectStatusResource {
         seconds_left: ins.armed_until().saturating_sub(now),
         max_arm_minutes: crate::inspect::MAX_ARM_MINUTES,
         captures: ins.recent().iter().map(CaptureSummary::of).collect(),
+        replacements: state.replacements().entries().to_vec(),
     }
 }
 
@@ -124,10 +126,36 @@ pub(crate) fn disarm(state: &Arc<State>) -> Result<Doc<OkResource>, Failure> {
     }
 }
 
+/// Save the operator's literal replacement table.
+///
+/// Persist before swapping the in-memory table so a failed write leaves the
+/// previous rules active instead of silently dropping redactions on restart.
+pub(crate) fn save_replacements(
+    req: &SaveReplacements,
+    state: &Arc<State>,
+) -> Result<Doc<ReplacementsResource>, Failure> {
+    let compiled = Replacements::compile(req.replacements.clone()).map_err(|e| Failure::problem(400, e))?;
+    compiled
+        .save(&state.replacements_path)
+        .map_err(|e| Failure::problem(500, e))?;
+    let resource = ReplacementsResource {
+        replacements: compiled.entries().to_vec(),
+    };
+    let count = compiled.entries().len();
+    *state
+        .replacements
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(compiled);
+    log::info!("proxy: saved {count} text replacement rule(s)");
+    Ok(Doc::ok(resource))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::redact::Replacement;
     use crate::server::State;
+    use tab_atelier_api::Validated as _;
 
     /// The status a `Result`-returning handler answered, whichever side it is.
     fn answered<T, const CODE: u16>(reply: Result<Doc<T, CODE>, Failure>) -> u16 {
@@ -247,5 +275,60 @@ mod tests {
         // "arm" button arrives, and arming for no time would look broken.
         let req: ArmInspect = serde_json::from_slice(b"{}").expect("empty body is valid");
         assert!(req.minutes() > 0);
+    }
+
+    #[test]
+    fn saving_replacements_persists_and_updates_the_status() {
+        let state = Arc::new(State::for_tests("s3cret".to_owned()));
+        let replacements = vec![
+            Replacement {
+                key: "Project X".to_owned(),
+                value: "<project>".to_owned(),
+            },
+            Replacement {
+                key: "internal-host".to_owned(),
+                value: "<host>".to_owned(),
+            },
+        ];
+        let req = SaveReplacements { replacements };
+        assert_eq!(answered(save_replacements(&req, &state)), 200);
+        assert!(state.replacements_path.exists(), "the table is saved to config");
+        assert_eq!(snapshot(&state).replacements, req.replacements);
+        assert_eq!(
+            Replacements::load(&state.replacements_path)
+                .expect("load saved table")
+                .entries(),
+            req.replacements.as_slice()
+        );
+    }
+
+    #[test]
+    fn invalid_replacements_are_rejected_without_touching_the_saved_table() {
+        let state = Arc::new(State::for_tests("s3cret".to_owned()));
+        let req = SaveReplacements {
+            replacements: vec![Replacement {
+                key: String::new(),
+                value: "x".to_owned(),
+            }],
+        };
+        assert!(req.validate().is_err());
+        assert_eq!(answered(save_replacements(&req, &state)), 400);
+        assert!(!state.replacements_path.exists());
+        assert!(state.replacements().is_empty());
+
+        let duplicate = SaveReplacements {
+            replacements: vec![
+                Replacement {
+                    key: "same".to_owned(),
+                    value: "a".to_owned(),
+                },
+                Replacement {
+                    key: "same".to_owned(),
+                    value: "b".to_owned(),
+                },
+            ],
+        };
+        assert_eq!(answered(save_replacements(&duplicate, &state)), 400);
+        assert!(state.replacements().is_empty());
     }
 }
