@@ -600,6 +600,14 @@ fn php_binaries() -> Vec<String> {
     vec!["phpr".to_owned(), "php".to_owned()]
 }
 
+fn is_php_cli(binary: &str) -> bool {
+    let name = Path::new(binary)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(binary);
+    name.starts_with("php") && !name.starts_with("phpr")
+}
+
 fn run_php(
     dir: &Path,
     script: &Path,
@@ -611,7 +619,13 @@ fn run_php(
     let binaries = php_binaries();
     let mut last_error = None;
     for (index, binary) in binaries.iter().enumerate() {
-        let output = Command::new(binary)
+        let mut command = Command::new(binary);
+        if is_php_cli(binary) {
+            // systemd units use MemoryDenyWriteExecute=yes; PHP's PCRE JIT
+            // cannot allocate executable memory under that restriction.
+            command.arg("-d").arg("pcre.jit=0");
+        }
+        let output = command
             .arg(script)
             .arg(context)
             .arg(output_path)
@@ -1119,6 +1133,14 @@ mod tests {
     use serde_json::json;
 
     use super::{render_template, resolve_template_value};
+
+    #[test]
+    fn php_cli_detection_disables_pcre_jit_only_for_php() {
+        assert!(super::is_php_cli("/usr/bin/php"));
+        assert!(super::is_php_cli("php8.4"));
+        assert!(!super::is_php_cli("phpr"));
+        assert!(!super::is_php_cli("/usr/local/bin/phpr"));
+    }
 
     #[test]
     fn templates_resolve_inputs_and_step_outputs() {
