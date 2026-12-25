@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+
+:root {
+  --stove-bg: #f4f1ec;
+  --stove-ink: #2b2118;
+  --stove-accent: #b45309;
+}
+
+body {
+  background:
+    radial-gradient(circle at top left, rgba(180, 83, 9, 0.12), transparent 34rem),
+    var(--stove-bg);
+  color: var(--stove-ink);
+  min-height: 100vh;
+}
+
+.navbar-stove {
+  background: #241a12;
+}
+
+.navbar-stove .navbar-brand,
+.navbar-stove .nav-link,
+.navbar-stove .navbar-text {
+  color: #f5ede2;
+}
+
+.navbar-stove .nav-link.active {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.repo-card {
+  border: 0;
+  box-shadow: 0 0.25rem 1rem rgba(43, 33, 24, 0.08);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.repo-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0.5rem 1.4rem rgba(43, 33, 24, 0.14);
+}
+
+.repo-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+}
+
+.stat-pill {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+}
+
+.page-narrow {
+  max-width: 46rem;
+  margin-inline: auto;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  background: var(--stove-accent);
+  color: #fff;
+  font-weight: 700;
+}

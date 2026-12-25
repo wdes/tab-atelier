@@ -1,0 +1,258 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { api, errorMessage, formatTime } from '../api'
+import type { ProviderDescriptor, SourceView } from '../types'
+
+const providers = ref<ProviderDescriptor[]>([])
+const sources = ref<SourceView[]>([])
+const loading = ref(true)
+const error = ref('')
+const notice = ref('')
+const busyId = ref('')
+const form = reactive({
+  provider: '',
+  label: '',
+  base_url: '',
+  username: '',
+  token: '',
+})
+
+const selectedProvider = computed(
+  () => providers.value.find((provider) => provider.id === form.provider) ?? null,
+)
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const [providerList, sourceList] = await Promise.all([api.providers(), api.sources()])
+    providers.value = providerList
+    sources.value = sourceList
+    if (!form.provider && providerList.length > 0) {
+      applyProviderDefaults(providerList[0].id)
+    }
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    loading.value = false
+  }
+}
+
+function applyProviderDefaults(providerId?: string): void {
+  if (providerId) {
+    form.provider = providerId
+  }
+  const provider = providers.value.find((item) => item.id === form.provider)
+  if (!provider) {
+    return
+  }
+  const isDefaultOrEmpty =
+    form.base_url.trim() === '' ||
+    providers.value.some((item) => item.default_base_url === form.base_url.trim())
+  if (isDefaultOrEmpty) {
+    form.base_url = provider.default_base_url
+  }
+}
+
+async function createSource(): Promise<void> {
+  error.value = ''
+  notice.value = ''
+  if (!selectedProvider.value) {
+    error.value = 'Choose a provider'
+    return
+  }
+  try {
+    const created = await api.createSource({
+      provider: form.provider,
+      label: form.label.trim(),
+      base_url: form.base_url.trim(),
+      username: form.username.trim(),
+      token: form.token,
+    })
+    form.label = ''
+    form.username = ''
+    form.token = ''
+    await load()
+    if (created.last_error) {
+      error.value = `Source saved, but the initial sync failed: ${created.last_error}`
+    } else {
+      notice.value = `Source "${created.label}" enrolled with ${created.repository_count} repositories.`
+    }
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  }
+}
+
+async function sync(source: SourceView): Promise<void> {
+  busyId.value = source.id
+  error.value = ''
+  notice.value = ''
+  let failure = ''
+  let message = ''
+  try {
+    const updated = await api.syncSource(source.id)
+    message = `Synced "${updated.label}" (${updated.repository_count} repositories).`
+  } catch (caught) {
+    failure = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+    await load()
+  }
+  if (failure) {
+    error.value = failure
+  } else {
+    notice.value = message
+  }
+}
+
+async function removeSource(source: SourceView): Promise<void> {
+  if (!window.confirm(`Remove source "${source.label}" and its discovered repositories?`)) {
+    return
+  }
+  busyId.value = source.id
+  error.value = ''
+  notice.value = ''
+  try {
+    await api.deleteSource(source.id)
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="mb-4">
+      <h1 class="h2 mb-1">Sources</h1>
+      <p class="text-muted mb-0">
+        Enroll API keys per provider host and account. Each source is one host/user pair.
+      </p>
+    </div>
+
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <div v-if="notice" class="alert alert-success">{{ notice }}</div>
+
+    <div class="card repo-card mb-4">
+      <div class="card-header bg-transparent fw-semibold">Add a source</div>
+      <div class="card-body">
+        <form class="row g-3" @submit.prevent="createSource">
+          <div class="col-md-4">
+            <label for="source-provider" class="form-label">Provider</label>
+            <select
+              id="source-provider"
+              v-model="form.provider"
+              class="form-select"
+              @change="applyProviderDefaults()"
+              required
+            >
+              <option v-for="provider in providers" :key="provider.id" :value="provider.id">
+                {{ provider.name }}
+              </option>
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label for="source-label" class="form-label">Label</label>
+            <input
+              id="source-label"
+              v-model="form.label"
+              class="form-control"
+              placeholder="Work GitHub"
+              required
+            />
+          </div>
+          <div class="col-md-4">
+            <label for="source-username" class="form-label">Account username</label>
+            <input
+              id="source-username"
+              v-model="form.username"
+              class="form-control"
+              placeholder="Optional display label or login"
+            />
+          </div>
+          <div class="col-md-6">
+            <label for="source-url" class="form-label">Host / base URL</label>
+            <input
+              id="source-url"
+              v-model="form.base_url"
+              class="form-control"
+              :placeholder="selectedProvider?.default_base_url ?? 'https://host'"
+              required
+            />
+          </div>
+          <div class="col-md-6">
+            <label for="source-token" class="form-label">
+              {{ selectedProvider?.token_label ?? 'API key' }}
+            </label>
+            <input
+              id="source-token"
+              v-model="form.token"
+              type="password"
+              class="form-control"
+              autocomplete="off"
+              required
+            />
+          </div>
+          <div class="col-12">
+            <button class="btn btn-warning" type="submit">Enroll source</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
+
+    <div v-else-if="sources.length === 0" class="card repo-card">
+      <div class="card-body text-center py-5 text-muted">
+        No sources enrolled yet. Add one above to discover repositories.
+      </div>
+    </div>
+
+    <div v-else class="row row-cols-1 row-cols-lg-2 g-3">
+      <div v-for="source in sources" :key="source.id" class="col">
+        <div class="card repo-card h-100">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+              <div>
+                <h2 class="h6 mb-0">{{ source.label }}</h2>
+                <span class="small text-muted">{{ source.base_url }}</span>
+              </div>
+              <span class="badge text-bg-dark">{{ source.provider_name }}</span>
+            </div>
+            <div class="small text-muted mb-2">
+              Account: {{ source.username || 'not specified' }} | Repositories: {{ source.repository_count }}
+            </div>
+            <div class="small text-muted mb-2">
+              Last sync: {{ formatTime(source.last_sync_at) }} | API key enrolled:
+              {{ source.token_set ? 'yes' : 'no' }}
+            </div>
+            <div v-if="source.last_error" class="alert alert-warning py-2 mb-0 small">
+              {{ source.last_error }}
+            </div>
+          </div>
+          <div class="card-footer bg-transparent d-flex gap-2">
+            <button
+              class="btn btn-sm btn-outline-secondary"
+              :disabled="busyId === source.id"
+              @click="sync(source)"
+            >
+              {{ busyId === source.id ? 'Syncing...' : 'Sync now' }}
+            </button>
+            <button
+              class="btn btn-sm btn-outline-danger"
+              :disabled="busyId === source.id"
+              @click="removeSource(source)"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

@@ -1,0 +1,250 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script setup lang="ts">
+import { reactive, onMounted, ref } from 'vue'
+import { api, errorMessage } from '../api'
+import type { ProjectView, RepositoryView } from '../types'
+
+const projects = ref<ProjectView[]>([])
+const repositories = ref<RepositoryView[]>([])
+const loading = ref(true)
+const error = ref('')
+const newName = ref('')
+const busyId = ref('')
+const editingId = ref<string | null>(null)
+const renameDraft = ref('')
+const assignDraft = reactive<Record<string, string>>({})
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const [projectList, repositoryList] = await Promise.all([
+      api.projects(),
+      api.repositories(),
+    ])
+    projects.value = projectList
+    repositories.value = repositoryList
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function createProject(): Promise<void> {
+  if (!newName.value.trim()) {
+    return
+  }
+  error.value = ''
+  try {
+    await api.createProject(newName.value.trim())
+    newName.value = ''
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  }
+}
+
+function startRename(project: ProjectView): void {
+  editingId.value = project.id
+  renameDraft.value = project.name
+}
+
+async function saveRename(project: ProjectView): Promise<void> {
+  if (!renameDraft.value.trim()) {
+    return
+  }
+  busyId.value = project.id
+  error.value = ''
+  try {
+    await api.renameProject(project.id, renameDraft.value.trim())
+    editingId.value = null
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function deleteProject(project: ProjectView): Promise<void> {
+  if (!window.confirm(`Delete project "${project.name}"? Repositories stay enrolled and unassigned.`)) {
+    return
+  }
+  busyId.value = project.id
+  error.value = ''
+  try {
+    await api.deleteProject(project.id)
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function assign(project: ProjectView): Promise<void> {
+  const repositoryId = assignDraft[project.id]
+  if (!repositoryId) {
+    return
+  }
+  busyId.value = project.id
+  error.value = ''
+  try {
+    await api.assignRepository(project.id, repositoryId)
+    assignDraft[project.id] = ''
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function unassign(project: ProjectView, repository: RepositoryView): Promise<void> {
+  busyId.value = repository.id
+  error.value = ''
+  try {
+    await api.unassignRepository(project.id, repository.id)
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+function assigned(project: ProjectView): RepositoryView[] {
+  return repositories.value.filter((repository) => repository.project_id === project.id)
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+      <div>
+        <h1 class="h2 mb-1">Projects</h1>
+        <p class="text-muted mb-0">Group repositories into projects for your home page.</p>
+      </div>
+    </div>
+
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+
+    <div class="card repo-card mb-4">
+      <div class="card-body">
+        <form class="row g-2 align-items-end" @submit.prevent="createProject">
+          <div class="col-sm">
+            <label for="project-name" class="form-label">New project name</label>
+            <input
+              id="project-name"
+              v-model="newName"
+              class="form-control"
+              placeholder="Website"
+              required
+            />
+          </div>
+          <div class="col-auto">
+            <button class="btn btn-warning" type="submit">Create project</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
+
+    <div v-else-if="projects.length === 0" class="card repo-card">
+      <div class="card-body text-center py-5 text-muted">
+        No projects yet. Create one above, then assign repositories to it.
+      </div>
+    </div>
+
+    <div v-else class="row row-cols-1 row-cols-lg-2 g-3">
+      <div v-for="project in projects" :key="project.id" class="col">
+        <div class="card repo-card h-100">
+          <div class="card-header bg-transparent d-flex align-items-center justify-content-between gap-2">
+            <template v-if="editingId === project.id">
+              <input
+                v-model="renameDraft"
+                class="form-control form-control-sm"
+                aria-label="Project name"
+                @keyup.enter="saveRename(project)"
+              />
+              <div class="d-flex gap-1">
+                <button class="btn btn-sm btn-warning" @click="saveRename(project)">Save</button>
+                <button class="btn btn-sm btn-outline-secondary" @click="editingId = null">
+                  Cancel
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <div>
+                <span class="fw-semibold">{{ project.name }}</span>
+                <span class="badge text-bg-light ms-2">{{ project.repository_count }}</span>
+              </div>
+              <div class="d-flex gap-1">
+                <button class="btn btn-sm btn-outline-secondary" @click="startRename(project)">
+                  Rename
+                </button>
+                <button
+                  class="btn btn-sm btn-outline-danger"
+                  :disabled="busyId === project.id"
+                  @click="deleteProject(project)"
+                >
+                  Delete
+                </button>
+              </div>
+            </template>
+          </div>
+          <div class="card-body">
+            <div v-if="assigned(project).length === 0" class="small text-muted mb-3">
+              No repositories in this project.
+            </div>
+            <ul v-else class="list-group list-group-flush mb-3">
+              <li
+                v-for="repository in assigned(project)"
+                :key="repository.id"
+                class="list-group-item px-0 d-flex align-items-center justify-content-between gap-2"
+              >
+                <div>
+                  <span class="repo-path">{{ repository.path }}</span>
+                  <span class="badge text-bg-dark ms-1">{{ repository.provider_name }}</span>
+                  <span v-if="!repository.setup" class="badge text-bg-secondary ms-1">
+                    Not set up
+                  </span>
+                </div>
+                <button
+                  class="btn btn-sm btn-outline-danger"
+                  :disabled="busyId === repository.id"
+                  @click="unassign(project, repository)"
+                >
+                  Remove
+                </button>
+              </li>
+            </ul>
+            <form class="d-flex gap-2" @submit.prevent="assign(project)">
+              <select
+                v-model="assignDraft[project.id]"
+                class="form-select form-select-sm"
+                aria-label="Repository to assign"
+              >
+                <option value="">Choose a repository...</option>
+                <option
+                  v-for="repository in repositories.filter((item) => item.project_id !== project.id)"
+                  :key="repository.id"
+                  :value="repository.id"
+                >
+                  {{ repository.path }} ({{ repository.provider_name }})
+                </option>
+              </select>
+              <button class="btn btn-sm btn-warning" type="submit" :disabled="!assignDraft[project.id]">
+                Add
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

@@ -1,9 +1,9 @@
 [workspace]
 members = [
-    "crates/tab-atelier-catalog", "crates/tab-atelier-decisions", "crates/catbus-agent", "crates/tab-atelier-briefs", "crates/tab-atelier-pace", "crates/tab-atelier-web", "crates/tab-atelier-api", "crates/tab-atelier-render", "crates/tab-atelier-proxy", "crates/tab-atelier-kiosk"]
-# tab-atelier-proxy and tab-atelier-kiosk are deliberately NOT default members: they are
-# servers shipped as separate .debs, and building the desktop should not build them.
-# `cargo build -p <server-crate>` when you want one.
+    "crates/tab-atelier-catalog", "crates/tab-atelier-decisions", "crates/catbus-agent", "crates/tab-atelier-briefs", "crates/tab-atelier-pace", "crates/tab-atelier-web", "crates/tab-atelier-api", "crates/tab-atelier-render", "crates/tab-atelier-proxy", "crates/tab-atelier-kiosk", "crates/source-stove"]
+# tab-atelier-proxy, tab-atelier-kiosk and source-stove are deliberately NOT default
+# members: they are standalone server binaries, and building the desktop should not
+# build them. `cargo build -p <server-crate>` when you want one.
 default-members = [".", "crates/catbus-agent", "crates/tab-atelier-briefs"]
 
 # The HTTP stack the servers share. `rocket_okapi` pins `rocket = 0.5.1` and

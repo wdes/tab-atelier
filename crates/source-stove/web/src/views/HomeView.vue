@@ -1,0 +1,199 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { api, errorMessage, formatTime } from '../api'
+import { navigate } from '../router'
+import type { Overview, RepositoryView } from '../types'
+
+const overview = ref<Overview | null>(null)
+const loading = ref(true)
+const error = ref('')
+const busyId = ref('')
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    overview.value = await api.overview()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function refreshCounts(repository: RepositoryView): Promise<void> {
+  busyId.value = repository.id
+  error.value = ''
+  try {
+    await api.refreshRepository(repository.id)
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function dismiss(repository: RepositoryView): Promise<void> {
+  busyId.value = repository.id
+  error.value = ''
+  try {
+    await api.dismissRepository(repository.id)
+    await load()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+function projectName(projectId: string | null): string {
+  if (!projectId || !overview.value) {
+    return ''
+  }
+  return overview.value.projects.find((project) => project.id === projectId)?.name ?? ''
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+      <div>
+        <h1 class="h2 mb-1">Home</h1>
+        <p class="text-muted mb-0">Repositories set up in Source Stove, grouped by project.</p>
+      </div>
+      <div class="d-flex gap-2">
+        <button class="btn btn-outline-secondary" @click="navigate('/repositories')">
+          Discover repositories
+        </button>
+        <button class="btn btn-warning" @click="navigate('/sources')">Add source</button>
+      </div>
+    </div>
+
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+
+    <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
+
+    <template v-else-if="overview">
+      <section v-if="overview.projects.length > 0" class="mb-4">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+          <h2 class="h5 mb-0">Projects</h2>
+          <button class="btn btn-sm btn-outline-secondary" @click="navigate('/projects')">
+            Manage projects
+          </button>
+        </div>
+        <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
+          <div v-for="project in overview.projects" :key="project.id" class="col">
+            <div class="card repo-card h-100">
+              <div class="card-body d-flex align-items-center justify-content-between">
+                <div>
+                  <div class="fw-semibold">{{ project.name }}</div>
+                  <div class="small text-muted">
+                    {{ project.repository_count }} set-up repositories
+                  </div>
+                </div>
+                <button class="btn btn-sm btn-outline-secondary" @click="navigate('/projects')">
+                  Open
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="overview.repositories.length > 0">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+          <h2 class="h5 mb-0">Repositories</h2>
+          <span class="badge text-bg-light">{{ overview.repositories.length }}</span>
+        </div>
+        <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
+          <div v-for="repository in overview.repositories" :key="repository.id" class="col">
+            <div class="card repo-card h-100">
+              <div class="card-body">
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                  <div>
+                    <h3 class="h6 mb-0">{{ repository.name }}</h3>
+                    <span class="repo-path text-muted">{{ repository.path }}</span>
+                  </div>
+                  <span class="badge text-bg-dark">{{ repository.provider_name }}</span>
+                </div>
+                <p v-if="repository.description" class="small text-muted mb-2">
+                  {{ repository.description }}
+                </p>
+                <div class="d-flex flex-wrap gap-1 mb-2">
+                  <span v-if="repository.source_label" class="badge text-bg-light">
+                    {{ repository.source_label }}
+                  </span>
+                  <span v-if="repository.project_id" class="badge text-bg-info">
+                    {{ projectName(repository.project_id) }}
+                  </span>
+                </div>
+                <div v-if="repository.setup" class="d-flex flex-wrap gap-2 mb-2">
+                  <template v-if="repository.counts.issues !== null">
+                    <span class="badge stat-pill">Issues: {{ repository.counts.issues }}</span>
+                    <span class="badge stat-pill">Open PRs: {{ repository.counts.open_prs }}</span>
+                  </template>
+                  <span v-else-if="!repository.counts.error" class="small text-muted">
+                    Counts not loaded yet
+                  </span>
+                  <span v-if="repository.counts.error" class="small text-danger">
+                    {{ repository.counts.error }}
+                  </span>
+                </div>
+                <div class="small text-muted mt-2">
+                  Counts refreshed: {{ formatTime(repository.counts.refreshed_at) }}
+                </div>
+              </div>
+              <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
+                <a
+                  class="btn btn-sm btn-outline-dark"
+                  :href="repository.web_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open
+                </a>
+                <button
+                  class="btn btn-sm btn-outline-secondary"
+                  :disabled="busyId === repository.id"
+                  @click="refreshCounts(repository)"
+                >
+                  Refresh counts
+                </button>
+                <button
+                  class="btn btn-sm btn-outline-danger"
+                  :disabled="busyId === repository.id"
+                  @click="dismiss(repository)"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div
+        v-if="overview.projects.length === 0 && overview.repositories.length === 0"
+        class="card repo-card"
+      >
+        <div class="card-body text-center py-5">
+          <h2 class="h4">No projects or repositories yet</h2>
+          <p class="text-muted mb-3">
+            Enroll an API key in Sources, then set up repositories from the Discover page. Nothing
+            is listed here until you set a repository up.
+          </p>
+          <div class="d-flex justify-content-center gap-2">
+            <button class="btn btn-warning" @click="navigate('/sources')">Add a source</button>
+            <button class="btn btn-outline-secondary" @click="navigate('/projects')">
+              Create a project
+            </button>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>

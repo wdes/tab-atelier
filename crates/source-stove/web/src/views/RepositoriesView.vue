@@ -1,0 +1,183 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api, errorMessage } from '../api'
+import { navigate } from '../router'
+import type { RepositoryView } from '../types'
+
+const repositories = ref<RepositoryView[]>([])
+const loading = ref(true)
+const error = ref('')
+const search = ref('')
+const busyId = ref('')
+
+const filtered = computed(() => {
+  const needle = search.value.trim().toLowerCase()
+  if (!needle) {
+    return repositories.value
+  }
+  return repositories.value.filter(
+    (repository) =>
+      repository.path.toLowerCase().includes(needle) ||
+      repository.name.toLowerCase().includes(needle) ||
+      repository.provider_name.toLowerCase().includes(needle),
+  )
+})
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    repositories.value = await api.repositories()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    loading.value = false
+  }
+}
+
+function replaceRepository(updated: RepositoryView): void {
+  const index = repositories.value.findIndex((repository) => repository.id === updated.id)
+  if (index >= 0) {
+    repositories.value[index] = updated
+  }
+}
+
+async function setup(repository: RepositoryView): Promise<void> {
+  busyId.value = repository.id
+  error.value = ''
+  try {
+    replaceRepository(await api.setupRepository(repository.id))
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function refreshCounts(repository: RepositoryView): Promise<void> {
+  busyId.value = repository.id
+  error.value = ''
+  try {
+    replaceRepository(await api.refreshRepository(repository.id))
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function dismiss(repository: RepositoryView): Promise<void> {
+  busyId.value = repository.id
+  error.value = ''
+  try {
+    await api.dismissRepository(repository.id)
+    repositories.value = repositories.value.filter((item) => item.id !== repository.id)
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+      <div>
+        <h1 class="h2 mb-1">Discover repositories</h1>
+        <p class="text-muted mb-0">
+          Repositories discovered from your sources. Set up the ones you want on the home page.
+        </p>
+      </div>
+      <button class="btn btn-outline-secondary" @click="navigate('/sources')">Manage sources</button>
+    </div>
+
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+
+    <div class="mb-3">
+      <input
+        v-model="search"
+        class="form-control"
+        placeholder="Filter by name, path or provider"
+        aria-label="Filter repositories"
+      />
+    </div>
+
+    <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
+
+    <div v-else-if="filtered.length === 0" class="card repo-card">
+      <div class="card-body text-center py-5 text-muted">
+        <template v-if="repositories.length === 0">
+          No repositories discovered yet. Add a source and sync it first.
+        </template>
+        <template v-else>No repository matches this filter.</template>
+      </div>
+    </div>
+
+    <div v-else class="row row-cols-1 row-cols-md-2 g-3">
+      <div v-for="repository in filtered" :key="repository.id" class="col">
+        <div class="card repo-card h-100">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+              <div>
+                <h2 class="h6 mb-0">{{ repository.name }}</h2>
+                <span class="repo-path text-muted">{{ repository.path }}</span>
+              </div>
+              <div class="d-flex gap-1">
+                <span class="badge text-bg-dark">{{ repository.provider_name }}</span>
+                <span v-if="repository.setup" class="badge text-bg-success">Set up</span>
+                <span v-else class="badge text-bg-secondary">Not set up</span>
+              </div>
+            </div>
+            <p v-if="repository.description" class="small text-muted mb-2">
+              {{ repository.description }}
+            </p>
+            <div v-if="repository.setup && repository.counts.issues !== null" class="d-flex gap-2">
+              <span class="badge stat-pill">Issues: {{ repository.counts.issues }}</span>
+              <span class="badge stat-pill">Open PRs: {{ repository.counts.open_prs }}</span>
+            </div>
+            <div v-if="repository.counts.error" class="small text-danger mt-2">
+              {{ repository.counts.error }}
+            </div>
+          </div>
+          <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
+            <a
+              class="btn btn-sm btn-outline-dark"
+              :href="repository.web_url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open
+            </a>
+            <button
+              v-if="!repository.setup"
+              class="btn btn-sm btn-warning"
+              :disabled="busyId === repository.id"
+              @click="setup(repository)"
+            >
+              Set up
+            </button>
+            <button
+              v-if="repository.setup"
+              class="btn btn-sm btn-outline-secondary"
+              :disabled="busyId === repository.id"
+              @click="refreshCounts(repository)"
+            >
+              Refresh counts
+            </button>
+            <button
+              class="btn btn-sm btn-outline-danger"
+              :disabled="busyId === repository.id"
+              @click="dismiss(repository)"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

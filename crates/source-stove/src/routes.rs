@@ -1,0 +1,868 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! HTTP API and single-page-app asset routes.
+
+#![allow(clippy::needless_pass_by_value, clippy::significant_drop_tightening)]
+
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+
+use rocket::serde::Deserialize;
+use rocket::serde::json::Json;
+use rocket::{State, delete, get, options, patch, post, put};
+use serde::Serialize;
+use tab_atelier_api::{Reply, json_of};
+
+use crate::auth::{clear_session_cookie, session_cookie};
+use crate::data::{ImapAccount, ImapAccountView, Project, ProjectView, RepositoryView, Source};
+use crate::imap::validate_security;
+use crate::providers::ProviderDescriptor;
+use crate::server::{AppState, AuthUser, api_error};
+use crate::service;
+use crate::util::now_unix;
+
+type Held<'r> = &'r State<Arc<AppState>>;
+
+fn state_of(state: Held<'_>) -> Arc<AppState> {
+    Arc::clone(state.inner())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    username: String,
+    password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateSource {
+    provider: String,
+    label: String,
+    base_url: String,
+    #[serde(default)]
+    username: String,
+    token: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateSource {
+    provider: Option<String>,
+    label: Option<String>,
+    base_url: Option<String>,
+    username: Option<String>,
+    token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectName {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateImap {
+    label: String,
+    host: String,
+    port: u16,
+    #[serde(default = "default_imap_security")]
+    security: String,
+    username: String,
+    password: String,
+}
+
+fn default_imap_security() -> String {
+    "tls".to_owned()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FolderSelection {
+    #[serde(default)]
+    selected: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct Overview {
+    projects: Vec<ProjectView>,
+    repositories: Vec<RepositoryView>,
+}
+
+#[derive(Debug, Serialize)]
+struct MeResponse {
+    username: String,
+}
+
+async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| format!("background task failed: {error}"))
+}
+
+fn validate_project_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > 120 {
+        return Err("project name must be between 1 and 120 characters".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn reply<T: Serialize>(status: u16, value: &T) -> Reply {
+    json_of(status, value)
+}
+
+// ---------------------------------------------------------------------------
+// Authentication
+// ---------------------------------------------------------------------------
+
+#[post("/api/auth/login", data = "<body>")]
+pub fn login(body: Json<LoginRequest>, state: Held<'_>) -> Reply {
+    let request = body.into_inner();
+    let state = state_of(state);
+    let store = match state.accounts() {
+        Ok(store) => store,
+        Err(error) => {
+            log::error!("source-stove: load accounts: {error}");
+            return api_error(500, "the server could not read its accounts");
+        }
+    };
+    let Some(user) = store.verify(&request.username, &request.password) else {
+        return api_error(401, "invalid username or password");
+    };
+    match state.sessions.issue(&user.username, &user.session_version) {
+        Ok(token) => reply(
+            200,
+            &MeResponse {
+                username: user.username.clone(),
+            },
+        )
+        .with_header("set-cookie", session_cookie(&token)),
+        Err(error) => {
+            log::error!("source-stove: issue session: {error}");
+            api_error(500, "could not create a session")
+        }
+    }
+}
+
+#[post("/api/auth/logout")]
+pub fn logout() -> Reply {
+    Reply::empty(204).with_header("set-cookie", clear_session_cookie())
+}
+
+#[get("/api/auth/me")]
+pub fn me(user: AuthUser) -> Reply {
+    reply(
+        200,
+        &MeResponse {
+            username: user.username,
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Providers
+// ---------------------------------------------------------------------------
+
+#[get("/api/providers")]
+pub fn providers(_user: AuthUser, state: Held<'_>) -> Reply {
+    let descriptors: Vec<ProviderDescriptor> = state_of(state).providers.descriptors();
+    reply(200, &descriptors)
+}
+
+// ---------------------------------------------------------------------------
+// Home / repositories
+// ---------------------------------------------------------------------------
+
+#[get("/api/overview")]
+pub fn overview(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let data = state.lock_data();
+    let overview = data.user(&user.username).map_or_else(
+        || Overview {
+            projects: Vec::new(),
+            repositories: Vec::new(),
+        },
+        |user_data| Overview {
+            projects: user_data
+                .projects
+                .iter()
+                .map(|project| service::project_view(user_data, project))
+                .collect(),
+            repositories: user_data
+                .repositories
+                .iter()
+                .filter(|repository| {
+                    repository.setup && !repository.dismissed && repository.available && !repository.archived
+                })
+                .map(|repository| service::repository_view(&state, user_data, repository))
+                .collect(),
+        },
+    );
+    reply(200, &overview)
+}
+
+#[get("/api/repositories")]
+pub fn repositories(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let data = state.lock_data();
+    let mut views = data.user(&user.username).map_or_else(Vec::new, |user_data| {
+        user_data
+            .repositories
+            .iter()
+            .filter(|repository| repository.available && !repository.archived && !repository.dismissed)
+            .map(|repository| service::repository_view(&state, user_data, repository))
+            .collect::<Vec<_>>()
+    });
+    views.sort_by_key(|view| view.path.to_lowercase());
+    reply(200, &views)
+}
+
+#[get("/api/repositories/dismissed")]
+pub fn dismissed_repositories(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let data = state.lock_data();
+    let mut views = data.user(&user.username).map_or_else(Vec::new, |user_data| {
+        user_data
+            .repositories
+            .iter()
+            .filter(|repository| repository.dismissed && repository.available && !repository.archived)
+            .map(|repository| service::repository_view(&state, user_data, repository))
+            .collect::<Vec<_>>()
+    });
+    views.sort_by_key(|view| view.path.to_lowercase());
+    reply(200, &views)
+}
+
+#[post("/api/repositories/<id>/setup")]
+pub async fn setup_repository(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    {
+        let mut data = state.lock_data();
+        let user_data = data.user_mut(&user.username);
+        let Some(repository) = user_data.repositories.iter_mut().find(|repository| repository.id == id) else {
+            return api_error(404, "repository not found");
+        };
+        if !repository.available || repository.archived {
+            return api_error(400, "this repository is not available");
+        }
+        repository.setup = true;
+        if let Err(error) = data.save() {
+            return api_error(500, &error);
+        }
+    }
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || service::refresh_counts(&task_state, &username, &repository_id)).await {
+        Ok(Ok(view)) => reply(200, &view),
+        Ok(Err(error)) | Err(error) => api_error(500, &error),
+    }
+}
+
+#[post("/api/repositories/<id>/dismiss")]
+pub fn dismiss_repository(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    set_dismissed(id, &user, state, true)
+}
+
+#[post("/api/repositories/<id>/restore")]
+pub fn restore_repository(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    set_dismissed(id, &user, state, false)
+}
+
+fn set_dismissed(id: &str, user: &AuthUser, state: Held<'_>, dismissed: bool) -> Reply {
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    let Some(repository) = user_data.repositories.iter_mut().find(|repository| repository.id == id) else {
+        return api_error(404, "repository not found");
+    };
+    repository.dismissed = dismissed;
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(404, "repository not found");
+    };
+    let Some(repository) = user_data.repositories.iter().find(|repository| repository.id == id) else {
+        return api_error(404, "repository not found");
+    };
+    reply(200, &service::repository_view(&state, user_data, repository))
+}
+
+#[post("/api/repositories/<id>/refresh")]
+pub async fn refresh_repository(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || service::refresh_counts(&task_state, &username, &repository_id)).await {
+        Ok(Ok(view)) => reply(200, &view),
+        Ok(Err(error)) => api_error(404, &error),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+
+#[get("/api/projects")]
+pub fn list_projects(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let data = state.lock_data();
+    let views = data.user(&user.username).map_or_else(Vec::new, |user_data| {
+        user_data
+            .projects
+            .iter()
+            .map(|project| service::project_view(user_data, project))
+            .collect::<Vec<_>>()
+    });
+    reply(200, &views)
+}
+
+#[post("/api/projects", data = "<body>")]
+pub fn create_project(body: Json<ProjectName>, user: AuthUser, state: Held<'_>) -> Reply {
+    let name = match validate_project_name(&body.name) {
+        Ok(name) => name,
+        Err(error) => return api_error(400, &error),
+    };
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    if user_data
+        .projects
+        .iter()
+        .any(|project| project.name.eq_ignore_ascii_case(&name))
+    {
+        return api_error(409, "a project with that name already exists");
+    }
+    let project = Project {
+        id: uuid::Uuid::new_v4().to_string(),
+        name,
+        created_at: now_unix(),
+    };
+    user_data.projects.push(project.clone());
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(500, "user data disappeared");
+    };
+    reply(201, &service::project_view(user_data, &project))
+}
+
+#[patch("/api/projects/<id>", data = "<body>")]
+pub fn rename_project(id: &str, body: Json<ProjectName>, user: AuthUser, state: Held<'_>) -> Reply {
+    let name = match validate_project_name(&body.name) {
+        Ok(name) => name,
+        Err(error) => return api_error(400, &error),
+    };
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    if user_data
+        .projects
+        .iter()
+        .any(|project| project.id != id && project.name.eq_ignore_ascii_case(&name))
+    {
+        return api_error(409, "a project with that name already exists");
+    }
+    let Some(project) = user_data.projects.iter_mut().find(|project| project.id == id) else {
+        return api_error(404, "project not found");
+    };
+    project.name = name;
+    let updated = project.clone();
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(500, "user data disappeared");
+    };
+    reply(200, &service::project_view(user_data, &updated))
+}
+
+#[delete("/api/projects/<id>")]
+pub fn delete_project(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    let before = user_data.projects.len();
+    user_data.projects.retain(|project| project.id != id);
+    if user_data.projects.len() == before {
+        return api_error(404, "project not found");
+    }
+    for repository in &mut user_data.repositories {
+        if repository.project_id.as_deref() == Some(id) {
+            repository.project_id = None;
+        }
+    }
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    Reply::empty(204)
+}
+
+#[post("/api/projects/<project_id>/repositories/<repository_id>")]
+pub fn assign_repository(project_id: &str, repository_id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    if !user_data.projects.iter().any(|project| project.id == project_id) {
+        return api_error(404, "project not found");
+    }
+    let Some(repository) = user_data
+        .repositories
+        .iter_mut()
+        .find(|repository| repository.id == repository_id)
+    else {
+        return api_error(404, "repository not found");
+    };
+    if !repository.available || repository.archived || repository.dismissed {
+        return api_error(400, "this repository cannot be assigned");
+    }
+    repository.project_id = Some(project_id.to_owned());
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(500, "user data disappeared");
+    };
+    let Some(repository) = user_data
+        .repositories
+        .iter()
+        .find(|repository| repository.id == repository_id)
+    else {
+        return api_error(404, "repository not found");
+    };
+    reply(200, &service::repository_view(&state, user_data, repository))
+}
+
+#[delete("/api/projects/<project_id>/repositories/<repository_id>")]
+pub fn unassign_repository(project_id: &str, repository_id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    let Some(repository) = user_data
+        .repositories
+        .iter_mut()
+        .find(|repository| repository.id == repository_id)
+    else {
+        return api_error(404, "repository not found");
+    };
+    if repository.project_id.as_deref() == Some(project_id) {
+        repository.project_id = None;
+    }
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(500, "user data disappeared");
+    };
+    let Some(repository) = user_data
+        .repositories
+        .iter()
+        .find(|repository| repository.id == repository_id)
+    else {
+        return api_error(404, "repository not found");
+    };
+    reply(200, &service::repository_view(&state, user_data, repository))
+}
+
+// ---------------------------------------------------------------------------
+// Sources
+// ---------------------------------------------------------------------------
+
+#[get("/api/sources")]
+pub fn list_sources(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let data = state.lock_data();
+    let mut views = data.user(&user.username).map_or_else(Vec::new, |user_data| {
+        user_data
+            .sources
+            .iter()
+            .map(|source| service::source_view(&state, user_data, source))
+            .collect::<Vec<_>>()
+    });
+    views.sort_by_key(|view| view.label.to_lowercase());
+    reply(200, &views)
+}
+
+#[post("/api/sources", data = "<body>")]
+pub async fn create_source(body: Json<CreateSource>, user: AuthUser, state: Held<'_>) -> Reply {
+    let request = body.into_inner();
+    let state = state_of(state);
+    let Some(provider) = state.providers.get(&request.provider) else {
+        return api_error(400, "unknown provider");
+    };
+    let source = Source {
+        id: uuid::Uuid::new_v4().to_string(),
+        provider: request.provider,
+        label: request.label.trim().to_owned(),
+        base_url: request.base_url.trim().trim_end_matches('/').to_owned(),
+        username: request.username.trim().to_owned(),
+        token: request.token.trim().to_owned(),
+        created_at: now_unix(),
+        last_sync_at: None,
+        last_error: None,
+    };
+    if source.label.is_empty() {
+        return api_error(400, "source label is required");
+    }
+    if let Err(error) = provider.validate_source(&source) {
+        return api_error(400, &error);
+    }
+    {
+        let mut data = state.lock_data();
+        data.user_mut(&user.username).sources.push(source.clone());
+        if let Err(error) = data.save() {
+            return api_error(500, &error);
+        }
+    }
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let source_id = source.id.clone();
+    if let Err(error) = blocking(move || service::sync_source(&task_state, &username, &source_id)).await {
+        log::warn!("source-stove: initial source sync failed: {error}");
+    }
+    let data = state.lock_data();
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(500, "user data disappeared");
+    };
+    let Some(stored) = user_data.sources.iter().find(|stored| stored.id == source.id) else {
+        return api_error(500, "source disappeared");
+    };
+    reply(201, &service::source_view(&state, user_data, stored))
+}
+
+#[patch("/api/sources/<id>", data = "<body>")]
+pub async fn update_source(id: &str, body: Json<UpdateSource>, user: AuthUser, state: Held<'_>) -> Reply {
+    let request = body.into_inner();
+    let state = state_of(state);
+    let needs_sync = {
+        let mut data = state.lock_data();
+        let user_data = data.user_mut(&user.username);
+        let Some(index) = user_data.sources.iter().position(|source| source.id == id) else {
+            return api_error(404, "source not found");
+        };
+        let mut updated = user_data.sources[index].clone();
+        let previous_provider = updated.provider.clone();
+        let previous_base = updated.base_url.clone();
+        let previous_token = updated.token.clone();
+        if let Some(provider) = request.provider {
+            updated.provider = provider;
+        }
+        if let Some(label) = request.label {
+            let label = label.trim().to_owned();
+            if label.is_empty() {
+                return api_error(400, "source label is required");
+            }
+            updated.label = label;
+        }
+        if let Some(base_url) = request.base_url {
+            base_url.trim().trim_end_matches('/').clone_into(&mut updated.base_url);
+        }
+        if let Some(username) = request.username {
+            username.trim().clone_into(&mut updated.username);
+        }
+        if let Some(token) = request.token
+            && !token.trim().is_empty()
+        {
+            token.trim().clone_into(&mut updated.token);
+        }
+        let Some(provider) = state.providers.get(&updated.provider) else {
+            return api_error(400, "unknown provider");
+        };
+        if let Err(error) = provider.validate_source(&updated) {
+            return api_error(400, &error);
+        }
+        let needs_sync = updated.provider != previous_provider
+            || updated.base_url != previous_base
+            || updated.token != previous_token;
+        user_data.sources[index] = updated;
+        if let Err(error) = data.save() {
+            return api_error(500, &error);
+        }
+        needs_sync
+    };
+    if needs_sync {
+        let task_state = Arc::clone(&state);
+        let username = user.username.clone();
+        let source_id = id.to_owned();
+        if let Err(error) = blocking(move || service::sync_source(&task_state, &username, &source_id)).await {
+            log::warn!("source-stove: source sync failed: {error}");
+        }
+    }
+    let data = state.lock_data();
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(404, "source not found");
+    };
+    let Some(stored) = user_data.sources.iter().find(|source| source.id == id) else {
+        return api_error(404, "source not found");
+    };
+    reply(200, &service::source_view(&state, user_data, stored))
+}
+
+#[delete("/api/sources/<id>")]
+pub fn delete_source(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    let before = user_data.sources.len();
+    user_data.sources.retain(|source| source.id != id);
+    if user_data.sources.len() == before {
+        return api_error(404, "source not found");
+    }
+    user_data.repositories.retain(|repository| repository.source_id != id);
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    Reply::empty(204)
+}
+
+#[post("/api/sources/<id>/sync")]
+pub async fn sync_source(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let source_id = id.to_owned();
+    match blocking(move || service::sync_source(&task_state, &username, &source_id)).await {
+        Ok(Ok(())) => {
+            let data = state.lock_data();
+            let Some(user_data) = data.user(&user.username) else {
+                return api_error(404, "source not found");
+            };
+            let Some(stored) = user_data.sources.iter().find(|source| source.id == id) else {
+                return api_error(404, "source not found");
+            };
+            reply(200, &service::source_view(&state, user_data, stored))
+        }
+        Ok(Err(error)) => api_error(502, &error),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// IMAP accounts and folders
+// ---------------------------------------------------------------------------
+
+#[get("/api/imap")]
+pub fn list_imap(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let data = state.lock_data();
+    let views = data.user(&user.username).map_or_else(Vec::new, |user_data| {
+        user_data
+            .imap_accounts
+            .iter()
+            .map(ImapAccountView::new)
+            .collect::<Vec<_>>()
+    });
+    reply(200, &views)
+}
+
+#[post("/api/imap", data = "<body>")]
+pub async fn create_imap(body: Json<CreateImap>, user: AuthUser, state: Held<'_>) -> Reply {
+    let request = body.into_inner();
+    if request.label.trim().is_empty() {
+        return api_error(400, "account label is required");
+    }
+    if request.host.trim().is_empty() {
+        return api_error(400, "IMAP host is required");
+    }
+    if request.port == 0 {
+        return api_error(400, "IMAP port must be between 1 and 65535");
+    }
+    if request.username.trim().is_empty() || request.password.is_empty() {
+        return api_error(400, "IMAP username and password are required");
+    }
+    if let Err(error) = validate_security(&request.security) {
+        return api_error(400, &error);
+    }
+    let account = ImapAccount {
+        id: uuid::Uuid::new_v4().to_string(),
+        label: request.label.trim().to_owned(),
+        host: request.host.trim().to_owned(),
+        port: request.port,
+        security: request.security,
+        username: request.username.trim().to_owned(),
+        password: request.password,
+        folders: Vec::new(),
+        created_at: now_unix(),
+        last_polled_at: None,
+        last_error: None,
+    };
+    let state = state_of(state);
+    {
+        let mut data = state.lock_data();
+        data.user_mut(&user.username).imap_accounts.push(account.clone());
+        if let Err(error) = data.save() {
+            return api_error(500, &error);
+        }
+    }
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let account_id = account.id.clone();
+    if let Err(error) = blocking(move || service::refresh_imap_folders(&task_state, &username, &account_id)).await {
+        log::warn!("source-stove: initial IMAP folder listing: {error}");
+    }
+    let data = state.lock_data();
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(500, "user data disappeared");
+    };
+    let Some(stored) = user_data.imap_accounts.iter().find(|stored| stored.id == account.id) else {
+        return api_error(500, "IMAP account disappeared");
+    };
+    reply(201, &ImapAccountView::new(stored))
+}
+
+#[get("/api/imap/<id>/folders")]
+pub async fn refresh_imap_folders(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let account_id = id.to_owned();
+    match blocking(move || service::refresh_imap_folders(&task_state, &username, &account_id)).await {
+        Ok(Ok(view)) => reply(200, &view),
+        Ok(Err(error)) => api_error(502, &error),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[put("/api/imap/<id>/folders", data = "<body>")]
+pub async fn save_imap_folders(id: &str, body: Json<FolderSelection>, user: AuthUser, state: Held<'_>) -> Reply {
+    let request = body.into_inner();
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let account_id = id.to_owned();
+    let selected = request.selected;
+    match blocking(move || service::set_imap_folders(&task_state, &username, &account_id, &selected)).await {
+        Ok(Ok(view)) => reply(200, &view),
+        Ok(Err(error)) => api_error(400, &error),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[delete("/api/imap/<id>")]
+pub fn delete_imap(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    let before = user_data.imap_accounts.len();
+    user_data.imap_accounts.retain(|account| account.id != id);
+    if user_data.imap_accounts.len() == before {
+        return api_error(404, "IMAP account not found");
+    }
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    Reply::empty(204)
+}
+
+// ---------------------------------------------------------------------------
+// Static UI and SPA fallback
+// ---------------------------------------------------------------------------
+
+fn serve_index(state: &AppState) -> Reply {
+    let Some((content_type, bytes)) = tab_atelier_web::assets::read(&state.web_root, "index.html") else {
+        return api_error(
+            404,
+            "web UI not installed; build the Vite front end into assets/index.html",
+        );
+    };
+    Reply::bytes(200, bytes)
+        .with_header("content-type", content_type.to_owned())
+        .with_header("cache-control", "no-cache".to_owned())
+        .with_header("x-content-type-options", "nosniff".to_owned())
+        .with_header("x-frame-options", "DENY".to_owned())
+        .with_header("referrer-policy", "no-referrer".to_owned())
+}
+
+#[get("/")]
+pub fn index(state: Held<'_>) -> Reply {
+    serve_index(&state_of(state))
+}
+
+#[get("/<path..>")]
+pub fn assets(path: PathBuf, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let rel = path.to_string_lossy();
+    if rel == "api" || rel.starts_with("api/") {
+        return api_error(404, "no route matches this path");
+    }
+    if let Some((content_type, bytes)) = tab_atelier_web::assets::read(&state.web_root, &rel) {
+        let cache = if FsPath::new(&*rel)
+            .extension()
+            .is_some_and(|extension| extension == "html")
+        {
+            "no-cache"
+        } else if rel.starts_with("vite/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
+        return Reply::bytes(200, bytes)
+            .with_header("content-type", content_type.to_owned())
+            .with_header("cache-control", cache.to_owned())
+            .with_header("x-content-type-options", "nosniff".to_owned())
+            .with_header("x-frame-options", "DENY".to_owned())
+            .with_header("referrer-policy", "no-referrer".to_owned());
+    }
+    if FsPath::new(&*rel).extension().is_some() {
+        return api_error(404, "asset not found");
+    }
+    serve_index(&state)
+}
+
+#[options("/<_path..>")]
+pub fn preflight(_path: PathBuf) -> Reply {
+    let mut reply = Reply::empty(204);
+    for (name, value) in [
+        ("access-control-allow-origin", "*".to_owned()),
+        (
+            "access-control-allow-methods",
+            "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
+        ),
+        ("access-control-allow-headers", "content-type,authorization".to_owned()),
+        ("access-control-max-age", "600".to_owned()),
+    ] {
+        reply = reply.with_header(name, value);
+    }
+    reply
+}
+
+/// Every route mounted by the server.
+#[must_use]
+pub fn all() -> Vec<rocket::Route> {
+    rocket::routes![
+        login,
+        logout,
+        me,
+        providers,
+        overview,
+        repositories,
+        dismissed_repositories,
+        setup_repository,
+        dismiss_repository,
+        restore_repository,
+        refresh_repository,
+        list_projects,
+        create_project,
+        rename_project,
+        delete_project,
+        assign_repository,
+        unassign_repository,
+        list_sources,
+        create_source,
+        update_source,
+        delete_source,
+        sync_source,
+        list_imap,
+        create_imap,
+        refresh_imap_folders,
+        save_imap_folders,
+        delete_imap,
+        index,
+        assets,
+        preflight,
+    ]
+}

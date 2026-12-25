@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Pluggable source-provider abstraction.
+//!
+//! Every provider implements [`Provider`] and is registered in
+//! [`ProviderRegistry`]. Sources store a provider slug rather than an enum, so
+//! adding a provider means adding one module and one registration line - no
+//! route, data-model or UI change.
+
+mod gitea;
+mod github;
+mod gitlab;
+mod http;
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use url::Url;
+
+use crate::data::{Repository, Source};
+
+use self::gitea::GiteaProvider;
+use self::github::GitHubProvider;
+use self::gitlab::GitLabProvider;
+
+/// A provider error suitable for storing on a source or returning to the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderError(pub String);
+
+impl std::fmt::Display for ProviderError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ProviderError {}
+
+/// A repository as reported by a provider's API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRepository {
+    pub external_id: String,
+    pub path: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub web_url: String,
+    pub default_branch: Option<String>,
+    pub archived: bool,
+}
+
+/// Issue and open pull/merge request totals for one repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCounts {
+    pub issues: u64,
+    pub open_prs: u64,
+}
+
+/// Human-readable provider metadata for the UI's "add source" form.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ProviderDescriptor {
+    pub id: String,
+    pub name: String,
+    pub default_base_url: String,
+    pub token_label: String,
+    pub supports_email: bool,
+}
+
+/// Lower-cased email headers with folded lines unfolded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailHeaders {
+    values: BTreeMap<String, String>,
+}
+
+impl EmailHeaders {
+    /// Parse a raw header block. Header names are lower-cased and folded
+    /// continuation lines are joined with a single space.
+    #[must_use]
+    pub fn parse(raw: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(raw).replace("\r\n", "\n").replace('\r', "\n");
+        let mut values: BTreeMap<String, String> = BTreeMap::new();
+        let mut current: Option<String> = None;
+        for line in text.lines() {
+            if line.starts_with(' ') || line.starts_with('\t') {
+                if let Some(name) = &current
+                    && let Some(value) = values.get_mut(name)
+                {
+                    let continuation = line.trim();
+                    if !value.is_empty() && !continuation.is_empty() {
+                        value.push(' ');
+                    }
+                    value.push_str(continuation);
+                }
+                continue;
+            }
+            if line.trim().is_empty() {
+                current = None;
+                continue;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                let key = name.trim().to_ascii_lowercase();
+                values.entry(key.clone()).or_insert_with(|| value.trim().to_owned());
+                current = Some(key);
+            } else {
+                current = None;
+            }
+        }
+        Self { values }
+    }
+
+    /// Build headers from already-separated pairs. Intended for tests and
+    /// synthetic events.
+    #[must_use]
+    pub fn from_pairs(pairs: &[(&str, &str)]) -> Self {
+        let values = pairs
+            .iter()
+            .map(|(name, value)| (name.to_ascii_lowercase(), (*value).to_owned()))
+            .collect();
+        Self { values }
+    }
+
+    /// Case-insensitive header lookup.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.values.get(&name.to_ascii_lowercase()).map(String::as_str)
+    }
+
+    /// Iterate over the parsed headers.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.values.iter().map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+}
+
+/// A repository event recognised in an email by a provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EmailSignal {
+    pub provider: String,
+    pub repo_path: String,
+    pub event_type: Option<String>,
+}
+
+/// One source provider layer.
+pub trait Provider: Send + Sync {
+    /// The stable slug stored in `Source.provider`.
+    fn descriptor(&self) -> ProviderDescriptor;
+
+    /// Validate provider-specific source settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns a readable validation error.
+    fn validate_source(&self, source: &Source) -> Result<(), String> {
+        validate_base_url(&source.base_url)?;
+        if source.token.trim().is_empty() {
+            return Err("an API key is required".to_owned());
+        }
+        Ok(())
+    }
+
+    /// List every repository visible to the source's credential.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    fn list_repositories(&self, source: &Source) -> Result<Vec<RemoteRepository>, ProviderError>;
+
+    /// Fetch current open issue and open PR/MR counts for one repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    fn fetch_counts(&self, source: &Source, repository: &Repository) -> Result<ProviderCounts, ProviderError>;
+
+    /// Match repository activity headers for this provider.
+    fn match_email(&self, _headers: &EmailHeaders) -> Option<EmailSignal> {
+        None
+    }
+}
+
+/// Registry of all available provider layers.
+pub struct ProviderRegistry {
+    providers: Vec<Box<dyn Provider>>,
+    descriptors: BTreeMap<String, ProviderDescriptor>,
+}
+
+impl ProviderRegistry {
+    /// Build the registry with the built-in providers.
+    #[must_use]
+    pub fn builtin() -> Self {
+        let mut registry = Self {
+            providers: Vec::new(),
+            descriptors: BTreeMap::new(),
+        };
+        registry.register(Box::new(GitHubProvider::new()));
+        registry.register(Box::new(GitLabProvider::new()));
+        registry.register(Box::new(GiteaProvider::new()));
+        registry
+    }
+
+    /// Add one provider layer. Registering the same slug twice replaces the
+    /// old descriptor but keeps lookup deterministic.
+    pub fn register(&mut self, provider: Box<dyn Provider>) {
+        let descriptor = provider.descriptor();
+        self.descriptors.insert(descriptor.id.clone(), descriptor);
+        self.providers.push(provider);
+    }
+
+    /// Look up a provider by slug.
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&dyn Provider> {
+        self.providers
+            .iter()
+            .find(|provider| provider.descriptor().id == id)
+            .map(Box::as_ref)
+    }
+
+    /// Display metadata for every registered provider, sorted by name.
+    #[must_use]
+    pub fn descriptors(&self) -> Vec<ProviderDescriptor> {
+        let mut descriptors = self.descriptors.values().cloned().collect::<Vec<_>>();
+        descriptors.sort_by(|left, right| left.name.cmp(&right.name));
+        descriptors
+    }
+
+    /// Provider display name, falling back to the slug for removed providers.
+    #[must_use]
+    pub fn display_name(&self, id: &str) -> String {
+        self.descriptors
+            .get(id)
+            .map_or_else(|| id.to_owned(), |descriptor| descriptor.name.clone())
+    }
+
+    /// Find the first provider that recognises an email's headers.
+    #[must_use]
+    pub fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
+        self.providers.iter().find_map(|provider| provider.match_email(headers))
+    }
+}
+
+impl std::fmt::Debug for ProviderRegistry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProviderRegistry")
+            .field("providers", &self.descriptors.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+pub(crate) fn validate_base_url(base_url: &str) -> Result<Url, String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("base URL is required".to_owned());
+    }
+    let url = Url::parse(trimmed).map_err(|error| format!("invalid base URL: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("base URL must use http or https".to_owned());
+    }
+    if url.host_str().is_none() {
+        return Err("base URL must include a host".to_owned());
+    }
+    Ok(url)
+}
+
+pub(crate) fn required_str(value: &Value, field: &str, context: &str) -> Result<String, ProviderError> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| ProviderError(format!("{context}: response is missing string field `{field}`")))
+}
+
+pub(crate) fn optional_str(value: &Value, field: &str) -> Option<String> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn id_string(value: &Value, context: &str) -> Result<String, ProviderError> {
+    match value.get("id") {
+        Some(Value::Number(number)) => Ok(number.to_string()),
+        Some(Value::String(text)) => Ok(text.clone()),
+        _ => Err(ProviderError(format!("{context}: response is missing identifier"))),
+    }
+}
+
+pub(crate) fn json_array(body: &str, context: &str) -> Result<Vec<Value>, ProviderError> {
+    let parsed: Value =
+        serde_json::from_str(body).map_err(|error| ProviderError(format!("{context}: invalid JSON: {error}")))?;
+    parsed
+        .as_array()
+        .cloned()
+        .ok_or_else(|| ProviderError(format!("{context}: expected a JSON array")))
+}

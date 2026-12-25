@@ -1,0 +1,48 @@
+[package]
+name = "source-stove"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Repository activity dashboard with pluggable source providers"
+repository = "https://github.com/wdes/tab-atelier"
+publish = false
+
+[[bin]]
+name = "source-stove"
+path = "src/main.rs"
+
+[lib]
+name = "source_stove"
+path = "src/lib.rs"
+
+[dependencies]
+argon2 = "0.5"
+base64 = "0.22"
+bytes = "1"
+clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "env"] }
+env_logger = "0.11"
+hmac = "0.12"
+# The IMAP connector only needs headers; full message bodies are never fetched.
+imap = { version = "3.0.0-alpha.15", default-features = false, features = ["rustls-tls"] }
+log = "0.4"
+rocket = { workspace = true }
+rpassword = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", default-features = false }
+tab-atelier-api = { path = "../tab-atelier-api" }
+tab-atelier-web = { path = "../tab-atelier-web" }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal"] }
+ureq = { version = "3", features = ["json"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+
+[lints.rust]
+unsafe_code = "forbid"
