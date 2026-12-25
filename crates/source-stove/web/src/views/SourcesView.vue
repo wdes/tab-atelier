@@ -3,6 +3,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
+import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import type { ProviderDescriptor, SourceView } from '../types'
 
@@ -10,6 +11,7 @@ const providers = ref<ProviderDescriptor[]>([])
 const sources = ref<SourceView[]>([])
 const loading = ref(true)
 const error = ref('')
+const formError = ref('')
 const notice = ref('')
 const busyId = ref('')
 const form = reactive({
@@ -58,10 +60,10 @@ function applyProviderDefaults(providerId?: string): void {
 }
 
 async function createSource(): Promise<void> {
-  error.value = ''
+  formError.value = ''
   notice.value = ''
   if (!selectedProvider.value) {
-    error.value = 'Choose a provider'
+    formError.value = 'Choose a provider'
     return
   }
   try {
@@ -77,12 +79,12 @@ async function createSource(): Promise<void> {
     form.token = ''
     await load()
     if (created.last_error) {
-      error.value = `Source saved, but the initial sync failed: ${created.last_error}`
+      formError.value = `Source saved, but the initial sync failed: ${created.last_error}`
     } else {
       notice.value = `Source "${created.label}" enrolled with ${created.repository_count} repositories.`
     }
   } catch (caught) {
-    error.value = errorMessage(caught)
+    formError.value = errorMessage(caught)
   }
 }
 
@@ -144,6 +146,7 @@ onMounted(load)
       <div class="card-header bg-transparent fw-semibold">Add a source</div>
       <div class="card-body">
         <form class="row g-3" @submit.prevent="createSource">
+          <FormError :message="formError" class="col-12" />
           <div class="col-md-4">
             <label for="source-provider" class="form-label">Provider</label>
             <select

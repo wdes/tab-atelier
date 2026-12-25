@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
+import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { formatDateTime, getTimeZone, setTimeZone } from '../datetime'
 
@@ -64,11 +65,10 @@ onMounted(load)
       </p>
     </div>
 
-    <div v-if="error" class="alert alert-danger">{{ error }}</div>
-    <div v-if="notice" class="alert alert-success">{{ notice }}</div>
-
     <div class="card repo-card">
       <div class="card-body">
+        <FormError :message="error" />
+        <div v-if="notice" class="alert alert-success small py-2 mb-2" role="status">{{ notice }}</div>
         <div v-if="loading" class="text-muted">Loading...</div>
         <form v-else @submit.prevent="save">
           <label for="settings-timezone" class="form-label">Timezone</label>

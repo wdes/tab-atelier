@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { reactive, onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
+import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import type { ProjectView, RepositoryView } from '../types'
 
@@ -9,6 +10,8 @@ const projects = ref<ProjectView[]>([])
 const repositories = ref<RepositoryView[]>([])
 const loading = ref(true)
 const error = ref('')
+const createError = ref('')
+const projectError = ref<{ id: string; message: string } | null>(null)
 const newName = ref('')
 const busyId = ref('')
 const editingId = ref<string | null>(null)
@@ -33,83 +36,87 @@ async function load(): Promise<void> {
 }
 
 async function createProject(): Promise<void> {
+  createError.value = ''
   if (!newName.value.trim()) {
+    createError.value = 'Project name is required'
     return
   }
-  error.value = ''
   try {
     await api.createProject(newName.value.trim())
     newName.value = ''
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    createError.value = errorMessage(caught)
   }
 }
 
 function startRename(project: ProjectView): void {
+  projectError.value = null
   editingId.value = project.id
   renameDraft.value = project.name
 }
 
 async function saveRename(project: ProjectView): Promise<void> {
+  projectError.value = null
   if (!renameDraft.value.trim()) {
+    projectError.value = { id: project.id, message: 'Project name is required' }
     return
   }
   busyId.value = project.id
-  error.value = ''
   try {
     await api.renameProject(project.id, renameDraft.value.trim())
     editingId.value = null
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    projectError.value = { id: project.id, message: errorMessage(caught) }
   } finally {
     busyId.value = ''
   }
 }
 
 async function deleteProject(project: ProjectView): Promise<void> {
+  projectError.value = null
   if (!window.confirm(`Delete project "${project.name}"? Repositories stay enrolled and unassigned.`)) {
     return
   }
   busyId.value = project.id
-  error.value = ''
   try {
     await api.deleteProject(project.id)
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    projectError.value = { id: project.id, message: errorMessage(caught) }
   } finally {
     busyId.value = ''
   }
 }
 
 async function assign(project: ProjectView): Promise<void> {
+  projectError.value = null
   const repositoryId = assignDraft[project.id]
   if (!repositoryId) {
+    projectError.value = { id: project.id, message: 'Choose a repository' }
     return
   }
   busyId.value = project.id
-  error.value = ''
   try {
     await api.assignRepository(project.id, repositoryId)
     assignDraft[project.id] = ''
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    projectError.value = { id: project.id, message: errorMessage(caught) }
   } finally {
     busyId.value = ''
   }
 }
 
 async function unassign(project: ProjectView, repository: RepositoryView): Promise<void> {
+  projectError.value = null
   busyId.value = repository.id
-  error.value = ''
   try {
     await api.unassignRepository(project.id, repository.id)
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    projectError.value = { id: project.id, message: errorMessage(caught) }
   } finally {
     busyId.value = ''
   }
@@ -135,6 +142,7 @@ onMounted(load)
 
     <div class="card repo-card mb-4">
       <div class="card-body">
+        <FormError :message="createError" />
         <form class="row g-2 align-items-end" @submit.prevent="createProject">
           <div class="col-sm">
             <label for="project-name" class="form-label">New project name</label>
@@ -199,6 +207,7 @@ onMounted(load)
             </template>
           </div>
           <div class="card-body">
+            <FormError :message="projectError?.id === project.id ? projectError.message : ''" />
             <div v-if="assigned(project).length === 0" class="small text-muted mb-3">
               No repositories in this project.
             </div>

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
-    CachedIssues, CachedPullRequests, ImapAccountView, ImapFolder, ProjectView, RepoCounts, Repository, RepositoryView,
-    Source, SourceView, UserData, UserSettings, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
+    CachedIssues, CachedPullRequests, ImapAccount, ImapAccountView, ImapFolder, ProjectView, RepoCounts, Repository,
+    RepositoryView, Source, SourceView, UserData, UserSettings, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
     WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
@@ -380,6 +380,88 @@ pub(crate) fn set_imap_folders(
     Ok(view)
 }
 
+/// Poll one IMAP account once and persist its progress or error.
+///
+/// # Errors
+///
+/// Returns an error only when the account disappeared or state could not be
+/// saved; IMAP failures are stored in the account's `last_error`.
+fn poll_imap_account_once(
+    state: &AppState,
+    username: &str,
+    account: &ImapAccount,
+    actor: &AuditActor,
+) -> Result<(), String> {
+    match imap::poll_account(account) {
+        Ok(result) => {
+            let mut events = Vec::new();
+            {
+                let mut data = state.lock_data();
+                let user = data.user_mut(username);
+                let Some(stored_account) = user.imap_accounts.iter_mut().find(|stored| stored.id == account.id) else {
+                    return Ok(());
+                };
+                stored_account.last_polled_at = Some(now_unix());
+                stored_account.last_error = None;
+                for folder_result in &result.folders {
+                    let Some(stored_folder) = stored_account
+                        .folders
+                        .iter_mut()
+                        .find(|folder| folder.path == folder_result.path)
+                    else {
+                        continue;
+                    };
+                    if folder_result.reset {
+                        stored_folder.last_uid = folder_result.highest_uid;
+                        stored_folder.uid_validity = folder_result.uid_validity;
+                        continue;
+                    }
+                    stored_folder.last_uid = stored_folder.last_uid.max(folder_result.highest_uid);
+                    if folder_result.uid_validity.is_some() {
+                        stored_folder.uid_validity = folder_result.uid_validity;
+                    }
+                    for email in &folder_result.emails {
+                        if let Some(signal) = state.providers.match_email(&email.headers) {
+                            events.push(EmailEvent::new(
+                                &account.id,
+                                &folder_result.path,
+                                email.uid,
+                                signal,
+                                email.headers.clone(),
+                            ));
+                        }
+                    }
+                }
+                data.save().map_err(|error| format!("save IMAP progress: {error}"))?;
+            }
+            for event in &events {
+                if let Err(error) = apply_event(state, username, event, actor) {
+                    log::warn!("source-stove: event {} {}: {error}", event.provider, event.repo_path);
+                }
+            }
+            Ok(())
+        }
+        Err(error) => {
+            {
+                let mut data = state.lock_data();
+                if let Some(stored_account) = data
+                    .user_mut(username)
+                    .imap_accounts
+                    .iter_mut()
+                    .find(|stored| stored.id == account.id)
+                {
+                    stored_account.last_polled_at = Some(now_unix());
+                    stored_account.last_error = Some(error.clone());
+                }
+                data.save()
+                    .map_err(|save_error| format!("save IMAP error: {save_error}"))?;
+            }
+            log::warn!("source-stove: poll IMAP {}: {error}", account.label);
+            Ok(())
+        }
+    }
+}
+
 /// Poll every user's selected IMAP folders, dispatch recognised events, and
 /// persist UID progress and any polling error.
 pub fn poll_all_imap(state: &AppState) {
@@ -399,76 +481,37 @@ pub fn poll_all_imap(state: &AppState) {
     };
     for (username, account) in accounts {
         let actor = AuditActor::automation();
-        let polled = imap::poll_account(&account);
-        match polled {
-            Ok(result) => {
-                let mut events = Vec::new();
-                {
-                    let mut data = state.lock_data();
-                    let user = data.user_mut(&username);
-                    let Some(stored_account) = user.imap_accounts.iter_mut().find(|stored| stored.id == account.id)
-                    else {
-                        continue;
-                    };
-                    stored_account.last_polled_at = Some(now_unix());
-                    stored_account.last_error = None;
-                    for folder_result in &result.folders {
-                        let Some(stored_folder) = stored_account
-                            .folders
-                            .iter_mut()
-                            .find(|folder| folder.path == folder_result.path)
-                        else {
-                            continue;
-                        };
-                        if folder_result.reset {
-                            stored_folder.last_uid = folder_result.highest_uid;
-                            stored_folder.uid_validity = folder_result.uid_validity;
-                            continue;
-                        }
-                        stored_folder.last_uid = stored_folder.last_uid.max(folder_result.highest_uid);
-                        if folder_result.uid_validity.is_some() {
-                            stored_folder.uid_validity = folder_result.uid_validity;
-                        }
-                        for email in &folder_result.emails {
-                            if let Some(signal) = state.providers.match_email(&email.headers) {
-                                events.push(EmailEvent::new(
-                                    &account.id,
-                                    &folder_result.path,
-                                    email.uid,
-                                    signal,
-                                    email.headers.clone(),
-                                ));
-                            }
-                        }
-                    }
-                    if let Err(error) = data.save() {
-                        log::error!("source-stove: save IMAP progress: {error}");
-                    }
-                }
-                for event in &events {
-                    if let Err(error) = apply_event(state, &username, event, &actor) {
-                        log::warn!("source-stove: event {} {}: {error}", event.provider, event.repo_path);
-                    }
-                }
-            }
-            Err(error) => {
-                let mut data = state.lock_data();
-                if let Some(stored_account) = data
-                    .user_mut(&username)
-                    .imap_accounts
-                    .iter_mut()
-                    .find(|stored| stored.id == account.id)
-                {
-                    stored_account.last_polled_at = Some(now_unix());
-                    stored_account.last_error = Some(error.clone());
-                }
-                if let Err(save_error) = data.save() {
-                    log::error!("source-stove: save IMAP error: {save_error}");
-                }
-                log::warn!("source-stove: poll IMAP {}: {error}", account.label);
-            }
+        if let Err(error) = poll_imap_account_once(state, &username, &account, &actor) {
+            log::error!("source-stove: {error}");
         }
     }
+}
+
+/// Poll one account immediately for a user and return the refreshed account.
+///
+/// # Errors
+///
+/// Returns an error when the account is unknown or state cannot be saved.
+pub(crate) fn poll_imap_account(
+    state: &AppState,
+    username: &str,
+    account_id: &str,
+    actor: &AuditActor,
+) -> Result<ImapAccountView, String> {
+    let account = {
+        let data = state.lock_data();
+        data.user(username)
+            .and_then(|user| user.imap_accounts.iter().find(|account| account.id == account_id))
+            .cloned()
+            .ok_or_else(|| "IMAP account not found".to_owned())?
+    };
+    poll_imap_account_once(state, username, &account, actor)?;
+    let data = state.lock_data();
+    let stored = data
+        .user(username)
+        .and_then(|user| user.imap_accounts.iter().find(|account| account.id == account_id))
+        .ok_or_else(|| "IMAP account not found".to_owned())?;
+    Ok(ImapAccountView::new(stored))
 }
 
 /// Start the background IMAP worker. An interval of zero leaves it disabled.

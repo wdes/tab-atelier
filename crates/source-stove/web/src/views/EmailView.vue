@@ -3,12 +3,14 @@
 import { onMounted, reactive, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
+import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import type { ImapAccountView } from '../types'
 
 const accounts = ref<ImapAccountView[]>([])
 const loading = ref(true)
 const error = ref('')
+const formError = ref('')
 const notice = ref('')
 const busyId = ref('')
 const selections = reactive<Record<string, string[]>>({})
@@ -67,7 +69,7 @@ function toggle(accountId: string, path: string, checked: boolean): void {
 }
 
 async function createAccount(): Promise<void> {
-  error.value = ''
+  formError.value = ''
   notice.value = ''
   try {
     const created = await api.createImap({
@@ -85,12 +87,31 @@ async function createAccount(): Promise<void> {
     form.password = ''
     await load()
     if (created.last_error) {
-      error.value = `Account saved, but listing folders failed: ${created.last_error}`
+      formError.value = `Account saved, but listing folders failed: ${created.last_error}`
     } else {
       notice.value = `IMAP account "${label}" connected. Tick the folders to watch and save.`
     }
   } catch (caught) {
+    formError.value = errorMessage(caught)
+  }
+}
+
+async function pollAccount(account: ImapAccountView): Promise<void> {
+  busyId.value = account.id
+  error.value = ''
+  notice.value = ''
+  try {
+    const updated = await api.pollImap(account.id)
+    replaceAccount(updated)
+    if (updated.last_error) {
+      error.value = `Poll failed: ${updated.last_error}`
+    } else {
+      notice.value = `Polled "${updated.label}".`
+    }
+  } catch (caught) {
     error.value = errorMessage(caught)
+  } finally {
+    busyId.value = ''
   }
 }
 
@@ -175,6 +196,7 @@ onMounted(load)
       <div class="card-header bg-transparent fw-semibold">Add an IMAP account</div>
       <div class="card-body">
         <form class="row g-3" @submit.prevent="createAccount">
+          <FormError :message="formError" class="col-12" />
           <div class="col-md-4">
             <label for="imap-label" class="form-label">Label</label>
             <input id="imap-label" v-model="form.label" class="form-control" required />
@@ -283,6 +305,13 @@ onMounted(load)
             </div>
           </div>
           <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
+            <button
+              class="btn btn-sm btn-outline-primary"
+              :disabled="busyId === account.id"
+              @click="pollAccount(account)"
+            >
+              <MdIcon name="play" :size="14" class="me-1" />{{ busyId === account.id ? 'Polling...' : 'Poll now' }}
+            </button>
             <button
               class="btn btn-sm btn-outline-secondary"
               :disabled="busyId === account.id"

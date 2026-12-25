@@ -2817,6 +2817,21 @@ fn http_api_imap_accounts_list_select_and_hide_passwords() {
     assert_eq!(folder["last_uid"], 11);
     assert_eq!(folder["uid_validity"], 7);
 
+    let (status, polled) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        &format!("/api/imap/{account_id}/poll"),
+        None,
+    );
+    assert_eq!(status, Status::Ok);
+    assert!(polled["last_polled_at"].is_number());
+    assert!(polled["last_error"].is_null());
+    assert!(!polled.to_string().contains("mailbox-secret"));
+
+    let (status, _) = request_json(&client, &cookie, Method::Post, "/api/imap/missing/poll", None);
+    assert_eq!(status, Status::NotFound);
+
     let (status, _) = request_json(
         &client,
         &cookie,

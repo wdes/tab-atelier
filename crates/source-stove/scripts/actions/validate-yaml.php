@@ -20,16 +20,18 @@ class StoveYamlError extends Exception
 function stove_http(string $method, string $url, array $headers, ?string $body): array
 {
     [$status, $raw, $error] = stove_http_raw($method, $url, $headers, $body);
+    $provider = (string) getenv('SOURCE_STOVE_AUDIT_PROVIDER');
+    $detail = $status >= 400 ? stove_provider_error_detail($provider, $raw) : '';
     $auditFile = getenv('SOURCE_STOVE_AUDIT_FILE');
     if (is_string($auditFile) && $auditFile !== '') {
         $path = parse_url($url, PHP_URL_PATH);
         $entry = [
-            'provider' => (string) getenv('SOURCE_STOVE_AUDIT_PROVIDER'),
+            'provider' => $provider,
             'method' => $method,
             'route' => $method . ' ' . (is_string($path) ? $path : $url),
             'status' => $status > 0 ? $status : null,
             'outcome' => ($error === '' && $status >= 200 && $status < 400) ? 'ok' : 'error',
-            'error' => $error === '' ? null : $error,
+            'error' => $error !== '' ? $error : ($detail === '' ? null : $status . ': ' . $detail),
         ];
         @file_put_contents(
             $auditFile,
@@ -150,7 +152,7 @@ function stove_fetch_repository_file(array $repository, string $filePath): strin
             throw new RuntimeException($error);
         }
         if ($status < 200 || $status >= 300) {
-            throw new RuntimeException('GET ' . $filePath . ' returned HTTP ' . $status);
+            throw new RuntimeException(stove_http_error_message($provider, 'GET', $filePath, $status, $raw));
         }
         $data = json_decode($raw, true);
         if (!is_array($data) || !isset($data['content']) || !is_string($data['content'])) {
@@ -175,7 +177,7 @@ function stove_fetch_repository_file(array $repository, string $filePath): strin
             throw new RuntimeException($error);
         }
         if ($status < 200 || $status >= 300) {
-            throw new RuntimeException('GET ' . $filePath . ' returned HTTP ' . $status);
+            throw new RuntimeException(stove_http_error_message($provider, 'GET', $filePath, $status, $raw));
         }
         return $raw;
     }

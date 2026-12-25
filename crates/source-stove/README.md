@@ -13,7 +13,8 @@ providers and an IMAP mail watcher.
   separate Dismissed page can restore it
 - Issues and open PR/MR counts shown for set-up repositories
 - IMAP folder watcher: reads message headers only, recognises repository
-  headers from providers, and refreshes matching repository counts
+  headers from providers, and refreshes matching repository counts. Each saved
+  account also has a **Poll now** button in the Email page.
 - Issue and pull-request listings are cached per repository for 24 hours,
   capped to 50 items, bypassed without fetching when the stored count is zero,
   and invalidated when a matching repository email event arrives.
@@ -32,7 +33,8 @@ providers and an IMAP mail watcher.
   audit layer (provider routes, status/outcome, actor = end user with user id
   or automation, and last action sent at). Workflow PHP HTTP calls are recorded
   into the same audit log; the Audit page browses the latest 100 entries sorted
-  by last action sent at.
+  by last action sent at. Provider error bodies are parsed into the surfaced
+  message for GitHub, GitLab and Gitea.
 - Workflow actions: run system-defined PHP actions against one repository or a
   list of repositories, with action inputs and per-repository run history
 - Vue 3 + Vite front end styled with Bootstrap 5.3.9, served through the

@@ -134,6 +134,8 @@ export const api = {
   deleteImap: (id: string) => remove(`/api/imap/${encodeURIComponent(id)}`),
   refreshImapFolders: (id: string) =>
     request<ImapAccountView>(`/api/imap/${encodeURIComponent(id)}/folders`),
+  pollImap: (id: string) =>
+    post<ImapAccountView>(`/api/imap/${encodeURIComponent(id)}/poll`),
   saveImapFolders: (id: string, selected: string[]) =>
     put<ImapAccountView>(`/api/imap/${encodeURIComponent(id)}/folders`, { selected }),
   workflows: () => request<WorkflowDescriptor[]>('/api/workflows'),

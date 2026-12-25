@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
 import DiffBlock from '../components/DiffBlock.vue'
+import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { navigate, workflowSelection } from '../router'
 import type { RepositoryView, WorkflowDescriptor, WorkflowRun } from '../types'
@@ -16,6 +17,8 @@ const selectedRepos = ref<string[]>([])
 const inputs = reactive<Record<string, string>>({})
 const loading = ref(true)
 const error = ref('')
+const formError = ref('')
+const fieldErrors = reactive<Record<string, string>>({})
 const notice = ref('')
 const starting = ref(false)
 let pollTimer: number | undefined
@@ -91,6 +94,10 @@ async function load(): Promise<void> {
 }
 
 watch(selectedAction, (action) => {
+  formError.value = ''
+  for (const key of Object.keys(fieldErrors)) {
+    delete fieldErrors[key]
+  }
   if (!action) {
     return
   }
@@ -106,6 +113,11 @@ watch(selectedAction, (action) => {
     }
   }
 })
+
+function clearFieldError(name: string): void {
+  delete fieldErrors[name]
+  formError.value = ''
+}
 
 function toggleRepo(id: string, checked: boolean): void {
   if (checked) {
@@ -130,17 +142,31 @@ function isRepoSelected(id: string): boolean {
 }
 
 async function runWorkflow(): Promise<void> {
+  formError.value = ''
+  for (const key of Object.keys(fieldErrors)) {
+    delete fieldErrors[key]
+  }
   if (!selectedAction.value || selectedRepos.value.length === 0) {
+    return
+  }
+  const payload: Record<string, string> = {}
+  const missing: string[] = []
+  for (const input of selectedAction.value.inputs) {
+    const value = inputs[input.name] ?? ''
+    payload[input.name] = value
+    if (input.required && value.trim().length === 0) {
+      fieldErrors[input.name] = `${input.label} is required`
+      missing.push(input.label)
+    }
+  }
+  if (missing.length > 0) {
+    formError.value = `input \`${missing[0]}\` is required`
     return
   }
   starting.value = true
   error.value = ''
   notice.value = ''
   try {
-    const payload: Record<string, string> = {}
-    for (const input of selectedAction.value.inputs) {
-      payload[input.name] = inputs[input.name] ?? ''
-    }
     const run = await api.runWorkflow(
       selectedAction.value.id,
       selectedRepos.value,
@@ -150,7 +176,7 @@ async function runWorkflow(): Promise<void> {
     notice.value = `Started ${run.workflow_name} on ${run.total} repository target(s).`
     startPolling()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    formError.value = errorMessage(caught)
   } finally {
     starting.value = false
   }
@@ -288,16 +314,23 @@ onUnmounted(stopPolling)
                 :id="`workflow-input-${input.name}`"
                 v-model="inputs[input.name]"
                 class="form-control font-monospace"
+                :class="{ 'is-invalid': fieldErrors[input.name] }"
                 rows="7"
                 :placeholder="input.placeholder"
+                @input="clearFieldError(input.name)"
               ></textarea>
               <input
                 v-else
                 :id="`workflow-input-${input.name}`"
                 v-model="inputs[input.name]"
                 class="form-control font-monospace"
+                :class="{ 'is-invalid': fieldErrors[input.name] }"
                 :placeholder="input.placeholder"
+                @input="clearFieldError(input.name)"
               />
+              <div v-if="fieldErrors[input.name]" class="invalid-feedback">
+                {{ fieldErrors[input.name] }}
+              </div>
               <div class="form-text">{{ input.help }}</div>
             </div>
           </div>
@@ -345,6 +378,7 @@ onUnmounted(stopPolling)
             </div>
           </div>
           <div class="mt-3">
+            <FormError :message="formError" />
             <button
               class="btn btn-warning"
               :disabled="starting || !selectedAction || selectedRepos.length === 0"

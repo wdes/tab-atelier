@@ -766,6 +766,20 @@ pub async fn create_imap(body: Json<CreateImap>, user: AuthUser, state: Held<'_>
     reply(201, &ImapAccountView::new(stored))
 }
 
+#[post("/api/imap/<id>/poll")]
+pub async fn poll_imap(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let account_id = id.to_owned();
+    let actor = AuditActor::user(&username);
+    match blocking(move || service::poll_imap_account(&task_state, &username, &account_id, &actor)).await {
+        Ok(Ok(view)) => reply(200, &view),
+        Ok(Err(error)) if error == "IMAP account not found" => api_error(404, &error),
+        Ok(Err(error)) | Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/api/imap/<id>/folders")]
 pub async fn refresh_imap_folders(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
     let state = state_of(state);
@@ -1036,6 +1050,7 @@ pub fn all() -> Vec<rocket::Route> {
         sync_source,
         list_imap,
         create_imap,
+        poll_imap,
         refresh_imap_folders,
         save_imap_folders,
         delete_imap,

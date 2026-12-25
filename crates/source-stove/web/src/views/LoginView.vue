@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { api, errorMessage } from '../api'
+import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 
 const emit = defineEmits<{ signedIn: [username: string] }>()
@@ -35,7 +36,7 @@ async function submit(): Promise<void> {
     </div>
     <div class="card repo-card">
       <div class="card-body p-4">
-        <div v-if="error" class="alert alert-danger">{{ error }}</div>
+        <FormError :message="error" />
         <form @submit.prevent="submit">
           <div class="mb-3">
             <label for="login-username" class="form-label">Username</label>

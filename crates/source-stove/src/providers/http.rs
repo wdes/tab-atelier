@@ -9,11 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use url::Url;
 
 use super::ProviderError;
 use crate::audit::{AuditActor, AuditEntry, AuditLog};
 use crate::util::now_unix;
+
+const MAX_ERROR_DETAIL_CHARS: usize = 500;
 
 pub struct HttpResponse {
     pub headers: ureq::http::HeaderMap,
@@ -38,6 +41,106 @@ fn new_agent() -> ureq::Agent {
         .user_agent("source-stove")
         .build();
     ureq::Agent::new_with_config(config)
+}
+
+/// Extract the human-readable error from GitHub, GitLab and Gitea JSON error
+/// payloads.
+fn provider_error_detail(provider: &str, body: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let object = match &value {
+        Value::Object(map) => map,
+        Value::Array(items) => items.first()?.as_object()?,
+        _ => return None,
+    };
+    let keys: &[&str] = if matches!(provider, "github" | "gitlab" | "gitea") {
+        &["message", "errors", "error_description", "error"]
+    } else {
+        &["message", "errors", "error_description", "error", "detail"]
+    };
+    let mut parts = Vec::new();
+    for key in keys {
+        if *key == "error" && object.contains_key("error_description") {
+            continue;
+        }
+        if let Some(value) = object.get(*key) {
+            flatten_error_value(&mut parts, None, value);
+        }
+    }
+    sanitize_error_detail(&parts)
+}
+
+fn flatten_error_value(parts: &mut Vec<String>, label: Option<&str>, value: &Value) {
+    match value {
+        Value::String(text) => push_error_part(parts, label, text),
+        Value::Number(number) => push_error_part(parts, label, &number.to_string()),
+        Value::Bool(flag) => push_error_part(parts, label, if *flag { "true" } else { "false" }),
+        Value::Array(items) => {
+            for item in items {
+                flatten_error_value(parts, label, item);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(field) = map.get("field").and_then(Value::as_str) {
+                let mut detail = field.to_owned();
+                if let Some(code) = map.get("code").and_then(Value::as_str) {
+                    detail.push_str(": ");
+                    detail.push_str(code);
+                }
+                push_error_part(parts, label, &detail);
+                if let Some(message) = map.get("message").and_then(Value::as_str) {
+                    push_error_part(parts, label, message);
+                }
+                return;
+            }
+            if let Some(message) = map.get("message") {
+                flatten_error_value(parts, None, message);
+            }
+            for (key, child) in map {
+                if matches!(
+                    key.as_str(),
+                    "message" | "resource" | "field" | "code" | "documentation_url" | "url" | "status" | "type"
+                ) {
+                    continue;
+                }
+                flatten_error_value(parts, Some(key), child);
+            }
+        }
+        Value::Null => {}
+    }
+}
+
+fn push_error_part(parts: &mut Vec<String>, label: Option<&str>, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let entry = match label {
+        Some(label) if !label.is_empty() => format!("{label}: {text}"),
+        _ => text.to_owned(),
+    };
+    if !parts.iter().any(|part| part == &entry) {
+        parts.push(entry);
+    }
+}
+
+fn sanitize_error_detail(parts: &[String]) -> Option<String> {
+    let joined = parts.join("; ");
+    let words: Vec<String> = joined
+        .split_whitespace()
+        .map(|word| word.chars().filter(|ch| !ch.is_control()).collect::<String>())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let normalized = words.join(" ");
+    if normalized.is_empty() {
+        return None;
+    }
+    let mut chars = normalized.chars();
+    let head: String = chars.by_ref().take(MAX_ERROR_DETAIL_CHARS).collect();
+    if chars.next().is_some() {
+        Some(format!("{head}..."))
+    } else {
+        Some(head)
+    }
 }
 
 /// The single class used for provider outbound HTTP traffic.
@@ -155,7 +258,10 @@ impl OutboundHttp {
             return Ok(None);
         }
         if status >= 400 {
-            let message = format!("{context}: upstream returned HTTP {status}");
+            let message = provider_error_detail(self.provider, &body).map_or_else(
+                || format!("{context}: upstream returned HTTP {status}"),
+                |detail| format!("{context}: upstream returned HTTP {status}: {detail}"),
+            );
             self.record(actor, route, Some(status), "error", Some(message.clone()));
             return Err(ProviderError(message));
         }
@@ -193,4 +299,68 @@ pub fn api_base(base: &Url, suffix: &str) -> Url {
         url.set_path(&next);
     }
     url
+}
+
+#[cfg(test)]
+mod tests {
+    use super::provider_error_detail;
+
+    #[test]
+    fn extracts_github_rest_error_message() {
+        let body = r#"{"message":"Resource not accessible by personal access token","documentation_url":"https://docs.github.com"}"#;
+        assert_eq!(
+            provider_error_detail("github", body).as_deref(),
+            Some("Resource not accessible by personal access token")
+        );
+    }
+
+    #[test]
+    fn extracts_github_validation_errors() {
+        let body =
+            r#"{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"head","code":"invalid"}]}"#;
+        assert_eq!(
+            provider_error_detail("github", body).as_deref(),
+            Some("Validation Failed; head: invalid")
+        );
+    }
+
+    #[test]
+    fn extracts_gitlab_message_objects_and_oauth_errors() {
+        let body = r#"{"message":{"base":["Route not found"]}}"#;
+        assert_eq!(
+            provider_error_detail("gitlab", body).as_deref(),
+            Some("base: Route not found")
+        );
+        let body = r#"{"error":"invalid_token","error_description":"The access token is invalid"}"#;
+        assert_eq!(
+            provider_error_detail("gitlab", body).as_deref(),
+            Some("The access token is invalid")
+        );
+    }
+
+    #[test]
+    fn extracts_gitea_error_messages() {
+        let body = r#"{"message":"token does not have required scope","url":"https://gitea.example/api/swagger"}"#;
+        assert_eq!(
+            provider_error_detail("gitea", body).as_deref(),
+            Some("token does not have required scope")
+        );
+    }
+
+    #[test]
+    fn ignores_non_json_error_bodies() {
+        assert_eq!(
+            provider_error_detail("github", "<html><body>Forbidden</body></html>"),
+            None
+        );
+    }
+
+    #[test]
+    fn sanitizes_and_truncates_error_details() {
+        let body = format!(r#"{{"message":"line one\nline two {}"}}"#, "x".repeat(600));
+        let detail = provider_error_detail("github", &body).unwrap();
+        assert!(!detail.contains('\n'));
+        assert!(detail.ends_with("..."));
+        assert!(detail.chars().count() <= 503);
+    }
 }

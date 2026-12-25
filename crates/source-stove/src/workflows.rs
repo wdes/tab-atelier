@@ -266,7 +266,10 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
         },
         kind: WorkflowKind::Script {
             script_name: "update-github-actions.php",
-            script: include_str!("../scripts/actions/update-github-actions.php"),
+            script: concat!(
+                include_str!("../scripts/actions/update-github-actions.php"),
+                include_str!("../scripts/actions/provider_errors.inc"),
+            ),
         },
     },
     SystemWorkflow {
@@ -349,7 +352,10 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
         },
         kind: WorkflowKind::Script {
             script_name: "open-pr.php",
-            script: include_str!("../scripts/actions/open-pr.php"),
+            script: concat!(
+                include_str!("../scripts/actions/open-pr.php"),
+                include_str!("../scripts/actions/provider_errors.inc"),
+            ),
         },
     },
     SystemWorkflow {
@@ -410,7 +416,10 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
         },
         kind: WorkflowKind::Script {
             script_name: "validate-yaml.php",
-            script: include_str!("../scripts/actions/validate-yaml.php"),
+            script: concat!(
+                include_str!("../scripts/actions/validate-yaml.php"),
+                include_str!("../scripts/actions/provider_errors.inc"),
+            ),
         },
     },
 ];
