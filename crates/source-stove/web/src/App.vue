@@ -10,6 +10,7 @@ import LoginView from './views/LoginView.vue'
 import ProjectsView from './views/ProjectsView.vue'
 import RepositoriesView from './views/RepositoriesView.vue'
 import SourcesView from './views/SourcesView.vue'
+import WorkflowsView from './views/WorkflowsView.vue'
 
 const username = ref<string | null>(null)
 const checked = ref(false)
@@ -19,6 +20,7 @@ const links = [
   { path: '/', label: 'Home' },
   { path: '/repositories', label: 'Discover' },
   { path: '/projects', label: 'Projects' },
+  { path: '/workflows', label: 'Workflows' },
   { path: '/dismissed', label: 'Dismissed' },
   { path: '/sources', label: 'Sources' },
   { path: '/email', label: 'Email' },
@@ -101,6 +103,7 @@ async function signOut(): Promise<void> {
       <HomeView v-if="currentPath === '/'" />
       <RepositoriesView v-else-if="currentPath === '/repositories'" />
       <ProjectsView v-else-if="currentPath === '/projects'" />
+      <WorkflowsView v-else-if="currentPath === '/workflows'" />
       <DismissedView v-else-if="currentPath === '/dismissed'" />
       <SourcesView v-else-if="currentPath === '/sources'" />
       <EmailView v-else-if="currentPath === '/email'" />

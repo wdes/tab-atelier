@@ -1,0 +1,474 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { api, errorMessage, formatTime } from '../api'
+import { navigate, workflowSelection } from '../router'
+import type { RepositoryView, WorkflowDescriptor, WorkflowRun } from '../types'
+
+const actions = ref<WorkflowDescriptor[]>([])
+const repositories = ref<RepositoryView[]>([])
+const runs = ref<WorkflowRun[]>([])
+const selectedActionId = ref('')
+const selectedRepos = ref<string[]>([])
+const inputs = reactive<Record<string, string>>({})
+const loading = ref(true)
+const error = ref('')
+const notice = ref('')
+const starting = ref(false)
+let pollTimer: number | undefined
+
+const selectedAction = computed(
+  () => actions.value.find((action) => action.id === selectedActionId.value) ?? null,
+)
+
+function statusClass(status: string): string {
+  switch (status) {
+    case 'success':
+      return 'text-bg-success'
+    case 'failed':
+      return 'text-bg-danger'
+    case 'partial':
+      return 'text-bg-warning'
+    case 'skipped':
+      return 'text-bg-secondary'
+    default:
+      return 'text-bg-info'
+  }
+}
+
+function stopPolling(): void {
+  if (pollTimer !== undefined) {
+    window.clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+}
+
+function startPolling(): void {
+  stopPolling()
+  if (!runs.value.some((run) => run.status === 'running')) {
+    return
+  }
+  pollTimer = window.setInterval(async () => {
+    try {
+      runs.value = await api.workflowRuns()
+      if (!runs.value.some((run) => run.status === 'running')) {
+        stopPolling()
+      }
+    } catch (caught) {
+      error.value = errorMessage(caught)
+      stopPolling()
+    }
+  }, 1000)
+}
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const [actionList, repositoryList, runList] = await Promise.all([
+      api.workflows(),
+      api.repositories(),
+      api.workflowRuns(),
+    ])
+    actions.value = actionList
+    repositories.value = repositoryList
+    runs.value = runList
+    if (!selectedActionId.value && actionList.length > 0) {
+      selectedActionId.value = actionList[0].id
+    }
+    selectedRepos.value = selectedRepos.value.filter((id) =>
+      repositoryList.some((repository) => repository.id === id),
+    )
+    startPolling()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(selectedAction, (action) => {
+  if (!action) {
+    return
+  }
+  const names = new Set(action.inputs.map((input) => input.name))
+  for (const key of Object.keys(inputs)) {
+    if (!names.has(key)) {
+      delete inputs[key]
+    }
+  }
+  for (const input of action.inputs) {
+    if (!(input.name in inputs)) {
+      inputs[input.name] = ''
+    }
+  }
+})
+
+function toggleRepo(id: string, checked: boolean): void {
+  if (checked) {
+    if (!selectedRepos.value.includes(id)) {
+      selectedRepos.value = [...selectedRepos.value, id]
+    }
+  } else {
+    selectedRepos.value = selectedRepos.value.filter((item) => item !== id)
+  }
+}
+
+function selectAllRepos(): void {
+  selectedRepos.value = repositories.value.map((repository) => repository.id)
+}
+
+function clearRepos(): void {
+  selectedRepos.value = []
+}
+
+function isRepoSelected(id: string): boolean {
+  return selectedRepos.value.includes(id)
+}
+
+async function runWorkflow(): Promise<void> {
+  if (!selectedAction.value || selectedRepos.value.length === 0) {
+    return
+  }
+  starting.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const payload: Record<string, string> = {}
+    for (const input of selectedAction.value.inputs) {
+      payload[input.name] = inputs[input.name] ?? ''
+    }
+    const run = await api.runWorkflow(
+      selectedAction.value.id,
+      selectedRepos.value,
+      payload,
+    )
+    runs.value = [run, ...runs.value]
+    notice.value = `Started ${run.workflow_name} on ${run.total} repository target(s).`
+    startPolling()
+  } catch (caught) {
+    error.value = errorMessage(caught)
+  } finally {
+    starting.value = false
+  }
+}
+
+function outputEntries(value: unknown): Array<[string, unknown]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return []
+  }
+  return Object.entries(value as Record<string, unknown>)
+}
+
+function isWideOutput(key: string, value: unknown): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+  return key === 'diff' || value.includes('\n') || value.length > 120
+}
+
+function inlineOutput(value: unknown): string {
+  if (value === null) {
+    return 'null'
+  }
+  if (typeof value === 'string') {
+    return value
+  }
+  return JSON.stringify(value)
+}
+
+function wideOutput(value: unknown): string {
+  if (typeof value === 'string') {
+    return value
+  }
+  return JSON.stringify(value, null, 2)
+}
+
+onMounted(async () => {
+  await load()
+  if (workflowSelection.value.length > 0) {
+    const requested = workflowSelection.value
+    workflowSelection.value = []
+    selectedRepos.value = requested.filter((id) =>
+      repositories.value.some((repository) => repository.id === id),
+    )
+  }
+})
+
+onUnmounted(stopPolling)
+</script>
+
+<template>
+  <div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+      <div>
+        <h1 class="h2 mb-1">Workflows</h1>
+        <p class="text-muted mb-0">
+          Run system-defined PHP actions on one repository or a list of repositories.
+        </p>
+      </div>
+    </div>
+
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <div v-if="notice" class="alert alert-success">{{ notice }}</div>
+
+    <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
+
+    <template v-else>
+      <div class="card repo-card mb-4">
+        <div class="card-header bg-transparent fw-semibold">1. Choose an action</div>
+        <div class="card-body">
+          <div class="row row-cols-1 row-cols-md-2 g-3">
+            <div v-for="action in actions" :key="action.id" class="col">
+              <button
+                type="button"
+                class="action-choice card h-100 w-100 text-start"
+                :class="{ selected: action.id === selectedActionId }"
+                @click="selectedActionId = action.id"
+              >
+                <div class="card-body">
+                  <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                    <span class="fw-semibold">{{ action.name }}</span>
+                    <span class="badge text-bg-dark">{{ action.language }}</span>
+                  </div>
+                  <p class="small text-muted mb-2">{{ action.description }}</p>
+                  <div class="d-flex flex-wrap gap-1">
+                    <span
+                      v-for="provider in action.providers"
+                      :key="provider"
+                      class="badge text-bg-light"
+                    >
+                      {{ provider }}
+                    </span>
+                    <span v-if="action.script_name" class="badge text-bg-light">
+                      {{ action.script_name }}
+                    </span>
+                    <span v-if="action.kind === 'workflow'" class="badge text-bg-info">
+                      {{ action.steps.length }} step(s)
+                    </span>
+                    <span
+                      v-for="output in action.outputs"
+                      :key="output.name"
+                      class="badge text-bg-secondary"
+                      :title="output.description"
+                    >
+                      out: {{ output.name }}
+                    </span>
+                  </div>
+                  <div v-if="action.steps.length > 0" class="small text-muted mt-2">
+                    Calls:
+                    <span v-for="(step, index) in action.steps" :key="step.id">
+                      {{ index > 0 ? ', ' : '' }}{{ step.workflow_id }} ({{ step.id }})
+                    </span>
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="selectedAction && selectedAction.inputs.length > 0" class="mt-4">
+            <h3 class="h6">Action inputs</h3>
+            <div v-for="input in selectedAction.inputs" :key="input.name" class="mb-3">
+              <label :for="`workflow-input-${input.name}`" class="form-label">
+                {{ input.label }}
+                <span v-if="input.required" class="text-danger">*</span>
+              </label>
+              <textarea
+                v-if="input.kind === 'textarea'"
+                :id="`workflow-input-${input.name}`"
+                v-model="inputs[input.name]"
+                class="form-control font-monospace"
+                rows="7"
+                :placeholder="input.placeholder"
+              ></textarea>
+              <input
+                v-else
+                :id="`workflow-input-${input.name}`"
+                v-model="inputs[input.name]"
+                class="form-control font-monospace"
+                :placeholder="input.placeholder"
+              />
+              <div class="form-text">{{ input.help }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card repo-card mb-4">
+        <div class="card-header bg-transparent d-flex justify-content-between align-items-center">
+          <span class="fw-semibold">2. Choose repositories</span>
+          <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-secondary" @click="selectAllRepos">
+              Select all
+            </button>
+            <button class="btn btn-sm btn-outline-secondary" @click="clearRepos">Clear</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div v-if="repositories.length === 0" class="text-muted">
+            No active repositories. Enroll a source and sync it first.
+            <button class="btn btn-sm btn-link p-0" @click="navigate('/sources')">
+              Go to sources
+            </button>
+          </div>
+          <div v-else class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-2">
+            <div v-for="repository in repositories" :key="repository.id" class="col">
+              <div class="form-check border rounded p-2 ps-4">
+                <input
+                  :id="`workflow-repo-${repository.id}`"
+                  class="form-check-input"
+                  type="checkbox"
+                  :checked="isRepoSelected(repository.id)"
+                  @change="
+                    toggleRepo(
+                      repository.id,
+                      ($event.target as HTMLInputElement).checked,
+                    )
+                  "
+                />
+                <label class="form-check-label small" :for="`workflow-repo-${repository.id}`">
+                  <span class="repo-path">{{ repository.path }}</span>
+                  <span class="badge text-bg-dark ms-1">{{ repository.provider_name }}</span>
+                  <span v-if="repository.setup" class="badge text-bg-success ms-1">Set up</span>
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3">
+            <button
+              class="btn btn-warning"
+              :disabled="starting || !selectedAction || selectedRepos.length === 0"
+              @click="runWorkflow"
+            >
+              {{
+                starting
+                  ? 'Starting...'
+                  : `Run on ${selectedRepos.length} selected repository target(s)`
+              }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card repo-card">
+        <div class="card-header bg-transparent d-flex justify-content-between align-items-center">
+          <span class="fw-semibold">Runs</span>
+          <button class="btn btn-sm btn-outline-secondary" @click="load">Refresh</button>
+        </div>
+        <div class="card-body">
+          <div v-if="runs.length === 0" class="text-muted">No workflow runs yet.</div>
+          <div v-for="run in runs" :key="run.id" class="mb-3 border rounded p-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+              <div>
+                <span class="fw-semibold">{{ run.workflow_name }}</span>
+                <span class="badge ms-2" :class="statusClass(run.status)">{{ run.status }}</span>
+                <span class="small text-muted ms-2">
+                  {{ run.results.length }} / {{ run.total }} repository target(s)
+                </span>
+              </div>
+              <span class="small text-muted">
+                Started {{ formatTime(run.created_at) }}
+                <template v-if="run.finished_at">
+                  | finished {{ formatTime(run.finished_at) }}
+                </template>
+              </span>
+            </div>
+            <div v-if="run.results.length === 0" class="small text-muted">Waiting for results...</div>
+            <div
+              v-for="result in run.results"
+              :key="`${run.id}-${result.repository_id}`"
+              class="border-top pt-2 mt-2"
+            >
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="badge" :class="statusClass(result.status)">{{ result.status }}</span>
+                <span class="repo-path">{{ result.repository_path }}</span>
+                <span v-if="result.provider" class="badge text-bg-light">
+                  {{ result.provider }}
+                </span>
+                <span class="small">{{ result.summary }}</span>
+              </div>
+              <div v-if="result.runtime || result.exit_code !== null" class="small text-muted mt-1">
+                <span v-if="result.runtime">runtime: {{ result.runtime }}</span>
+                <span v-if="result.exit_code !== null" class="ms-2">
+                  exit: {{ result.exit_code }}
+                </span>
+              </div>
+              <div v-if="outputEntries(result.outputs).length > 0" class="mt-2">
+                <div class="small fw-semibold">Outputs</div>
+                <div
+                  v-for="[key, value] in outputEntries(result.outputs)"
+                  :key="key"
+                  class="mt-1"
+                >
+                  <span class="badge text-bg-light">{{ key }}</span>
+                  <pre
+                    v-if="isWideOutput(key, value)"
+                    class="small bg-dark text-light rounded p-2 mt-1 mb-0 workflow-output"
+                  >{{ wideOutput(value) }}</pre>
+                  <code v-else class="small ms-1">{{ inlineOutput(value) }}</code>
+                </div>
+              </div>
+              <details v-if="result.steps.length > 0" class="mt-2" open>
+                <summary class="small fw-semibold">
+                  Steps ({{ result.steps.length }})
+                </summary>
+                <div
+                  v-for="step in result.steps"
+                  :key="step.step_id"
+                  class="border rounded p-2 mt-1"
+                >
+                  <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="badge" :class="statusClass(step.status)">{{ step.status }}</span>
+                    <span class="fw-semibold small">{{ step.step_id }}</span>
+                    <span class="small text-muted">-> {{ step.workflow_id }}</span>
+                    <span class="small">{{ step.summary }}</span>
+                  </div>
+                  <div v-if="outputEntries(step.outputs).length > 0" class="mt-2">
+                    <div class="small fw-semibold">Step outputs</div>
+                    <div
+                      v-for="[key, value] in outputEntries(step.outputs)"
+                      :key="key"
+                      class="mt-1"
+                    >
+                      <span class="badge text-bg-light">{{ key }}</span>
+                      <pre
+                        v-if="isWideOutput(key, value)"
+                        class="small bg-dark text-light rounded p-2 mt-1 mb-0 workflow-output"
+                      >{{ wideOutput(value) }}</pre>
+                      <code v-else class="small ms-1">{{ inlineOutput(value) }}</code>
+                    </div>
+                  </div>
+                  <details v-if="step.stdout || step.stderr" class="mt-2">
+                    <summary class="small">Step output</summary>
+                    <pre
+                      v-if="step.stdout"
+                      class="small bg-dark text-light rounded p-2 mt-2 mb-2 workflow-output"
+                    >{{ step.stdout }}</pre>
+                    <pre
+                      v-if="step.stderr"
+                      class="small bg-danger-subtle text-danger-emphasis rounded p-2 mb-0 workflow-output"
+                    >{{ step.stderr }}</pre>
+                  </details>
+                </div>
+              </details>
+              <details
+                v-if="result.stdout || result.stderr"
+                class="mt-2"
+              >
+                <summary class="small">Output</summary>
+                <pre
+                  v-if="result.stdout"
+                  class="small bg-dark text-light rounded p-2 mt-2 mb-2 workflow-output"
+                >{{ result.stdout }}</pre>
+                <pre
+                  v-if="result.stderr"
+                  class="small bg-danger-subtle text-danger-emphasis rounded p-2 mb-0 workflow-output"
+                >{{ result.stderr }}</pre>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>

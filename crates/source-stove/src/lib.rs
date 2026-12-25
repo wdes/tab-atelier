@@ -18,6 +18,7 @@ pub mod server;
 pub mod service;
 pub mod users;
 pub mod util;
+pub mod workflows;
 
 #[cfg(test)]
 mod test_support;

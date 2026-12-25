@@ -11,11 +11,14 @@ use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rocket::http::{ContentType, Header, Method, Status};
 use rocket::local::blocking::Client;
 use serde_json::{Value, json};
@@ -471,6 +474,911 @@ fn committed_vite_assets_are_complete_and_served() {
     assert_eq!(response.status(), Status::NotFound);
 }
 
+fn php_available() -> bool {
+    ["phpr", "php"].iter().any(|binary| {
+        Command::new(binary)
+            .arg("-v")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok()
+    })
+}
+
+fn base64_text(text: &str) -> String {
+    STANDARD.encode(text.as_bytes())
+}
+
+const CI_WORKFLOW: &str = "name: CI\non: [push, pull_request]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4.0.0\n      - uses: actions/cache@main\n      - uses: actions/pin@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n      - uses: ./local-action\n      - uses: docker://alpine:3\n      - run: echo test\n";
+
+const LINT_WORKFLOW: &str =
+    "name: Lint\non: push\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n";
+
+fn workflow_action_mock() -> MockServer {
+    MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v3/repos/acme/widget/contents/.github/workflows?")
+            || path == "/api/v3/repos/acme/widget/contents/.github/workflows"
+        {
+            MockResponse::json(json!([
+                {"type": "file", "path": ".github/workflows/ci.yml"},
+                {"type": "file", "path": ".github/workflows/lint.yaml"},
+                {"type": "dir", "path": ".github/workflows/ignored"}
+            ]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/contents/.github/workflows/ci.yml") {
+            if request.method == "PUT" {
+                MockResponse::json(json!({"content": {"path": ".github/workflows/ci.yml"}}))
+            } else {
+                MockResponse::json(json!({
+                    "sha": "sha-ci",
+                    "content": base64_text(CI_WORKFLOW)
+                }))
+            }
+        } else if path.starts_with("/api/v3/repos/acme/widget/contents/.github/workflows/lint.yaml") {
+            if request.method == "PUT" {
+                MockResponse::json(json!({"content": {"path": ".github/workflows/lint.yaml"}}))
+            } else {
+                MockResponse::json(json!({
+                    "sha": "sha-lint",
+                    "content": base64_text(LINT_WORKFLOW)
+                }))
+            }
+        } else if path.starts_with("/api/v3/repos/acme/widget/git/ref/heads/main") {
+            MockResponse::json(json!({"object": {"sha": "base-sha"}}))
+        } else if path == "/api/v3/repos/acme/widget/git/refs" && request.method == "POST" {
+            MockResponse::json(json!({"ref": "refs/heads/source-stove/test"}))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls") && request.method == "POST" {
+            MockResponse::json(json!({
+                "html_url": "https://github.test/acme/widget/pull/42",
+                "number": 42
+            }))
+        } else if path.starts_with("/api/v3/repos/actions/checkout/releases/latest") {
+            MockResponse::json(json!({"tag_name": "v5.2.0"}))
+        } else if path.starts_with("/api/v3/repos/actions/setup-node/releases/latest") {
+            MockResponse::json(json!({"tag_name": "v5.0.0"}))
+        } else if path.starts_with("/api/v3/repos/actions/cache/releases/latest") {
+            MockResponse::json(json!({"tag_name": "v5.1.0"}))
+        } else if path.starts_with("/api/v3/repos/actions/pin/releases/latest") {
+            MockResponse::json(json!({"tag_name": "v2.0.0"}))
+        } else if path.starts_with("/api/v3/repos/actions/pin/git/ref/tags/v2.0.0") {
+            MockResponse::json(json!({
+                "object": {"sha": "tag-object-sha", "type": "tag"}
+            }))
+        } else if path.starts_with("/api/v3/repos/actions/pin/git/tags/tag-object-sha") {
+            MockResponse::json(json!({
+                "object": {"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+            }))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: json!({"error": "not found"}).to_string(),
+            }
+        }
+    })
+}
+
+fn workflow_context<'a>(
+    workflow: &'a crate::workflows::SystemWorkflow,
+    repository: &'a Repository,
+    source: &'a Source,
+    api_base_url: &str,
+    inputs: &'a BTreeMap<String, String>,
+) -> crate::workflows::WorkflowContext<'a> {
+    crate::workflows::WorkflowContext {
+        workflow: crate::workflows::WorkflowInfo {
+            id: workflow.descriptor.id,
+            name: workflow.descriptor.name,
+        },
+        run_id: "test-run",
+        repository: crate::workflows::WorkflowRepository {
+            id: &repository.id,
+            path: &repository.path,
+            name: &repository.name,
+            provider: &repository.provider,
+            external_id: &repository.external_id,
+            default_branch: repository.default_branch.as_deref(),
+            web_url: &repository.web_url,
+            source: crate::workflows::WorkflowSource {
+                id: &source.id,
+                label: &source.label,
+                provider: &source.provider,
+                base_url: &source.base_url,
+                api_base_url: api_base_url.to_owned(),
+                actions_api_base_url: api_base_url.to_owned(),
+                username: &source.username,
+                token: &source.token,
+            },
+        },
+        inputs,
+    }
+}
+
+fn run_workflow_script(
+    workflow: &'static crate::workflows::SystemWorkflow,
+    context: &crate::workflows::WorkflowContext<'_>,
+) -> Result<crate::workflows::ScriptRunResult, String> {
+    crate::workflows::run_script_workflow(workflow, workflow.script_source().expect("script workflow"), context)
+}
+
+#[test]
+fn update_github_actions_script_produces_diff_output() {
+    if !php_available() {
+        eprintln!("skipping PHP action test: no phpr or php runtime");
+        return;
+    }
+    let mock = workflow_action_mock();
+    let source = source_for("github", &mock.base_url);
+    let repository = Repository {
+        id: "repo-widget".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "101".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+    };
+    let action = crate::workflows::find("update-gh-actions").unwrap();
+    let inputs = BTreeMap::new();
+    let api_base = format!("{}/api/v3", mock.base_url);
+    let context = workflow_context(action, &repository, &source, &api_base, &inputs);
+    let result = run_workflow_script(action, &context).unwrap();
+    assert!(
+        result.success && result.exit_code == Some(0),
+        "stdout={} stderr={}",
+        result.stdout,
+        result.stderr
+    );
+    assert!(result.runtime == "php" || result.runtime == "phpr");
+    assert!(result.stdout.contains("actions/checkout@v4 -> v5"), "{}", result.stdout);
+    assert!(result.stdout.contains("actions/setup-node@v4.0.0 -> v5.0.0"));
+    assert!(result.stdout.contains("actions/cache@main -> v5.1.0"));
+    assert!(
+        result
+            .stdout
+            .contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    );
+    assert!(
+        result
+            .stdout
+            .contains("Updated 1 workflow file(s), 4 action reference(s) in diff output.")
+    );
+
+    let outputs = &result.outputs;
+    assert_eq!(outputs["has_changes"], true);
+    assert_eq!(outputs["files"], json!([".github/workflows/ci.yml"]));
+    assert_eq!(outputs["changes"].as_array().unwrap().len(), 4);
+    let diff = outputs["diff"].as_str().unwrap();
+    assert!(diff.contains("diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml"));
+    assert!(diff.contains("-      - uses: actions/checkout@v4"));
+    assert!(diff.contains("+      - uses: actions/checkout@v5"));
+    assert!(diff.contains("+      - uses: actions/setup-node@v5.0.0"));
+    assert!(diff.contains("+      - uses: actions/cache@v5.1.0"));
+    assert!(diff.contains("+      - uses: actions/pin@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    assert!(diff.contains("       - uses: ./local-action"));
+    assert!(diff.contains("       - uses: docker://alpine:3"));
+    assert!(!diff.contains("lint.yaml"));
+
+    let requests = mock.requests();
+    assert!(
+        !requests.iter().any(|request| request.method == "PUT"),
+        "update workflow must not commit directly"
+    );
+    assert!(
+        requests
+            .iter()
+            .filter(|request| request.path.contains("/repos/acme/widget/"))
+            .all(|request| request.header("authorization") == Some(&format!("Bearer {}", source.token)))
+    );
+}
+
+#[test]
+fn open_pr_workflow_opens_pull_requests_on_github_gitea_and_gitlab() {
+    if !php_available() {
+        eprintln!("skipping PHP workflow test: no phpr or php runtime");
+        return;
+    }
+    let github_mock = workflow_action_mock();
+    let github_source = source_for("github", &github_mock.base_url);
+    let github_repo = Repository {
+        id: "repo-widget".to_owned(),
+        source_id: github_source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "101".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+    };
+    let update_workflow = crate::workflows::find("update-gh-actions").unwrap();
+    let no_inputs = BTreeMap::new();
+    let update_base = format!("{}/api/v3", github_mock.base_url);
+    let update_context = workflow_context(update_workflow, &github_repo, &github_source, &update_base, &no_inputs);
+    let update = run_workflow_script(update_workflow, &update_context).unwrap();
+    assert!(update.success, "{}", update.stdout);
+    let diff = update.outputs["diff"].as_str().unwrap().to_owned();
+    assert!(!diff.is_empty());
+
+    let open_pr = crate::workflows::find("open-pr").unwrap();
+    let mut pr_inputs = BTreeMap::new();
+    pr_inputs.insert("diff".to_owned(), diff);
+    pr_inputs.insert("title".to_owned(), "Update actions".to_owned());
+    pr_inputs.insert("description".to_owned(), "Generated by Source Stove".to_owned());
+    pr_inputs.insert("branch".to_owned(), "source-stove/test".to_owned());
+
+    // GitHub
+    let context = workflow_context(open_pr, &github_repo, &github_source, &update_base, &pr_inputs);
+    let created = run_workflow_script(open_pr, &context).unwrap();
+    assert!(created.success, "{}", created.stdout);
+    assert_eq!(created.outputs["url"], "https://github.test/acme/widget/pull/42");
+    assert_eq!(created.outputs["number"], 42);
+    assert_eq!(created.outputs["branch"], "source-stove/test");
+    assert_eq!(created.outputs["provider"], "github");
+    assert_eq!(created.outputs["skipped"], false);
+    assert_eq!(created.outputs["files"], json!([".github/workflows/ci.yml"]));
+    let requests = github_mock.requests();
+    let put = requests
+        .iter()
+        .find(|request| request.method == "PUT")
+        .expect("github file update");
+    let payload: Value = serde_json::from_str(&put.body).unwrap();
+    assert_eq!(payload["sha"], "sha-ci");
+    assert_eq!(payload["branch"], "source-stove/test");
+    let updated = String::from_utf8(STANDARD.decode(payload["content"].as_str().unwrap()).unwrap()).unwrap();
+    assert!(updated.contains("uses: actions/checkout@v5"));
+    assert!(updated.contains("uses: actions/setup-node@v5.0.0"));
+    assert!(updated.contains("uses: actions/cache@v5.1.0"));
+    assert!(updated.contains("uses: actions/pin@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    assert!(updated.contains("uses: ./local-action"));
+    assert!(updated.contains("uses: docker://alpine:3"));
+    let refs = requests
+        .iter()
+        .find(|request| request.path == "/api/v3/repos/acme/widget/git/refs")
+        .unwrap();
+    let refs_payload: Value = serde_json::from_str(&refs.body).unwrap();
+    assert_eq!(refs_payload["ref"], "refs/heads/source-stove/test");
+    assert_eq!(refs_payload["sha"], "base-sha");
+    let pull = requests
+        .iter()
+        .find(|request| request.path == "/api/v3/repos/acme/widget/pulls")
+        .unwrap();
+    let pull_payload: Value = serde_json::from_str(&pull.body).unwrap();
+    assert_eq!(pull_payload["title"], "Update actions");
+    assert_eq!(pull_payload["body"], "Generated by Source Stove");
+    assert_eq!(pull_payload["head"], "source-stove/test");
+    assert_eq!(pull_payload["base"], "main");
+    assert!(
+        requests
+            .iter()
+            .filter(|request| request.path.contains("/repos/acme/widget/"))
+            .all(|request| request.header("authorization") == Some(&format!("Bearer {}", github_source.token)))
+    );
+
+    // Gitea
+    let gitea_mock = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v1/repos/org/tool/contents/.github/workflows/ci.yml") {
+            if request.method == "PUT" {
+                MockResponse::json(json!({"content": {}}))
+            } else {
+                MockResponse::json(json!({
+                    "sha": "gitea-sha",
+                    "content": base64_text(CI_WORKFLOW)
+                }))
+            }
+        } else if path == "/api/v1/repos/org/tool/branches" && request.method == "POST" {
+            MockResponse {
+                status: 201,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        } else if path == "/api/v1/repos/org/tool/pulls" && request.method == "POST" {
+            MockResponse::json(json!({
+                "html_url": "https://gitea.test/org/tool/pulls/3",
+                "number": 3
+            }))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_source = source_for("gitea", &gitea_mock.base_url);
+    let gitea_repo = Repository {
+        id: "repo-gitea".to_owned(),
+        source_id: gitea_source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "9".to_owned(),
+        path: "org/tool".to_owned(),
+        name: "tool".to_owned(),
+        ..github_repo.clone()
+    };
+    let gitea_base = format!("{}/api/v1", gitea_mock.base_url);
+    let context = workflow_context(open_pr, &gitea_repo, &gitea_source, &gitea_base, &pr_inputs);
+    let gitea_result = run_workflow_script(open_pr, &context).unwrap();
+    assert!(gitea_result.success, "{}", gitea_result.stdout);
+    assert_eq!(gitea_result.outputs["url"], "https://gitea.test/org/tool/pulls/3");
+    assert_eq!(gitea_result.outputs["number"], 3);
+    assert_eq!(gitea_result.outputs["provider"], "gitea");
+    let gitea_requests = gitea_mock.requests();
+    let gitea_put = gitea_requests.iter().find(|request| request.method == "PUT").unwrap();
+    let gitea_payload: Value = serde_json::from_str(&gitea_put.body).unwrap();
+    let gitea_content =
+        String::from_utf8(STANDARD.decode(gitea_payload["content"].as_str().unwrap()).unwrap()).unwrap();
+    assert!(gitea_content.contains("uses: actions/checkout@v5"));
+    let gitea_branch = gitea_requests
+        .iter()
+        .find(|request| request.path == "/api/v1/repos/org/tool/branches")
+        .unwrap();
+    let gitea_branch_payload: Value = serde_json::from_str(&gitea_branch.body).unwrap();
+    assert_eq!(gitea_branch_payload["new_branch_name"], "source-stove/test");
+    assert_eq!(gitea_branch_payload["old_branch_name"], "main");
+    let gitea_pull = gitea_requests
+        .iter()
+        .find(|request| request.path == "/api/v1/repos/org/tool/pulls")
+        .unwrap();
+    let gitea_pull_payload: Value = serde_json::from_str(&gitea_pull.body).unwrap();
+    assert_eq!(gitea_pull_payload["title"], "Update actions");
+    assert_eq!(gitea_pull_payload["body"], "Generated by Source Stove");
+    assert!(
+        gitea_requests
+            .iter()
+            .all(|request| request.header("authorization") == Some(&format!("token {}", gitea_source.token)))
+    );
+
+    // GitLab
+    let gitlab_mock = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v4/projects/7/repository/files/") && path.contains("/raw") {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: CI_WORKFLOW.to_owned(),
+            }
+        } else if (path == "/api/v4/projects/7/repository/branches" || path == "/api/v4/projects/7/repository/commits")
+            && request.method == "POST"
+        {
+            MockResponse {
+                status: 201,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        } else if path == "/api/v4/projects/7/merge_requests" && request.method == "POST" {
+            MockResponse {
+                status: 201,
+                headers: Vec::new(),
+                body: json!({
+                    "web_url": "https://gitlab.test/team/app/-/merge_requests/8",
+                    "iid": 8
+                })
+                .to_string(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab_source = source_for("gitlab", &gitlab_mock.base_url);
+    let gitlab_repo = Repository {
+        id: "repo-gitlab".to_owned(),
+        source_id: gitlab_source.id.clone(),
+        provider: "gitlab".to_owned(),
+        external_id: "7".to_owned(),
+        path: "team/app".to_owned(),
+        name: "app".to_owned(),
+        ..github_repo.clone()
+    };
+    let gitlab_base = format!("{}/api/v4", gitlab_mock.base_url);
+    let context = workflow_context(open_pr, &gitlab_repo, &gitlab_source, &gitlab_base, &pr_inputs);
+    let gitlab_result = run_workflow_script(open_pr, &context).unwrap();
+    assert!(gitlab_result.success, "{}", gitlab_result.stdout);
+    assert_eq!(
+        gitlab_result.outputs["url"],
+        "https://gitlab.test/team/app/-/merge_requests/8"
+    );
+    assert_eq!(gitlab_result.outputs["number"], 8);
+    assert_eq!(gitlab_result.outputs["provider"], "gitlab");
+    let gitlab_requests = gitlab_mock.requests();
+    let commit = gitlab_requests
+        .iter()
+        .find(|request| request.path == "/api/v4/projects/7/repository/commits")
+        .unwrap();
+    let commit_payload: Value = serde_json::from_str(&commit.body).unwrap();
+    assert_eq!(commit_payload["branch"], "source-stove/test");
+    let action = &commit_payload["actions"][0];
+    assert_eq!(action["action"], "update");
+    assert_eq!(action["file_path"], ".github/workflows/ci.yml");
+    let commit_content = action["content"].as_str().unwrap();
+    assert!(commit_content.contains("uses: actions/checkout@v5"));
+    assert!(commit_content.contains("uses: actions/setup-node@v5.0.0"));
+    let merge = gitlab_requests
+        .iter()
+        .find(|request| request.path == "/api/v4/projects/7/merge_requests")
+        .unwrap();
+    let merge_payload: Value = serde_json::from_str(&merge.body).unwrap();
+    assert_eq!(merge_payload["source_branch"], "source-stove/test");
+    assert_eq!(merge_payload["target_branch"], "main");
+    assert_eq!(merge_payload["title"], "Update actions");
+    assert_eq!(merge_payload["description"], "Generated by Source Stove");
+    assert!(
+        gitlab_requests
+            .iter()
+            .all(|request| request.header("private-token") == Some(gitlab_source.token.as_str()))
+    );
+}
+
+#[test]
+fn validate_yaml_action_validates_text_and_repository_files() {
+    if !php_available() {
+        eprintln!("skipping PHP action test: no phpr or php runtime");
+        return;
+    }
+    let action = crate::workflows::find("validate-yaml").unwrap();
+    let source = source_for("github", "http://127.0.0.1:1");
+    let repository = Repository {
+        id: "repo-widget".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "101".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+    };
+    let mut inputs = BTreeMap::new();
+    inputs.insert(
+        "yaml_text".to_owned(),
+        "name: CI\non: push\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n".to_owned(),
+    );
+    let context = workflow_context(action, &repository, &source, "http://127.0.0.1:1/api/v3", &inputs);
+    let valid = run_workflow_script(action, &context).unwrap();
+    assert!(valid.success, "{}", valid.stdout);
+    assert!(valid.stdout.contains("YAML is valid: inline YAML text"));
+
+    inputs.insert("yaml_text".to_owned(), "name: [unclosed".to_owned());
+    let context = workflow_context(action, &repository, &source, "http://127.0.0.1:1/api/v3", &inputs);
+    let invalid = run_workflow_script(action, &context).unwrap();
+    assert!(!invalid.success);
+    assert!(
+        invalid
+            .stdout
+            .contains("YAML is invalid at line 1: unclosed flow collection"),
+        "{}",
+        invalid.stdout
+    );
+
+    let mock = MockServer::start(|request| {
+        if request
+            .path
+            .starts_with("/api/v3/repos/acme/widget/contents/.github/workflows/ci.yml")
+        {
+            MockResponse::json(json!({
+                "content": base64_text(CI_WORKFLOW)
+            }))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let mock_source = source_for("github", &mock.base_url);
+    let mut file_inputs = BTreeMap::new();
+    file_inputs.insert("file_path".to_owned(), ".github/workflows/ci.yml".to_owned());
+    let api_base = format!("{}/api/v3", mock.base_url);
+    let context = workflow_context(action, &repository, &mock_source, &api_base, &file_inputs);
+    let file_result = run_workflow_script(action, &context).unwrap();
+    assert!(file_result.success, "{}", file_result.stdout);
+    assert!(file_result.stdout.contains("YAML is valid: .github/workflows/ci.yml"));
+
+    let mut both = BTreeMap::new();
+    both.insert("file_path".to_owned(), ".github/workflows/ci.yml".to_owned());
+    both.insert("yaml_text".to_owned(), "name: CI".to_owned());
+    let context = workflow_context(action, &repository, &mock_source, &api_base, &both);
+    let both_result = run_workflow_script(action, &context).unwrap();
+    assert!(!both_result.success);
+    assert!(
+        both_result
+            .stdout
+            .contains("provide either file_path or yaml_text, not both")
+    );
+
+    // Anchor with nested block is valid YAML.
+    let mut anchored = BTreeMap::new();
+    anchored.insert(
+        "yaml_text".to_owned(),
+        "defaults: &defaults\n  runs-on: ubuntu-latest\njobs:\n  build:\n    <<: *defaults\n    steps:\n      - uses: actions/checkout@v4\n".to_owned(),
+    );
+    let context = workflow_context(action, &repository, &source, "http://127.0.0.1:1/api/v3", &anchored);
+    let anchor_result = run_workflow_script(action, &context).unwrap();
+    assert!(anchor_result.success, "{}", anchor_result.stdout);
+
+    // The same file input works on Gitea and GitLab through their own APIs.
+    let multi = MockServer::start(|request| {
+        if request
+            .path
+            .starts_with("/api/v1/repos/org/tool/contents/.github/workflows/ci.yml")
+        {
+            MockResponse::json(json!({"content": base64_text(CI_WORKFLOW)}))
+        } else if request.path.starts_with("/api/v4/projects/7/repository/files/") {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: CI_WORKFLOW.to_owned(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_source = source_for("gitea", &multi.base_url);
+    let gitea_repo = Repository {
+        id: "repo-gitea".to_owned(),
+        source_id: gitea_source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "9".to_owned(),
+        path: "org/tool".to_owned(),
+        name: "tool".to_owned(),
+        ..repository.clone()
+    };
+    let mut file_only = BTreeMap::new();
+    file_only.insert("file_path".to_owned(), ".github/workflows/ci.yml".to_owned());
+    let gitea_base = format!("{}/api/v1", multi.base_url);
+    let context = workflow_context(action, &gitea_repo, &gitea_source, &gitea_base, &file_only);
+    let gitea_result = run_workflow_script(action, &context).unwrap();
+    assert!(gitea_result.success, "{}", gitea_result.stdout);
+
+    let gitlab_source = source_for("gitlab", &multi.base_url);
+    let gitlab_repo = Repository {
+        id: "repo-gitlab".to_owned(),
+        source_id: gitlab_source.id.clone(),
+        provider: "gitlab".to_owned(),
+        external_id: "7".to_owned(),
+        path: "team/app".to_owned(),
+        name: "app".to_owned(),
+        ..repository.clone()
+    };
+    let gitlab_base = format!("{}/api/v4", multi.base_url);
+    let context = workflow_context(action, &gitlab_repo, &gitlab_source, &gitlab_base, &file_only);
+    let gitlab_result = run_workflow_script(action, &context).unwrap();
+    assert!(gitlab_result.success, "{}", gitlab_result.stdout);
+}
+
+#[test]
+fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
+    if !php_available() {
+        eprintln!("skipping PHP workflow test: no phpr or php runtime");
+        return;
+    }
+    let (_dir, state) = test_support::test_app("workflow-api");
+    let mock = workflow_action_mock();
+    let source = source_for("github", &mock.base_url);
+    let gitlab_source = Source {
+        id: "source-gitlab".to_owned(),
+        provider: "gitlab".to_owned(),
+        label: "GitLab".to_owned(),
+        base_url: "https://gitlab.example".to_owned(),
+        username: "alice".to_owned(),
+        token: "unit-gitlab".to_owned(),
+        created_at: 1,
+        last_sync_at: None,
+        last_error: None,
+    };
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.sources.push(gitlab_source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+        });
+        user.repositories.push(Repository {
+            id: "repo-gitlab".to_owned(),
+            source_id: gitlab_source.id,
+            provider: "gitlab".to_owned(),
+            external_id: "7".to_owned(),
+            path: "team/app".to_owned(),
+            name: "app".to_owned(),
+            description: None,
+            web_url: "https://gitlab.example/team/app".to_owned(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+        });
+        data.save().unwrap();
+    }
+    let mut users = UserStore::load(&state.users_path).unwrap();
+    users.add("alice", "password123").unwrap();
+    users.save().unwrap();
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let response = client
+        .post("/api/auth/login")
+        .header(ContentType::JSON)
+        .body(json!({"username": "alice", "password": "password123"}).to_string())
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    let set_cookie = response.headers().get_one("set-cookie").unwrap();
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+
+    let (status, definitions) = request_json(&client, &cookie, Method::Get, "/api/workflows", None);
+    assert_eq!(status, Status::Ok);
+    let definitions = definitions.as_array().unwrap();
+    assert_eq!(definitions.len(), 4);
+    let composite = definitions
+        .iter()
+        .find(|definition| definition["id"] == "update-gh-actions-pr")
+        .unwrap();
+    assert_eq!(composite["kind"], "workflow");
+    assert_eq!(composite["inputs"].as_array().unwrap().len(), 2);
+    assert_eq!(composite["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(composite["steps"][0]["workflow_id"], "update-gh-actions");
+    assert_eq!(composite["steps"][1]["workflow_id"], "open-pr");
+    let updater = definitions
+        .iter()
+        .find(|definition| definition["id"] == "update-gh-actions")
+        .unwrap();
+    assert_eq!(updater["outputs"][0]["name"], "diff");
+    let open_pr = definitions
+        .iter()
+        .find(|definition| definition["id"] == "open-pr")
+        .unwrap();
+    assert_eq!(open_pr["inputs"].as_array().unwrap().len(), 4);
+    let validate = definitions
+        .iter()
+        .find(|definition| definition["id"] == "validate-yaml")
+        .unwrap();
+    assert_eq!(validate["inputs"].as_array().unwrap().len(), 2);
+    assert_eq!(validate["outputs"][0]["name"], "valid");
+
+    // Invalid inputs and empty selections are rejected.
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(json!({"workflow_id": "update-gh-actions", "repository_ids": []})),
+    );
+    assert_eq!(status, Status::BadRequest);
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(json!({"workflow_id": "update-gh-actions", "repository_ids": ["repo-widget"], "inputs": {"bogus": "x"}})),
+    );
+    assert_eq!(status, Status::BadRequest);
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(
+            json!({"workflow_id": "update-gh-actions-pr", "repository_ids": ["repo-widget"], "inputs": {"title": "", "description": "x"}}),
+        ),
+    );
+    assert_eq!(status, Status::BadRequest);
+
+    // One run over a list: GitHub succeeds with diff output, GitLab is skipped.
+    let (status, started) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(json!({
+            "workflow_id": "update-gh-actions",
+            "repository_ids": ["repo-widget", "repo-gitlab", "repo-widget"]
+        })),
+    );
+    assert_eq!(status, Status::Accepted, "{started}");
+    assert_eq!(started["total"], 2);
+    let run_id = started["id"].as_str().unwrap().to_owned();
+    let mut finished = Value::Null;
+    for _ in 0..100 {
+        let (status, current) = request_json(
+            &client,
+            &cookie,
+            Method::Get,
+            &format!("/api/workflows/runs/{run_id}"),
+            None,
+        );
+        assert_eq!(status, Status::Ok);
+        if current["status"] != "running" {
+            finished = current;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_ne!(finished, Value::Null, "workflow run did not finish");
+    assert_eq!(finished["status"], "success");
+    assert_eq!(finished["workflow_id"], "update-gh-actions");
+    assert_eq!(finished["results"].as_array().unwrap().len(), 2);
+    assert_eq!(finished["results"][0]["status"], "success");
+    assert!(
+        finished["results"][0]["outputs"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+      - uses: actions/checkout@v5")
+    );
+    assert_eq!(finished["results"][1]["status"], "skipped");
+
+    let (status, runs) = request_json(&client, &cookie, Method::Get, "/api/workflows/runs", None);
+    assert_eq!(status, Status::Ok);
+    assert_eq!(runs.as_array().unwrap().len(), 1);
+
+    // Composite workflow calls update-gh-actions then open-pr with its diff.
+    let (status, started) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(json!({
+            "workflow_id": "update-gh-actions-pr",
+            "repository_ids": ["repo-widget"],
+            "inputs": {
+                "title": "Update actions",
+                "description": "Generated by Source Stove"
+            }
+        })),
+    );
+    assert_eq!(status, Status::Accepted, "{started}");
+    let run_id = started["id"].as_str().unwrap().to_owned();
+    let mut composite = Value::Null;
+    for _ in 0..100 {
+        let (_, current) = request_json(
+            &client,
+            &cookie,
+            Method::Get,
+            &format!("/api/workflows/runs/{run_id}"),
+            None,
+        );
+        if current["status"] != "running" {
+            composite = current;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_ne!(composite, Value::Null);
+    assert_eq!(composite["status"], "success", "{composite}");
+    assert_eq!(composite["results"][0]["status"], "success");
+    let result = &composite["results"][0];
+    assert_eq!(result["outputs"]["url"], "https://github.test/acme/widget/pull/42");
+    assert_eq!(result["outputs"]["number"], 42);
+    assert_eq!(result["outputs"]["skipped"], false);
+    assert!(
+        result["outputs"]["branch"]
+            .as_str()
+            .unwrap()
+            .starts_with("source-stove/update-actions-")
+    );
+    assert!(
+        result["outputs"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+      - uses: actions/checkout@v5")
+    );
+    let steps = result["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["step_id"], "update");
+    assert_eq!(steps[0]["workflow_id"], "update-gh-actions");
+    assert_eq!(steps[0]["status"], "success");
+    assert!(
+        steps[0]["outputs"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("diff --git a/.github/workflows/ci.yml")
+    );
+    assert_eq!(steps[1]["step_id"], "open_pr");
+    assert_eq!(steps[1]["workflow_id"], "open-pr");
+    assert_eq!(steps[1]["status"], "success");
+    assert_eq!(steps[1]["outputs"]["number"], 42);
+
+    let pull = mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "POST" && request.path == "/api/v3/repos/acme/widget/pulls")
+        .expect("pull request request");
+    let pull_payload: Value = serde_json::from_str(&pull.body).unwrap();
+    assert_eq!(pull_payload["title"], "Update actions");
+    assert_eq!(pull_payload["body"], "Generated by Source Stove");
+    assert_eq!(pull_payload["base"], "main");
+    assert_eq!(pull_payload["head"], result["outputs"]["branch"]);
+
+    // YAML text input run fails cleanly on invalid YAML and exposes outputs.
+    let (status, started) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(json!({
+            "workflow_id": "validate-yaml",
+            "repository_ids": ["repo-widget"],
+            "inputs": {"yaml_text": "name: [unclosed"}
+        })),
+    );
+    assert_eq!(status, Status::Accepted, "{started}");
+    let run_id = started["id"].as_str().unwrap().to_owned();
+    let mut failed = Value::Null;
+    for _ in 0..100 {
+        let (_, current) = request_json(
+            &client,
+            &cookie,
+            Method::Get,
+            &format!("/api/workflows/runs/{run_id}"),
+            None,
+        );
+        if current["status"] != "running" {
+            failed = current;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_ne!(failed, Value::Null);
+    assert_eq!(failed["status"], "failed");
+    assert!(
+        failed["results"][0]["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("YAML is invalid at line 1")
+    );
+    assert_eq!(failed["results"][0]["outputs"]["valid"], false);
+    assert_eq!(failed["results"][0]["outputs"]["label"], "inline YAML text");
+}
+
 // ---------------------------------------------------------------------------
 // Mock HTTP server for provider and API tests
 // ---------------------------------------------------------------------------
@@ -480,6 +1388,7 @@ struct RecordedRequest {
     method: String,
     path: String,
     headers: BTreeMap<String, String>,
+    body: String,
 }
 
 impl RecordedRequest {
@@ -572,20 +1481,18 @@ fn handle_connection(
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut bytes = Vec::new();
-    let mut chunk = [0_u8; 1024];
-    loop {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                bytes.extend_from_slice(&chunk[..read]);
-                if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
+    let mut chunk = [0_u8; 4096];
+    let header_end = loop {
+        if let Some(index) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            break index;
         }
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let mut lines = text.split("\r\n");
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break bytes.len(),
+            Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+        }
+    };
+    let header_text = String::from_utf8_lossy(&bytes[..header_end.min(bytes.len())]);
+    let mut lines = header_text.split("\r\n");
     let request_line = lines.next().unwrap_or_default();
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_owned();
@@ -599,7 +1506,25 @@ fn handle_connection(
             headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
         }
     }
-    let request = RecordedRequest { method, path, headers };
+    let content_length = headers
+        .get("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let body_start = (header_end + 4).min(bytes.len());
+    while bytes.len() < body_start.saturating_add(content_length) {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+        }
+    }
+    let body_end = body_start.saturating_add(content_length).min(bytes.len());
+    let body = String::from_utf8_lossy(&bytes[body_start..body_end]).into_owned();
+    let request = RecordedRequest {
+        method,
+        path,
+        headers,
+        body,
+    };
     let response = handler(&request);
     requests.lock().unwrap().push(request);
     let reason = match response.status {

@@ -84,3 +84,93 @@ export interface ImapAccountView {
 export interface Me {
   username: string
 }
+
+export interface ActionInputDescriptor {
+  name: string
+  label: string
+  kind: string
+  required: boolean
+  placeholder: string
+  help: string
+}
+
+export interface WorkflowOutputDescriptor {
+  name: string
+  label: string
+  kind: string
+  description: string
+}
+
+export interface WorkflowInputBinding {
+  name: string
+  template: string
+}
+
+export interface WorkflowStepDescriptor {
+  id: string
+  workflow_id: string
+  inputs: WorkflowInputBinding[]
+}
+
+export interface WorkflowOutputBinding {
+  name: string
+  template: string
+}
+
+export interface WorkflowDescriptor {
+  id: string
+  name: string
+  description: string
+  language: string
+  kind: 'script' | 'workflow'
+  script_name: string | null
+  providers: string[]
+  inputs: ActionInputDescriptor[]
+  outputs: WorkflowOutputDescriptor[]
+  steps: WorkflowStepDescriptor[]
+  output_bindings: WorkflowOutputBinding[]
+}
+
+export interface WorkflowStepResult {
+  step_id: string
+  workflow_id: string
+  status: 'success' | 'failed' | 'skipped'
+  summary: string
+  stdout: string
+  stderr: string
+  outputs: Record<string, unknown>
+  runtime: string | null
+  exit_code: number | null
+  started_at: number
+  finished_at: number
+  steps: WorkflowStepResult[]
+}
+
+export interface WorkflowTargetResult {
+  repository_id: string
+  repository_path: string
+  provider: string
+  status: 'success' | 'failed' | 'skipped'
+  summary: string
+  stdout: string
+  stderr: string
+  outputs: Record<string, unknown>
+  steps: WorkflowStepResult[]
+  runtime: string | null
+  exit_code: number | null
+  started_at: number
+  finished_at: number
+}
+
+export interface WorkflowRun {
+  id: string
+  workflow_id: string
+  workflow_name: string
+  status: 'running' | 'success' | 'partial' | 'failed'
+  total: number
+  repository_ids: string[]
+  inputs: Record<string, string>
+  created_at: number
+  finished_at: number | null
+  results: WorkflowTargetResult[]
+}

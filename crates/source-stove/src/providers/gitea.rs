@@ -138,6 +138,10 @@ impl Provider for GiteaProvider {
         }
     }
 
+    fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
+        Ok(Self::api_base(source)?.to_string())
+    }
+
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
         let repo_path = headers
             .get("x-gitea-repository-path")

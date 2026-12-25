@@ -67,3 +67,25 @@ body {
   color: #fff;
   font-weight: 700;
 }
+
+.action-choice {
+  cursor: pointer;
+  border: 1px solid var(--bs-border-color);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.action-choice:hover {
+  border-color: var(--stove-accent);
+}
+
+.action-choice.selected {
+  border-color: var(--stove-accent);
+  box-shadow: 0 0 0 0.2rem rgba(180, 83, 9, 0.2);
+}
+
+.workflow-output {
+  max-height: 22rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

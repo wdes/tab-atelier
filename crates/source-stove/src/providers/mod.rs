@@ -170,6 +170,13 @@ pub trait Provider: Send + Sync {
     /// Returns a provider/API error.
     fn fetch_counts(&self, source: &Source, repository: &Repository) -> Result<ProviderCounts, ProviderError>;
 
+    /// Base URL of the provider's REST API for this source.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the source's base URL is invalid.
+    fn api_base_url(&self, source: &Source) -> Result<String, ProviderError>;
+
     /// Match repository activity headers for this provider.
     fn match_email(&self, _headers: &EmailHeaders) -> Option<EmailSignal> {
         None

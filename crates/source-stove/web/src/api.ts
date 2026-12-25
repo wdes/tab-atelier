@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import type {
+  WorkflowDescriptor,
   ImapAccountView,
   Me,
   Overview,
@@ -8,6 +9,7 @@ import type {
   ProviderDescriptor,
   RepositoryView,
   SourceView,
+  WorkflowRun,
 } from './types'
 
 export class ApiError extends Error {
@@ -129,6 +131,16 @@ export const api = {
     request<ImapAccountView>(`/api/imap/${encodeURIComponent(id)}/folders`),
   saveImapFolders: (id: string, selected: string[]) =>
     put<ImapAccountView>(`/api/imap/${encodeURIComponent(id)}/folders`, { selected }),
+  workflows: () => request<WorkflowDescriptor[]>('/api/workflows'),
+  workflowRuns: () => request<WorkflowRun[]>('/api/workflows/runs'),
+  workflowRun: (id: string) =>
+    request<WorkflowRun>(`/api/workflows/runs/${encodeURIComponent(id)}`),
+  runWorkflow: (workflowId: string, repositoryIds: string[], inputs: Record<string, string>) =>
+    post<WorkflowRun>('/api/workflows/runs', {
+      workflow_id: workflowId,
+      repository_ids: repositoryIds,
+      inputs,
+    }),
 }
 
 export function errorMessage(error: unknown): string {

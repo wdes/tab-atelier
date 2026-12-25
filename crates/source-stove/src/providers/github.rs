@@ -108,6 +108,10 @@ impl Provider for GitHubProvider {
         Ok(ProviderCounts { issues, open_prs })
     }
 
+    fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
+        Ok(Self::api_base(source)?.to_string())
+    }
+
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
         let repo_path = headers.get("list-id").and_then(parse_github_list_id)?;
         Some(EmailSignal {

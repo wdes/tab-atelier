@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::data::{
     ImapAccountView, ImapFolder, ProjectView, RepoCounts, Repository, RepositoryView, Source, SourceView, UserData,
+    WorkflowRun, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -458,4 +459,600 @@ pub fn spawn_imap_worker(state: Arc<AppState>, interval: Duration) {
     if let Err(error) = spawned {
         log::error!("source-stove: could not start IMAP worker: {error}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Workflow runs
+// ---------------------------------------------------------------------------
+
+fn validate_workflow_inputs(
+    descriptor: &crate::workflows::WorkflowDescriptor,
+    inputs: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut total = 0_usize;
+    for (name, value) in inputs {
+        let Some(definition) = descriptor.inputs.iter().find(|input| input.name == name) else {
+            return Err(format!("unknown input `{name}` for workflow `{}`", descriptor.id));
+        };
+        if definition.required && value.trim().is_empty() {
+            return Err(format!("input `{}` is required", definition.label));
+        }
+        if value.len() > 262_144 {
+            return Err(format!("input `{}` is too large", definition.label));
+        }
+        total += value.len();
+    }
+    if total > 1_048_576 {
+        return Err("workflow inputs are too large".to_owned());
+    }
+    Ok(())
+}
+
+/// Create and start a workflow run for one or more repositories.
+///
+/// # Errors
+///
+/// Returns an error for an unknown workflow, invalid inputs, an empty
+/// selection, an unavailable repository, or when state cannot be saved.
+pub fn start_workflow_run(
+    state: &Arc<AppState>,
+    username: &str,
+    workflow_id: &str,
+    repository_ids: &[String],
+    inputs: &std::collections::BTreeMap<String, String>,
+) -> Result<WorkflowRun, String> {
+    let workflow = crate::workflows::find(workflow_id).ok_or_else(|| format!("unknown workflow `{workflow_id}`"))?;
+    validate_workflow_inputs(&workflow.descriptor, inputs)?;
+    if repository_ids.is_empty() {
+        return Err("select at least one repository".to_owned());
+    }
+    let mut selected = Vec::new();
+    for id in repository_ids {
+        if !selected.contains(id) {
+            selected.push(id.clone());
+        }
+    }
+    let now = now_unix();
+    let run = {
+        let mut data = state.lock_data();
+        let user = data.user_mut(username);
+        for id in &selected {
+            let repository = user
+                .repositories
+                .iter()
+                .find(|repository| &repository.id == id)
+                .ok_or_else(|| format!("repository `{id}` not found"))?;
+            if !repository.available || repository.archived {
+                return Err(format!("repository `{}` is not available", repository.path));
+            }
+            if repository.dismissed {
+                return Err(format!(
+                    "repository `{}` is dismissed; restore it first",
+                    repository.path
+                ));
+            }
+        }
+        let run = WorkflowRun {
+            id: uuid::Uuid::new_v4().to_string(),
+            workflow_id: workflow.descriptor.id.to_owned(),
+            workflow_name: workflow.descriptor.name.to_owned(),
+            status: WorkflowRunStatus::Running,
+            total: selected.len(),
+            repository_ids: selected,
+            inputs: inputs.clone(),
+            created_at: now,
+            finished_at: None,
+            results: Vec::new(),
+        };
+        user.workflow_runs.push(run.clone());
+        if user.workflow_runs.len() > 50 {
+            let excess = user.workflow_runs.len() - 50;
+            user.workflow_runs.drain(0..excess);
+        }
+        data.save()?;
+        run
+    };
+    let thread_state = Arc::clone(state);
+    let username_owned = username.to_owned();
+    let run_id = run.id.clone();
+    let spawned = std::thread::Builder::new()
+        .name("source-stove-workflow".to_owned())
+        .spawn(move || execute_workflow_run(&thread_state, &username_owned, &run_id));
+    if let Err(error) = spawned {
+        let mut data = state.lock_data();
+        if let Some(stored) = data
+            .user_mut(username)
+            .workflow_runs
+            .iter_mut()
+            .find(|stored| stored.id == run.id)
+        {
+            stored.status = WorkflowRunStatus::Failed;
+            stored.finished_at = Some(now_unix());
+        }
+        let _ = data.save();
+        return Err(format!("start workflow worker: {error}"));
+    }
+    Ok(run)
+}
+
+/// Execute a previously created workflow run, updating state after each target.
+pub fn execute_workflow_run(state: &AppState, username: &str, run_id: &str) {
+    let (workflow_id, repository_ids, inputs) = {
+        let data = state.lock_data();
+        let Some(run) = data
+            .user(username)
+            .and_then(|user| user.workflow_runs.iter().find(|run| run.id == run_id))
+        else {
+            return;
+        };
+        (run.workflow_id.clone(), run.repository_ids.clone(), run.inputs.clone())
+    };
+    let Some(workflow) = crate::workflows::find(&workflow_id) else {
+        finalize_workflow_run(state, username, run_id);
+        return;
+    };
+    for repository_id in repository_ids {
+        let started_at = now_unix();
+        let snapshot = {
+            let data = state.lock_data();
+            data.user(username).and_then(|user| {
+                let repository = user
+                    .repositories
+                    .iter()
+                    .find(|repository| repository.id == repository_id)?;
+                let source = user.sources.iter().find(|source| source.id == repository.source_id)?;
+                Some((repository.clone(), source.clone()))
+            })
+        };
+        let result = match snapshot {
+            Some((repository, source)) => {
+                execute_workflow_for_repository(state, workflow, run_id, &repository, &source, &inputs, started_at)
+            }
+            None => WorkflowTargetResult {
+                repository_id: repository_id.clone(),
+                repository_path: repository_id.clone(),
+                provider: String::new(),
+                status: WorkflowTargetStatus::Failed,
+                summary: "repository or source no longer exists".to_owned(),
+                stdout: String::new(),
+                stderr: String::new(),
+                outputs: crate::workflows::empty_outputs(),
+                steps: Vec::new(),
+                runtime: None,
+                exit_code: None,
+                started_at,
+                finished_at: now_unix(),
+            },
+        };
+        append_workflow_result(state, username, run_id, result);
+    }
+    finalize_workflow_run(state, username, run_id);
+}
+
+struct DefinitionOutcome {
+    status: WorkflowTargetStatus,
+    summary: String,
+    stdout: String,
+    stderr: String,
+    outputs: serde_json::Value,
+    steps: Vec<crate::data::WorkflowStepResult>,
+    runtime: Option<String>,
+    exit_code: Option<i32>,
+    started_at: u64,
+    finished_at: u64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_workflow_for_repository(
+    state: &AppState,
+    workflow: &'static crate::workflows::SystemWorkflow,
+    run_id: &str,
+    repository: &Repository,
+    source: &Source,
+    inputs: &std::collections::BTreeMap<String, String>,
+    started_at: u64,
+) -> WorkflowTargetResult {
+    let outcome = execute_definition(state, workflow, run_id, repository, source, inputs, 0, started_at);
+    WorkflowTargetResult {
+        repository_id: repository.id.clone(),
+        repository_path: repository.path.clone(),
+        provider: repository.provider.clone(),
+        status: outcome.status,
+        summary: outcome.summary,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        outputs: outcome.outputs,
+        steps: outcome.steps,
+        runtime: outcome.runtime,
+        exit_code: outcome.exit_code,
+        started_at: outcome.started_at,
+        finished_at: outcome.finished_at,
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn execute_definition(
+    state: &AppState,
+    workflow: &'static crate::workflows::SystemWorkflow,
+    run_id: &str,
+    repository: &Repository,
+    source: &Source,
+    inputs: &std::collections::BTreeMap<String, String>,
+    depth: usize,
+    started_at: u64,
+) -> DefinitionOutcome {
+    if depth > 8 {
+        return DefinitionOutcome {
+            status: WorkflowTargetStatus::Failed,
+            summary: "workflow call depth exceeded".to_owned(),
+            stdout: String::new(),
+            stderr: String::new(),
+            outputs: crate::workflows::empty_outputs(),
+            steps: Vec::new(),
+            runtime: None,
+            exit_code: None,
+            started_at,
+            finished_at: now_unix(),
+        };
+    }
+    if !workflow.supports_provider(&repository.provider) {
+        return DefinitionOutcome {
+            status: WorkflowTargetStatus::Skipped,
+            summary: format!(
+                "workflow supports {}, not {}",
+                workflow.descriptor.providers.join(", "),
+                repository.provider
+            ),
+            stdout: String::new(),
+            stderr: String::new(),
+            outputs: crate::workflows::empty_outputs(),
+            steps: Vec::new(),
+            runtime: None,
+            exit_code: None,
+            started_at,
+            finished_at: now_unix(),
+        };
+    }
+    let api_base_url = match state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| format!("unknown provider `{}`", source.provider))
+        .and_then(|provider| provider.api_base_url(source).map_err(|error| error.to_string()))
+    {
+        Ok(value) => value,
+        Err(error) => {
+            return DefinitionOutcome {
+                status: WorkflowTargetStatus::Failed,
+                summary: error.clone(),
+                stdout: String::new(),
+                stderr: truncate_text(&error, 32_000),
+                outputs: crate::workflows::empty_outputs(),
+                steps: Vec::new(),
+                runtime: None,
+                exit_code: None,
+                started_at,
+                finished_at: now_unix(),
+            };
+        }
+    };
+    match &workflow.kind {
+        crate::workflows::WorkflowKind::Script { script, .. } => {
+            let context = crate::workflows::WorkflowContext {
+                workflow: crate::workflows::WorkflowInfo {
+                    id: workflow.descriptor.id,
+                    name: workflow.descriptor.name,
+                },
+                run_id,
+                repository: crate::workflows::WorkflowRepository {
+                    id: &repository.id,
+                    path: &repository.path,
+                    name: &repository.name,
+                    provider: &repository.provider,
+                    external_id: &repository.external_id,
+                    default_branch: repository.default_branch.as_deref(),
+                    web_url: &repository.web_url,
+                    source: crate::workflows::WorkflowSource {
+                        id: &source.id,
+                        label: &source.label,
+                        provider: &source.provider,
+                        base_url: &source.base_url,
+                        api_base_url: api_base_url.clone(),
+                        actions_api_base_url: api_base_url,
+                        username: &source.username,
+                        token: &source.token,
+                    },
+                },
+                inputs,
+            };
+            match crate::workflows::run_script_workflow(workflow, script, &context) {
+                Ok(process) => {
+                    let succeeded = process.success && process.exit_code == Some(0);
+                    let summary = summarize_script(&process);
+                    DefinitionOutcome {
+                        status: if succeeded {
+                            WorkflowTargetStatus::Success
+                        } else {
+                            WorkflowTargetStatus::Failed
+                        },
+                        summary,
+                        stdout: truncate_text(&process.stdout, 32_000),
+                        stderr: truncate_text(&process.stderr, 32_000),
+                        outputs: process.outputs,
+                        steps: Vec::new(),
+                        runtime: Some(process.runtime),
+                        exit_code: process.exit_code,
+                        started_at,
+                        finished_at: now_unix(),
+                    }
+                }
+                Err(error) => DefinitionOutcome {
+                    status: WorkflowTargetStatus::Failed,
+                    summary: error.clone(),
+                    stdout: String::new(),
+                    stderr: truncate_text(&error, 32_000),
+                    outputs: crate::workflows::empty_outputs(),
+                    steps: Vec::new(),
+                    runtime: None,
+                    exit_code: None,
+                    started_at,
+                    finished_at: now_unix(),
+                },
+            }
+        }
+        crate::workflows::WorkflowKind::Composite { steps, outputs } => {
+            let mut template_context = serde_json::json!({
+                "inputs": inputs,
+                "steps": {}
+            });
+            let mut step_results = Vec::new();
+            let mut last_summary = String::new();
+            let mut last_stdout = String::new();
+            let mut last_stderr = String::new();
+            let mut last_runtime = None;
+            let mut last_exit = None;
+            for step in *steps {
+                let step_started = now_unix();
+                let Some(child) = crate::workflows::find(step.workflow_id) else {
+                    let error = format!("unknown workflow `{}`", step.workflow_id);
+                    step_results.push(crate::data::WorkflowStepResult {
+                        step_id: step.id.to_owned(),
+                        workflow_id: step.workflow_id.to_owned(),
+                        status: WorkflowTargetStatus::Failed,
+                        summary: error.clone(),
+                        stdout: String::new(),
+                        stderr: error.clone(),
+                        outputs: crate::workflows::empty_outputs(),
+                        runtime: None,
+                        exit_code: None,
+                        started_at: step_started,
+                        finished_at: now_unix(),
+                        steps: Vec::new(),
+                    });
+                    return DefinitionOutcome {
+                        status: WorkflowTargetStatus::Failed,
+                        summary: error,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        outputs: crate::workflows::empty_outputs(),
+                        steps: step_results,
+                        runtime: None,
+                        exit_code: None,
+                        started_at,
+                        finished_at: now_unix(),
+                    };
+                };
+                let mut child_inputs = std::collections::BTreeMap::new();
+                for binding in step.inputs {
+                    child_inputs.insert(
+                        binding.name.to_owned(),
+                        crate::workflows::render_template(binding.template, &template_context),
+                    );
+                }
+                if let Err(error) = validate_workflow_inputs(&child.descriptor, &child_inputs) {
+                    step_results.push(crate::data::WorkflowStepResult {
+                        step_id: step.id.to_owned(),
+                        workflow_id: step.workflow_id.to_owned(),
+                        status: WorkflowTargetStatus::Failed,
+                        summary: error.clone(),
+                        stdout: String::new(),
+                        stderr: error.clone(),
+                        outputs: crate::workflows::empty_outputs(),
+                        runtime: None,
+                        exit_code: None,
+                        started_at: step_started,
+                        finished_at: now_unix(),
+                        steps: Vec::new(),
+                    });
+                    return DefinitionOutcome {
+                        status: WorkflowTargetStatus::Failed,
+                        summary: format!("step {}: {error}", step.id),
+                        stdout: String::new(),
+                        stderr: truncate_text(&error, 32_000),
+                        outputs: crate::workflows::empty_outputs(),
+                        steps: step_results,
+                        runtime: None,
+                        exit_code: None,
+                        started_at,
+                        finished_at: now_unix(),
+                    };
+                }
+                let outcome = execute_definition(
+                    state,
+                    child,
+                    run_id,
+                    repository,
+                    source,
+                    &child_inputs,
+                    depth + 1,
+                    step_started,
+                );
+                let step_outputs = outcome.outputs.clone();
+                let failed = outcome.status == WorkflowTargetStatus::Failed;
+                let summary = outcome.summary.clone();
+                let stdout = outcome.stdout.clone();
+                let stderr = outcome.stderr.clone();
+                let runtime = outcome.runtime.clone();
+                let exit_code = outcome.exit_code;
+                step_results.push(crate::data::WorkflowStepResult {
+                    step_id: step.id.to_owned(),
+                    workflow_id: step.workflow_id.to_owned(),
+                    status: outcome.status,
+                    summary: outcome.summary,
+                    stdout: outcome.stdout,
+                    stderr: outcome.stderr,
+                    outputs: step_outputs.clone(),
+                    runtime: outcome.runtime,
+                    exit_code: outcome.exit_code,
+                    started_at: step_started,
+                    finished_at: now_unix(),
+                    steps: outcome.steps,
+                });
+                if let Some(steps_map) = template_context
+                    .get_mut("steps")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    steps_map.insert(step.id.to_owned(), serde_json::json!({ "outputs": step_outputs }));
+                }
+                if failed {
+                    return DefinitionOutcome {
+                        status: WorkflowTargetStatus::Failed,
+                        summary: format!("step {} failed: {summary}", step.id),
+                        stdout,
+                        stderr,
+                        outputs: crate::workflows::empty_outputs(),
+                        steps: step_results,
+                        runtime,
+                        exit_code,
+                        started_at,
+                        finished_at: now_unix(),
+                    };
+                }
+                last_summary = summary;
+                last_stdout = stdout;
+                last_stderr = stderr;
+                last_runtime = runtime;
+                last_exit = exit_code;
+            }
+            let mut output_map = serde_json::Map::new();
+            for binding in *outputs {
+                output_map.insert(
+                    binding.name.to_owned(),
+                    crate::workflows::resolve_template_value(binding.template, &template_context),
+                );
+            }
+            DefinitionOutcome {
+                status: WorkflowTargetStatus::Success,
+                summary: if last_summary.is_empty() {
+                    "workflow completed".to_owned()
+                } else {
+                    last_summary
+                },
+                stdout: last_stdout,
+                stderr: last_stderr,
+                outputs: serde_json::Value::Object(output_map),
+                steps: step_results,
+                runtime: last_runtime,
+                exit_code: last_exit,
+                started_at,
+                finished_at: now_unix(),
+            }
+        }
+    }
+}
+
+fn append_workflow_result(state: &AppState, username: &str, run_id: &str, result: WorkflowTargetResult) {
+    let mut data = state.lock_data();
+    if let Some(run) = data
+        .user_mut(username)
+        .workflow_runs
+        .iter_mut()
+        .find(|run| run.id == run_id)
+    {
+        run.results.push(result);
+        if let Err(error) = data.save() {
+            log::error!("source-stove: save workflow result: {error}");
+        }
+    }
+}
+
+fn finalize_workflow_run(state: &AppState, username: &str, run_id: &str) {
+    let mut data = state.lock_data();
+    if let Some(run) = data
+        .user_mut(username)
+        .workflow_runs
+        .iter_mut()
+        .find(|run| run.id == run_id)
+    {
+        let failed = run
+            .results
+            .iter()
+            .filter(|result| result.status == WorkflowTargetStatus::Failed)
+            .count();
+        run.status = if run.results.is_empty() || failed == run.results.len() {
+            WorkflowRunStatus::Failed
+        } else if failed == 0 {
+            WorkflowRunStatus::Success
+        } else {
+            WorkflowRunStatus::Partial
+        };
+        run.finished_at = Some(now_unix());
+        if let Err(error) = data.save() {
+            log::error!("source-stove: finalize workflow run: {error}");
+        }
+    }
+}
+
+/// List a user's workflow runs, newest first.
+#[must_use]
+pub(crate) fn list_workflow_runs(state: &AppState, username: &str) -> Vec<WorkflowRun> {
+    let data = state.lock_data();
+    let mut runs = data
+        .user(username)
+        .map_or_else(Vec::new, |user| user.workflow_runs.clone());
+    runs.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    runs
+}
+
+/// Look up one workflow run belonging to a user.
+#[must_use]
+pub(crate) fn get_workflow_run(state: &AppState, username: &str, run_id: &str) -> Option<WorkflowRun> {
+    state
+        .lock_data()
+        .user(username)
+        .and_then(|user| user.workflow_runs.iter().find(|run| run.id == run_id).cloned())
+}
+
+fn summarize_script(process: &crate::workflows::ScriptRunResult) -> String {
+    let last_line = |text: &str| {
+        text.lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(line) = last_line(&process.stdout) {
+        return truncate_text(&line, 240);
+    }
+    if let Some(line) = last_line(&process.stderr) {
+        return truncate_text(&line, 240);
+    }
+    match process.exit_code {
+        Some(0) => "completed".to_owned(),
+        Some(code) => format!("script exited with status {code}"),
+        None => "script was terminated by a signal".to_owned(),
+    }
+}
+
+fn truncate_text(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let mut truncated = text.chars().take(max_chars).collect::<String>();
+    truncated.push_str("\n[truncated]");
+    truncated
 }

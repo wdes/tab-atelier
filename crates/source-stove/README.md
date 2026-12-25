@@ -14,6 +14,8 @@ providers and an IMAP mail watcher.
 - Issues and open PR/MR counts shown for set-up repositories
 - IMAP folder watcher: reads message headers only, recognises repository
   headers from providers, and refreshes matching repository counts
+- Workflow actions: run system-defined PHP actions against one repository or a
+  list of repositories, with action inputs and per-repository run history
 - Vue 3 + Vite front end styled with Bootstrap 5.3.9, served through the
   workspace `tab-atelier-web` crate's static asset layer
 
@@ -55,6 +57,46 @@ save the selection.
   `/usr/share/source-stove/web` if present, otherwise the crate's `assets/`.
 - `SOURCE_STOVE_IMAP_POLL_SECS`: background IMAP poll interval in seconds
   (default 30, `0` disables the worker).
+
+## Workflows
+
+The **Workflows** page runs system-defined workflows on one or many
+repositories. Workflows declare inputs and outputs, persist per-repository
+results (including structured outputs and child step results), and a workflow
+can call another workflow with input templates resolved from caller inputs and
+previous step outputs.
+
+Built-in workflows:
+
+- **Update GitHub Actions and open PR** (`update-gh-actions-pr`): composite
+  workflow with `title` and `description` inputs. Step `update` calls
+  `update-gh-actions`; step `open_pr` calls `open-pr` with
+  `diff = {{ steps.update.outputs.diff }}`, `title = {{ inputs.title }}` and
+  `description = {{ inputs.description }}`.
+- **Update GitHub Actions to latest** (`update-gh-actions`): reads
+  `.github/workflows/*.yml|yaml` from a GitHub repository, resolves each
+  `uses: owner/action@ref` to the action repository's latest release (or latest
+  tag), and emits a unified diff plus `files`, `changes` and `has_changes`
+  outputs. It does not commit anything.
+- **Open PR/MR from diff** (`open-pr`): inputs `diff`, `title`, `description`
+  and optional `branch`. Applies the unified diff on a new branch and opens a
+  pull request on GitHub/Gitea or a merge request on GitLab, returning `url`,
+  `number`, `branch`, `files` and `skipped` outputs.
+- **Validate YAML file or text** (`validate-yaml`): takes either a repository
+  `file_path` input (GitHub, GitLab or Gitea) or a `yaml_text` textarea input,
+  validates the YAML structure, and returns `valid`, `label`, `lines` and
+  `error` outputs.
+
+Scripts are embedded under `scripts/actions/`. They execute with the PHP
+runtime resolved from `SOURCE_STOVE_PHP_BIN`, then `phpr` (the Rust PHP runtime
+from php-rust), then `php`. The Debian package depends on
+`phpr-cli | php-cli` so either runtime works. Each script receives a private
+JSON context file as `argv[1]` (also `SOURCE_STOVE_CONTEXT`) containing
+`workflow`, `run_id`, `inputs`, and `repository` metadata plus source
+`base_url`, `api_base_url`, `actions_api_base_url` and token. Structured
+outputs are written as a JSON object to `argv[2]` (also
+`SOURCE_STOVE_OUTPUT_FILE`). Temporary files are owner-only and removed after
+the run.
 
 ## Debian package
 

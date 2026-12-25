@@ -63,7 +63,7 @@ priority = "optional"
 # connections, so ca-certificates is a runtime dependency. The web UI's
 # Bootstrap/CSS/JS bundle is committed under assets/ and built by Vite, so no
 # libjs-bootstrap5 package is needed.
-depends = "$auto, ca-certificates, adduser, init-system-helpers"
+depends = "$auto, ca-certificates, adduser, init-system-helpers, phpr-cli | php-cli"
 assets = [
     ["target/release/source-stove", "/usr/bin/", "755"],
     ["assets/index.html", "/usr/share/source-stove/web/", "644"],

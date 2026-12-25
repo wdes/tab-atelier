@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, errorMessage, formatTime } from '../api'
-import { navigate } from '../router'
+import { navigate, startWorkflowFor } from '../router'
 import type { Overview, RepositoryView } from '../types'
 
 const overview = ref<Overview | null>(null)
@@ -162,6 +162,12 @@ onMounted(load)
                   @click="refreshCounts(repository)"
                 >
                   Refresh counts
+                </button>
+                <button
+                  class="btn btn-sm btn-outline-primary"
+                  @click="startWorkflowFor([repository.id])"
+                >
+                  Run workflow
                 </button>
                 <button
                   class="btn btn-sm btn-outline-danger"

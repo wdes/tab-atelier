@@ -78,6 +78,15 @@ pub struct FolderSelection {
     selected: Vec<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RunWorkflowRequest {
+    workflow_id: String,
+    #[serde(default)]
+    repository_ids: Vec<String>,
+    #[serde(default)]
+    inputs: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Serialize)]
 struct Overview {
     projects: Vec<ProjectView>,
@@ -759,6 +768,44 @@ pub fn delete_imap(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
 }
 
 // ---------------------------------------------------------------------------
+// Workflow actions and runs
+// ---------------------------------------------------------------------------
+
+#[get("/api/workflows")]
+pub fn list_workflows(_user: AuthUser) -> Reply {
+    reply(200, &crate::workflows::descriptors())
+}
+
+#[get("/api/workflows/runs")]
+pub fn list_workflow_runs(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    reply(200, &service::list_workflow_runs(&state, &user.username))
+}
+
+#[post("/api/workflows/runs", data = "<body>")]
+pub fn start_workflow_run(body: Json<RunWorkflowRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+    let request = body.into_inner();
+    let state = state_of(state);
+    match service::start_workflow_run(
+        &state,
+        &user.username,
+        &request.workflow_id,
+        &request.repository_ids,
+        &request.inputs,
+    ) {
+        Ok(run) => reply(202, &run),
+        Err(error) => api_error(400, &error),
+    }
+}
+
+#[get("/api/workflows/runs/<id>")]
+pub fn get_workflow_run(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    service::get_workflow_run(&state, &user.username, id)
+        .map_or_else(|| api_error(404, "workflow run not found"), |run| reply(200, &run))
+}
+
+// ---------------------------------------------------------------------------
 // Static UI and SPA fallback
 // ---------------------------------------------------------------------------
 
@@ -861,6 +908,10 @@ pub fn all() -> Vec<rocket::Route> {
         refresh_imap_folders,
         save_imap_folders,
         delete_imap,
+        list_workflows,
+        list_workflow_runs,
+        start_workflow_run,
+        get_workflow_run,
         index,
         assets,
         preflight,

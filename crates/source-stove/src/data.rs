@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::util::write_private_atomic;
 
@@ -143,6 +144,102 @@ pub struct UserData {
     pub projects: Vec<Project>,
     #[serde(default)]
     pub imap_accounts: Vec<ImapAccount>,
+    #[serde(default)]
+    pub workflow_runs: Vec<WorkflowRun>,
+}
+
+/// Lifecycle state of one workflow run.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkflowRunStatus {
+    Running,
+    Success,
+    Partial,
+    Failed,
+}
+
+impl WorkflowRunStatus {
+    /// Whether the run has finished.
+    #[must_use]
+    pub const fn is_finished(self) -> bool {
+        !matches!(self, Self::Running)
+    }
+}
+
+/// Lifecycle state of one repository target inside a workflow run.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkflowTargetStatus {
+    Success,
+    Failed,
+    Skipped,
+}
+
+fn default_json_object() -> Value {
+    Value::Object(serde_json::Map::new())
+}
+
+/// Result of one child workflow call inside a composite workflow.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowStepResult {
+    pub step_id: String,
+    pub workflow_id: String,
+    pub status: WorkflowTargetStatus,
+    pub summary: String,
+    #[serde(default)]
+    pub stdout: String,
+    #[serde(default)]
+    pub stderr: String,
+    #[serde(default = "default_json_object")]
+    pub outputs: Value,
+    #[serde(default)]
+    pub runtime: Option<String>,
+    pub exit_code: Option<i32>,
+    pub started_at: u64,
+    pub finished_at: u64,
+    #[serde(default)]
+    pub steps: Vec<Self>,
+}
+
+/// Result of running a workflow on one repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowTargetResult {
+    pub repository_id: String,
+    pub repository_path: String,
+    pub provider: String,
+    pub status: WorkflowTargetStatus,
+    pub summary: String,
+    #[serde(default)]
+    pub stdout: String,
+    #[serde(default)]
+    pub stderr: String,
+    #[serde(default = "default_json_object")]
+    pub outputs: Value,
+    #[serde(default)]
+    pub steps: Vec<WorkflowStepResult>,
+    #[serde(default)]
+    pub runtime: Option<String>,
+    pub exit_code: Option<i32>,
+    pub started_at: u64,
+    pub finished_at: u64,
+}
+
+/// One execution of a system workflow over one or many repositories.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowRun {
+    pub id: String,
+    pub workflow_id: String,
+    pub workflow_name: String,
+    pub status: WorkflowRunStatus,
+    pub total: usize,
+    #[serde(default)]
+    pub repository_ids: Vec<String>,
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    pub created_at: u64,
+    pub finished_at: Option<u64>,
+    #[serde(default)]
+    pub results: Vec<WorkflowTargetResult>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
