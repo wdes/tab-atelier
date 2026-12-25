@@ -36,8 +36,21 @@ export function repositoryItemsPath(repositoryId: string, kind: RepositoryItemsK
   return `/repositories/${encodeURIComponent(repositoryId)}/${kind}`
 }
 
+export function parseProjectPath(pathname: string): string | null {
+  const match = /^\/projects\/([^/]+)$/.exec(pathname)
+  return match ? decodeURIComponent(match[1]) : null
+}
+
+export function projectPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}`
+}
+
 function normalize(pathname: string): string {
-  if (knownRoutes.has(pathname) || parseRepositoryItemsPath(pathname)) {
+  if (
+    knownRoutes.has(pathname) ||
+    parseRepositoryItemsPath(pathname) ||
+    parseProjectPath(pathname) !== null
+  ) {
     return pathname
   }
   return '/'

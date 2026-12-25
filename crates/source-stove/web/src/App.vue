@@ -5,12 +5,13 @@ import { api, errorMessage } from './api'
 import MdIcon from './components/MdIcon.vue'
 import { loadIcons } from './icons'
 import { setTimeZone } from './datetime'
-import { currentPath, navigate, parseRepositoryItemsPath } from './router'
+import { currentPath, navigate, parseProjectPath, parseRepositoryItemsPath } from './router'
 import AuditView from './views/AuditView.vue'
 import DismissedView from './views/DismissedView.vue'
 import EmailView from './views/EmailView.vue'
 import HomeView from './views/HomeView.vue'
 import LoginView from './views/LoginView.vue'
+import ProjectDetailView from './views/ProjectDetailView.vue'
 import ProjectsView from './views/ProjectsView.vue'
 import RepositoriesView from './views/RepositoriesView.vue'
 import RepositoryItemsView from './views/RepositoryItemsView.vue'
@@ -35,6 +36,7 @@ const links = [
 ]
 
 const itemRoute = computed(() => parseRepositoryItemsPath(currentPath.value))
+const projectRoute = computed(() => parseProjectPath(currentPath.value))
 
 onMounted(async () => {
   void loadIcons()
@@ -105,7 +107,12 @@ async function signOut(): Promise<void> {
             <li v-for="link in links" :key="link.path" class="nav-item">
               <a
                 class="nav-link"
-                :class="{ active: currentPath === link.path }"
+                :class="{
+                  active:
+                    link.path === '/projects'
+                      ? currentPath === '/projects' || projectRoute !== null
+                      : currentPath === link.path,
+                }"
                 :href="link.path"
                 @click.prevent="navigate(link.path)"
               >
@@ -126,6 +133,11 @@ async function signOut(): Promise<void> {
       <HomeView v-if="currentPath === '/'" />
       <RepositoriesView v-else-if="currentPath === '/repositories'" />
       <ProjectsView v-else-if="currentPath === '/projects'" />
+      <ProjectDetailView
+        v-else-if="projectRoute"
+        :key="projectRoute"
+        :project-id="projectRoute"
+      />
       <WorkflowsView v-else-if="currentPath === '/workflows'" />
       <DismissedView v-else-if="currentPath === '/dismissed'" />
       <SourcesView v-else-if="currentPath === '/sources'" />

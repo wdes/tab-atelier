@@ -4,7 +4,7 @@ import { onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
 import MdIcon from '../components/MdIcon.vue'
-import { navigate, repositoryItemsPath, startWorkflowFor } from '../router'
+import { navigate, projectPath, repositoryItemsPath, startWorkflowFor } from '../router'
 import type { Overview, RepositoryView } from '../types'
 
 const overview = ref<Overview | null>(null)
@@ -99,11 +99,19 @@ onMounted(load)
               <div class="card-body d-flex align-items-center justify-content-between">
                 <div>
                   <div class="fw-semibold">{{ project.name }}</div>
-                  <div class="small text-muted">
+                  <a
+                    class="small text-muted d-inline-flex align-items-center gap-1 text-decoration-none"
+                    :href="projectPath(project.id)"
+                    @click.prevent="navigate(projectPath(project.id))"
+                  >
+                    <MdIcon name="projects" :size="14" />
                     {{ project.repository_count }} set-up repositories
-                  </div>
+                  </a>
                 </div>
-                <button class="btn btn-sm btn-outline-secondary" @click="navigate('/projects')">
+                <button
+                  class="btn btn-sm btn-outline-secondary"
+                  @click="navigate(projectPath(project.id))"
+                >
                   <MdIcon name="openNew" :size="14" class="me-1" />Open
                 </button>
               </div>
