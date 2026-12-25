@@ -20,7 +20,7 @@ use crate::data::DataStore;
 use crate::events::EventRouter;
 use crate::providers::ProviderRegistry;
 use crate::users::UserStore;
-use crate::util::ensure_state_dir;
+use crate::util::ensure_owned_state_dir;
 use crate::workers::{
     JobCompletion, WorkerPool, bind_worker_socket, default_worker_id, run_worker_client_loop, spawn_scheduler,
     spawn_worker_server,
@@ -50,7 +50,7 @@ impl AppState {
     /// Returns an error when the state directory, data file or session key
     /// cannot be initialized.
     pub fn new(state_dir: PathBuf, web_root: PathBuf) -> Result<Self, String> {
-        ensure_state_dir(&state_dir)?;
+        ensure_owned_state_dir(&state_dir)?;
         let users_path = state_dir.join("users.json");
         let data_path = state_dir.join("data.json");
         let session_key_path = state_dir.join("session.key");

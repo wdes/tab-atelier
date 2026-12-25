@@ -9,7 +9,7 @@ use clap::{Args, Parser, Subcommand};
 use source_stove::config::{self, DEFAULT_BIND};
 use source_stove::server::{self, AppState};
 use source_stove::users::UserStore;
-use source_stove::util::ensure_state_dir;
+use source_stove::util::ensure_owned_state_dir;
 
 #[derive(Parser)]
 #[command(name = "source-stove", version, about = "Repository activity dashboard")]
@@ -80,7 +80,7 @@ async fn main() {
 async fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let state_dir = config::resolve_state_dir(cli.state.as_ref());
-    ensure_state_dir(&state_dir)?;
+    ensure_owned_state_dir(&state_dir)?;
     match cli.command {
         Command::Serve(args) => {
             let bind: SocketAddr = args

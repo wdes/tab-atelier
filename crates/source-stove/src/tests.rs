@@ -2132,6 +2132,79 @@ fn audit_log_persists_sorts_and_returns_last_100() {
     assert_eq!(persisted[0].actor.user_id.as_deref(), Some("alice"));
 }
 
+#[test]
+fn cli_state_directory_owner_guard_refuses_other_uid() {
+    let dir = test_support::ScratchDir::new("owner-guard");
+    let state = dir.path().join("state");
+    let euid = crate::util::current_euid().unwrap();
+    crate::util::ensure_owned_state_dir_as(&state, euid).unwrap();
+    let error = crate::util::ensure_owned_state_dir_as(&state, euid.wrapping_add(1)).unwrap_err();
+    assert!(error.contains("owned by uid"), "{error}");
+    assert!(error.contains("refusing"), "{error}");
+
+    let file_path = dir.path().join("not-a-dir");
+    std::fs::write(&file_path, b"x").unwrap();
+    let error = crate::util::ensure_owned_state_dir_as(&file_path, euid).unwrap_err();
+    assert!(error.contains("not a directory"), "{error}");
+}
+
+#[test]
+fn gitea_disabled_issues_counts_as_zero() {
+    let gitea = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v1/repos/org/tool/issues") {
+            if path.contains("type=pulls") {
+                MockResponse::json(json!([])).with_header("X-Total-Count", "3")
+            } else {
+                MockResponse {
+                    status: 404,
+                    headers: Vec::new(),
+                    body: "{\"message\":\"issues are disabled\"}".to_owned(),
+                }
+            }
+        } else if path == "/api/v1/repos/org/tool" {
+            MockResponse::json(json!({
+                "has_issues": false,
+                "open_issues_count": 0,
+                "open_pr_counter": 2
+            }))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("gitea", &gitea.base_url);
+    let repository = Repository {
+        id: "repo-gitea".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "9".to_owned(),
+        path: "org/tool".to_owned(),
+        name: "tool".to_owned(),
+        description: None,
+        web_url: "https://gitea.test/org/tool".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+    };
+    let counts = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_counts(&source, &repository, &AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(counts.issues, 0);
+    assert_eq!(counts.open_prs, 3);
+}
+
 // ---------------------------------------------------------------------------
 // Mock HTTP server for provider and API tests
 // ---------------------------------------------------------------------------

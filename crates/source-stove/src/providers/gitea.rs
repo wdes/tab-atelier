@@ -124,7 +124,9 @@ impl GiteaProvider {
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
-        let response = self.http.get(&url, &borrowed, actor, context)?;
+        let Some(response) = self.http.get_optional(&url, &borrowed, actor, context, &[404])? else {
+            return Ok(None);
+        };
         Ok(response
             .header("x-total-count")
             .and_then(|value| value.trim().parse::<u64>().ok()))
@@ -152,10 +154,16 @@ impl GiteaProvider {
             .collect::<Vec<_>>();
         let response = self.http.get(&url, &borrowed, actor, "Gitea repository details")?;
         let value: Value = response.json("Gitea repository details")?;
-        let issues = value
-            .get("open_issues_count")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| ProviderError("Gitea repository details: missing open_issues_count".to_owned()))?;
+        let has_issues = value.get("has_issues").and_then(Value::as_bool).unwrap_or(true);
+        let issues = match value.get("open_issues_count").and_then(Value::as_u64) {
+            Some(count) => count,
+            None if !has_issues => 0,
+            None => {
+                return Err(ProviderError(
+                    "Gitea repository details: missing open_issues_count".to_owned(),
+                ));
+            }
+        };
         let open_prs = value.get("open_pr_counter").and_then(Value::as_u64).unwrap_or(0);
         Ok(ProviderCounts { issues, open_prs })
     }
@@ -208,10 +216,14 @@ impl Provider for GiteaProvider {
     ) -> Result<ProviderCounts, ProviderError> {
         let issues = self.open_counts(source, repository, "issues", "Gitea issue count", actor)?;
         let open_prs = self.open_counts(source, repository, "pulls", "Gitea pull request count", actor)?;
-        match (issues, open_prs) {
-            (Some(issues), Some(open_prs)) => Ok(ProviderCounts { issues, open_prs }),
-            _ => self.repo_field_counts(source, repository, actor),
+        if let (Some(issues), Some(open_prs)) = (issues, open_prs) {
+            return Ok(ProviderCounts { issues, open_prs });
         }
+        let fallback = self.repo_field_counts(source, repository, actor)?;
+        Ok(ProviderCounts {
+            issues: issues.unwrap_or(fallback.issues),
+            open_prs: open_prs.unwrap_or(fallback.open_prs),
+        })
     }
 
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {

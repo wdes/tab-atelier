@@ -71,7 +71,9 @@ save the selection.
 
 - `SOURCE_STOVE_STATE`: state directory (defaults to `$XDG_STATE_HOME/source-stove`
   or `~/.local/state/source-stove`). Holds `users.json`, `data.json` and
-  `session.key`, all written with owner-only permissions.
+  `session.key`, all written with owner-only permissions. The CLI refuses to
+  use a state directory owned by a different UID; run it as the service user
+  for an installed service.
 - `SOURCE_STOVE_WEB_ROOT`: built front-end directory. Defaults to
   `/usr/share/source-stove/web` if present, otherwise the crate's `assets/`.
 - `SOURCE_STOVE_IMAP_POLL_SECS`: background IMAP poll interval in seconds

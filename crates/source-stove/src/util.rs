@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -78,4 +78,74 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> Result<(), String> 
     fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("chmod {}: {error}", temporary.display()))?;
     fs::rename(&temporary, path).map_err(|error| format!("replace {}: {error}", path.display()))
+}
+
+/// Effective Unix UID of the current process, read from `/proc/self/status`.
+///
+/// # Errors
+///
+/// Returns an error when `/proc/self/status` cannot be read or parsed.
+pub fn current_euid() -> Result<u32, String> {
+    let status = fs::read_to_string("/proc/self/status").map_err(|error| format!("read /proc/self/status: {error}"))?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            let effective = rest
+                .split_whitespace()
+                .nth(1)
+                .ok_or_else(|| "malformed /proc/self/status Uid line".to_owned())?;
+            return effective
+                .parse::<u32>()
+                .map_err(|error| format!("parse effective UID: {error}"));
+        }
+    }
+    Err("no Uid line in /proc/self/status".to_owned())
+}
+
+/// Ensure the state directory exists and is owned by `euid`, refusing
+/// directories owned by another user.
+///
+/// # Errors
+///
+/// Returns an error when the path exists with another owner, is not a
+/// directory, or cannot be created/checked.
+pub fn ensure_owned_state_dir_as(path: &Path, euid: u32) -> Result<(), String> {
+    if path.exists() {
+        let metadata = fs::symlink_metadata(path)
+            .map_err(|error| format!("inspect state directory {}: {error}", path.display()))?;
+        if !metadata.is_dir() {
+            return Err(format!("state path {} is not a directory", path.display()));
+        }
+        let owner = metadata.uid();
+        if owner != euid {
+            return Err(format!(
+                "state directory {} is owned by uid {owner}, but the current user is uid {euid}; refusing to use it. Run the CLI as the owning user.",
+                path.display()
+            ));
+        }
+        let users = path.join("users.json");
+        if users.exists() {
+            let user_meta =
+                fs::symlink_metadata(&users).map_err(|error| format!("inspect {}: {error}", users.display()))?;
+            if user_meta.uid() != euid {
+                return Err(format!(
+                    "{} is owned by uid {}, not uid {euid}; refusing to modify it",
+                    users.display(),
+                    user_meta.uid()
+                ));
+            }
+        }
+    } else {
+        ensure_state_dir(path)?;
+    }
+    Ok(())
+}
+
+/// Ensure the state directory exists and belongs to the current effective UID.
+///
+/// # Errors
+///
+/// Returns an error when the directory is owned by another user or cannot be
+/// accessed.
+pub fn ensure_owned_state_dir(path: &Path) -> Result<(), String> {
+    ensure_owned_state_dir_as(path, current_euid()?)
 }
