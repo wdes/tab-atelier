@@ -243,6 +243,12 @@ jobs:
                   cargo deb -p tab-atelier --variant headless --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
                   cargo deb -p tab-atelier-proxy --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
                   cargo deb -p tab-atelier-kiosk --locked --deb-version "$DEB_VERSION" --dbgsym --compress-debug-symbols=zlib
+                  # source-stove is its own package with its own 0.0.1-dev
+                  # version line, so it does not share the desktop version.
+                  SOURCE_STOVE_DEB_VERSION="$(scripts/deb-version.sh --manifest crates/source-stove/Cargo.toml --revision 0ci)"
+                  MAINTAINER="$(grep -m1 '^authors = ' Cargo.toml | cut -d'"' -f2)"
+                  echo "building source-stove $SOURCE_STOVE_DEB_VERSION"
+                  cargo deb -p source-stove --locked --deb-version "$SOURCE_STOVE_DEB_VERSION" --maintainer "$MAINTAINER" --dbgsym --compress-debug-symbols=zlib
                   ls -la target/debian/
                   # The artifact this job uploads must be installable on every
                   # Debian we support, not just on this runner. The runner is

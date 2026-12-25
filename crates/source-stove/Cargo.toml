@@ -1,6 +1,6 @@
 [package]
 name = "source-stove"
-version = "0.1.0"
+version = "0.0.1-dev"
 edition = "2024"
 license = "MPL-2.0"
 description = "Repository activity dashboard with pluggable source providers"
@@ -46,3 +46,31 @@ expect_used = "deny"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+# One .deb per binary. Source Stove is a standalone server with its own systemd
+# unit and web UI assets, like tab-atelier-kiosk and tab-atelier-proxy.
+[package.metadata.deb]
+name = "source-stove"
+copyright = "2026, source-stove contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+A repository activity dashboard with pluggable source providers (GitHub, \
+GitLab and Gitea), user projects, repository setup/dismiss tracking, API key \
+enrollment and an IMAP mail watcher that refreshes repository counts."""
+section = "utils"
+priority = "optional"
+# Rustls reads the system trust store when it verifies provider and IMAP TLS
+# connections, so ca-certificates is a runtime dependency. The web UI's
+# Bootstrap/CSS/JS bundle is committed under assets/ and built by Vite, so no
+# libjs-bootstrap5 package is needed.
+depends = "$auto, ca-certificates, adduser, init-system-helpers"
+assets = [
+    ["target/release/source-stove", "/usr/bin/", "755"],
+    ["assets/index.html", "/usr/share/source-stove/web/", "644"],
+    ["assets/vite/*.js", "/usr/share/source-stove/web/vite/", "644"],
+    ["assets/vite/*.css", "/usr/share/source-stove/web/vite/", "644"],
+    ["systemd/source-stove.service", "/usr/lib/systemd/system/", "644"],
+    ["README.md", "/usr/share/doc/source-stove/", "644"],
+]
+maintainer-scripts = "debian/"
+systemd-units = { unit-name = "source-stove", enable = true, start = true }

@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+set -e
+
+case "$1" in
+    configure)
+        if ! getent passwd source-stove >/dev/null 2>&1; then
+            adduser --system --group --no-create-home --home /nonexistent \
+                --shell /usr/sbin/nologin --gecos "Source Stove" source-stove >/dev/null
+        fi
+        # The unit's StateDirectory creates and owns the persistent state
+        # (accounts, data and session key) when it starts.
+        if [ -d /run/systemd/system ] && deb-systemd-helper --quiet was-enabled 'source-stove.service'; then
+            deb-systemd-helper enable 'source-stove.service' >/dev/null || true
+            deb-systemd-invoke restart 'source-stove.service' >/dev/null || true
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

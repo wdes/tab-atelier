@@ -105,6 +105,10 @@ jobs:
                       CHANNEL=nightly
                   fi
                   VERSION="$(scripts/deb-version.sh)"
+                  # source-stove is independently versioned (0.0.1-dev), so its
+                  # deb version comes from its own manifest rather than the
+                  # desktop app's version.
+                  SOURCE_STOVE_VERSION="$(scripts/deb-version.sh --manifest crates/source-stove/Cargo.toml)"
                   # How much DWARF the .ddeb carries, per channel.
                   #
                   # `stable` comes from a tag. It is the build someone
@@ -126,8 +130,10 @@ jobs:
                   fi
                   echo "channel=$CHANNEL" >> $GITHUB_OUTPUT
                   echo "version=$VERSION" >> $GITHUB_OUTPUT
+                  echo "source_stove_version=$SOURCE_STOVE_VERSION" >> $GITHUB_OUTPUT
                   echo "debug_level=$DEBUG_LEVEL" >> $GITHUB_OUTPUT
                   echo "→ publishing $VERSION to $CHANNEL (debug=$DEBUG_LEVEL)"
+                  echo "publishing source-stove $SOURCE_STOVE_VERSION to $CHANNEL"
 
             - name: Check the build environment's libc floor
               # This job publishes what users install, so it is the worst place
@@ -214,6 +220,8 @@ jobs:
                   # see docs/proxy.md.
                   cargo deb -p tab-atelier-proxy --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier-kiosk --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
+                  MAINTAINER="$(grep -m1 '^authors = ' Cargo.toml | cut -d'"' -f2)"
+                  cargo deb -p source-stove --locked --deb-version "${{ steps.ver.outputs.source_stove_version }}" --maintainer "$MAINTAINER" "${DBGSYM[@]}"
                   ls -la target/debian/
                   # Refuse to publish a package that needs a glibc newer than
                   # the Debian we ship to. This is the check that would have
@@ -266,7 +274,7 @@ jobs:
                   # Three symbol versions is a few days of nightlies, which
                   # covers the case this exists for — "the nightly I am
                   # running crashed"; older versions keep their binaries.
-                  for pkg in catbus-agent tab-atelier tab-atelier-headless tab-atelier-proxy tab-atelier-kiosk; do
+                  for pkg in catbus-agent tab-atelier tab-atelier-headless tab-atelier-proxy tab-atelier-kiosk source-stove; do
                       ls -1t pool/$CHANNEL/main/t/tab-atelier/${pkg}_*.deb 2>/dev/null \
                           | tail -n +11 | xargs -r rm -f
                       ls -1t pool/$CHANNEL/main/t/tab-atelier/${pkg}-dbgsym_*.ddeb 2>/dev/null \

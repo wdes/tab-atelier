@@ -25,6 +25,8 @@ sudo apt install tab-atelier            # desktop / GUI
 sudo apt install tab-atelier-headless   # display-less server variant
 # either app package pulls catbus-agent, which is its own package:
 sudo apt install catbus-agent           # just the agent runner, no GUI, no X11
+# standalone repository dashboard / IMAP watcher:
+sudo apt install source-stove           # web UI on port 8090, see crates/source-stove/README.md
 ```
 
 Replace `stable` with `nightly` to track `main`. Snapshot versions look like `0.6.0~nightly20260715082716.9f3ab21-1`, following [Debian Versioning](https://wiki.debian.org/Versioning): `0.6.0` is the release being headed towards, `~` sorts it strictly **before** that release (so apt steps up onto stable when it lands), the timestamp orders one snapshot against the next, and the short sha tells you which commit a `.deb` on your disk came from.

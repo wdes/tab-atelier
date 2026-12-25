@@ -56,6 +56,31 @@ save the selection.
 - `SOURCE_STOVE_IMAP_POLL_SECS`: background IMAP poll interval in seconds
   (default 30, `0` disables the worker).
 
+## Debian package
+
+The repository CI builds a `source-stove` `.deb` alongside the kiosk and proxy
+packages. It installs:
+
+- `/usr/bin/source-stove`
+- `/usr/lib/systemd/system/source-stove.service`
+- `/usr/share/source-stove/web/` (the built Vite front end)
+- `/usr/share/doc/source-stove/README.md`
+
+CI passes the package maintainer from the repository root manifest. For a local
+build, use the same override:
+
+```sh
+MAINTAINER="$(grep -m1 '^authors = ' Cargo.toml | cut -d'"' -f2)"
+cargo deb -p source-stove --maintainer "$MAINTAINER"
+```
+
+The systemd unit runs as the `source-stove` system user, keeps its state in the
+unit's `StateDirectory`, and listens on `0.0.0.0:8090`. The state directory is
+owned by the service user with mode `0700`; point `SOURCE_STOVE_STATE` at that
+directory when running `source-stove user add ...` as the service user. Put a
+TLS-terminating reverse proxy in front if the server is reachable beyond a
+trusted network.
+
 ## Provider layers
 
 Each provider implements the `Provider` trait in

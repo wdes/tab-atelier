@@ -105,8 +105,15 @@ for deb in "${apps[@]}"; do
     fi
 done
 
-# One release, one version: the app packages pin the agent with (>= X~).
-versions="$(for deb in "${debs[@]}"; do naming "$deb" Version; done | sort -u)"
+# One release, one version for the repo-wide packages: the app packages pin the
+# agent with (>= X~). source-stove is an independently versioned package
+# (0.0.1-dev) and does not depend on catbus-agent, so it is excluded.
+versions="$(for deb in "${debs[@]}"; do
+    case "$(basename "$deb")" in
+        source-stove_*) continue ;;
+    esac
+    naming "$deb" Version
+done | sort -u)"
 if [ "$(printf '%s\n' "$versions" | wc -l)" -ne 1 ]; then
     echo "check-deb-split: packages disagree on Version:" >&2
     printf '  %s\n' $versions >&2

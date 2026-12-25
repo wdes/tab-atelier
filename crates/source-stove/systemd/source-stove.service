@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Source Stove repository dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=source-stove
+Group=source-stove
+# Let systemd create and own the state directory, and point the binary at it
+# using the StateDirectory specifier rather than hard-coding a host path.
+StateDirectory=source-stove
+StateDirectoryMode=0700
+Environment=SOURCE_STOVE_STATE=%S/source-stove
+Environment=HOME=%S/source-stove
+Environment=RUST_LOG=source_stove=info
+ExecStart=/usr/bin/source-stove serve --listen 0.0.0.0:8090
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+# Hardening: the daemon only needs outbound network access (provider APIs and
+# IMAP), its state directory, and the ability to bind its HTTP listener.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+UMask=0077
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @privileged @raw-io @reboot @resources @swap @keyring @pkey
+SystemCallFilter=~capset setuid setgid setgroups setresuid setresgid setreuid setregid setfsuid setfsgid
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

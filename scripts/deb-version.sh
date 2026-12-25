@@ -6,6 +6,12 @@
 #     scripts/deb-version.sh                 # 0.6.0~nightly20260907070700.04cb329-1
 #     scripts/deb-version.sh --revision 0ci  # …-0ci, for a throwaway build
 #     scripts/deb-version.sh --explain       # the components, one per line
+#     scripts/deb-version.sh --manifest crates/source-stove/Cargo.toml
+#
+# `--manifest` reads the version from another workspace package instead of the
+# root Cargo.toml. Such a package keeps its own version even on a repo tag
+# (source-stove ships independently at 0.0.1-dev); repo-wide packages continue
+# to take the tag's version so a release names one number.
 #
 # Feed it to cargo-deb:
 #
@@ -60,21 +66,33 @@ set -euo pipefail
 revision=1
 explain=0
 want_base=0
+manifest_override=0
+manifest=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --revision) revision="${2:?--revision needs a value}"; shift 2 ;;
         --explain)  explain=1; shift ;;
         --base)     want_base=1; shift ;;
-        -h|--help)  sed -n '6,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --manifest)
+            manifest="${2:?--manifest needs a value}"
+            manifest_override=1
+            shift 2
+            ;;
+        -h|--help)  sed -n '6,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "$0: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "$manifest" ]; then
+    manifest="$root/Cargo.toml"
+elif [ "${manifest#/}" = "$manifest" ]; then
+    manifest="$root/$manifest"
+fi
 
 # The upstream version, from the one place that holds it.
-raw="$(grep -m1 '^version = ' "$root/Cargo.toml" | cut -d'"' -f2)"
-[ -n "$raw" ] || { echo "$0: no version in $root/Cargo.toml" >&2; exit 1; }
+raw="$(grep -m1 '^version = ' "$manifest" | cut -d'"' -f2)"
+[ -n "$raw" ] || { echo "$0: no version in $manifest" >&2; exit 1; }
 
 # `0.6.0-dev` means "0.6.0 is what we are heading for" — that is the upcoming
 # version the convention asks for, so the marker comes off. Any OTHER cargo
@@ -86,12 +104,16 @@ case "$base" in
 esac
 
 # A tag is the release itself: no snapshot suffix, nothing sorting below it.
+# Repo-wide packages take the tag's version; an explicitly-manifested package
+# keeps the version its own Cargo.toml declares.
 if [ -n "${GITHUB_REF:-}" ] && [ "${GITHUB_REF#refs/tags/v}" != "${GITHUB_REF}" ]; then
     channel=stable
-    base="${GITHUB_REF#refs/tags/v}"
-    case "$base" in
-        *-*) base="${base%%-*}~${base#*-}" ;;
-    esac
+    if [ "$manifest_override" = 0 ]; then
+        base="${GITHUB_REF#refs/tags/v}"
+        case "$base" in
+            *-*) base="${base%%-*}~${base#*-}" ;;
+        esac
+    fi
 else
     channel=nightly
 fi
@@ -116,6 +138,7 @@ else
 fi
 
 if [ "$explain" = 1 ]; then
+    printf 'manifest:        %s\n' "${manifest#"$root"/}"
     printf 'cargo version:   %s\n' "$raw"
     printf 'upstream base:   %s\n' "$base"
     printf 'channel:         %s\n' "$channel"
