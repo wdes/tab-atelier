@@ -1164,6 +1164,21 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
     let set_cookie = response.headers().get_one("set-cookie").unwrap();
     let cookie = set_cookie.split(';').next().unwrap().to_owned();
 
+    let (status, rendered) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/render/diff",
+        Some(json!({
+            "diff": "--- a/workflow.yml\n+++ b/workflow.yml\n@@ -1 +1 @@\n-      uses: actions/checkout@v4\n+      uses: actions/checkout@v5\n"
+        })),
+    );
+    assert_eq!(status, Status::Ok);
+    let html = rendered["html"].as_str().unwrap();
+    assert!(html.contains("delta-review"));
+    assert!(html.contains("delta-novel delta-novel-del"));
+    assert!(html.contains("delta-novel delta-novel-add"));
+
     let (status, definitions) = request_json(&client, &cookie, Method::Get, "/api/workflows", None);
     assert_eq!(status, Status::Ok);
     let definitions = definitions.as_array().unwrap();

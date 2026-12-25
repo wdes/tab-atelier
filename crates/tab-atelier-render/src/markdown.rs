@@ -16,7 +16,8 @@ pub enum DocumentKind {
     Markdown,
     /// HTML source, displayed as HTML.
     Html,
-    /// Unified diff or patch, rendered delta-style (syntax colours, line numbers).
+    /// Unified diff or patch, rendered delta-style with syntax colours, line
+    /// numbers and intra-line novel-token highlighting.
     Diff,
     /// Anything else: served as raw bytes.
     Other,

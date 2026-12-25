@@ -3,6 +3,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
+import DiffBlock from '../components/DiffBlock.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { navigate, workflowSelection } from '../router'
 import type { RepositoryView, WorkflowDescriptor, WorkflowRun } from '../types'
@@ -160,6 +161,10 @@ function outputEntries(value: unknown): Array<[string, unknown]> {
     return []
   }
   return Object.entries(value as Record<string, unknown>)
+}
+
+function isDiffOutput(key: string, value: unknown): boolean {
+  return key === 'diff' && typeof value === 'string'
 }
 
 function isWideOutput(key: string, value: unknown): boolean {
@@ -409,8 +414,9 @@ onUnmounted(stopPolling)
                   class="mt-1"
                 >
                   <span class="badge text-bg-light">{{ key }}</span>
+                  <DiffBlock v-if="isDiffOutput(key, value)" :diff="wideOutput(value)" />
                   <pre
-                    v-if="isWideOutput(key, value)"
+                    v-else-if="isWideOutput(key, value)"
                     class="small bg-dark text-light rounded p-2 mt-1 mb-0 workflow-output"
                   >{{ wideOutput(value) }}</pre>
                   <code v-else class="small ms-1">{{ inlineOutput(value) }}</code>
@@ -439,8 +445,9 @@ onUnmounted(stopPolling)
                       class="mt-1"
                     >
                       <span class="badge text-bg-light">{{ key }}</span>
+                      <DiffBlock v-if="isDiffOutput(key, value)" :diff="wideOutput(value)" />
                       <pre
-                        v-if="isWideOutput(key, value)"
+                        v-else-if="isWideOutput(key, value)"
                         class="small bg-dark text-light rounded p-2 mt-1 mb-0 workflow-output"
                       >{{ wideOutput(value) }}</pre>
                       <code v-else class="small ms-1">{{ inlineOutput(value) }}</code>

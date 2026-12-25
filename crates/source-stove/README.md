@@ -119,6 +119,11 @@ outputs are written as a JSON object to `argv[2]` (also
 `SOURCE_STOVE_OUTPUT_FILE`). Temporary files are owner-only and removed after
 the run.
 
+`diff` outputs in the workflows UI are rendered by the shared
+`tab-atelier-render` crate (`/api/render/diff`): unified-diff parsing, line
+numbers, per-file sections, `syntect` syntax colours, and intra-line
+difftastic-style novel-token highlighting computed with `similar`.
+
 ## Workflow worker pool
 
 Workflow jobs are executed by a pool of workers connected to the service over a

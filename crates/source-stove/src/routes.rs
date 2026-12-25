@@ -89,6 +89,16 @@ pub struct RunWorkflowRequest {
     inputs: std::collections::BTreeMap<String, String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RenderDiffRequest {
+    diff: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RenderDiffResponse {
+    html: String,
+}
+
 #[derive(Debug, Serialize)]
 struct Overview {
     projects: Vec<ProjectView>,
@@ -920,6 +930,12 @@ pub fn get_workflow_run(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
         .map_or_else(|| api_error(404, "workflow run not found"), |run| reply(200, &run))
 }
 
+#[post("/api/render/diff", data = "<body>")]
+pub fn render_diff(body: Json<RenderDiffRequest>, _user: AuthUser) -> Reply {
+    let html = tab_atelier_render::diff_to_html(&body.diff);
+    reply(200, &RenderDiffResponse { html })
+}
+
 // ---------------------------------------------------------------------------
 // Static UI and SPA fallback
 // ---------------------------------------------------------------------------
@@ -1034,6 +1050,7 @@ pub fn all() -> Vec<rocket::Route> {
         list_workflow_runs,
         start_workflow_run,
         get_workflow_run,
+        render_diff,
         index,
         assets,
         preflight,

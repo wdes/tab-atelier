@@ -3,7 +3,8 @@
 //! Server-side document rendering shared by the kiosk and the headless daemon.
 //!
 //! Markdown and HTML documents become standalone HTML pages and Markdown can
-//! be rendered to PDF; diffs become delta-style syntax-highlighted tables.
+//! be rendered to PDF; diffs become delta-style syntax-highlighted tables with
+//! difftastic-like intra-line novel-token highlighting.
 //! Documents are written by the operator's own agents and served behind the
 //! servers' existing authentication, so raw HTML and external resources inside
 //! them pass through on purpose.

@@ -90,6 +90,191 @@ body {
   word-break: break-word;
 }
 
+.workflow-diff {
+  max-height: 34rem;
+  overflow: auto;
+  border-radius: 0.5rem;
+}
+
+.workflow-diff .delta-wrap {
+  background: #0d1117;
+  color: #c9d1d9;
+  border-radius: 8px;
+  margin: 0.8em 0;
+  overflow-x: auto;
+}
+
+.workflow-diff table.delta {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.workflow-diff table.delta td {
+  border: 0;
+  padding: 0 8px;
+  vertical-align: top;
+  white-space: pre;
+}
+
+.workflow-diff table.delta td.delta-ln {
+  width: 1%;
+  min-width: 2.8em;
+  text-align: right;
+  color: #8b949e;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.workflow-diff table.delta td.delta-sign {
+  width: 1%;
+  padding: 0 4px;
+  color: #8b949e;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.workflow-diff table.delta td.delta-code {
+  width: 100%;
+}
+
+.workflow-diff table.delta tr.delta-add td {
+  background: rgba(63, 185, 80, 0.18);
+}
+
+.workflow-diff table.delta tr.delta-del td {
+  background: rgba(248, 81, 73, 0.18);
+}
+
+.workflow-diff table.delta tr.delta-ctx td {
+  background: transparent;
+}
+
+.workflow-diff table.delta span.delta-novel {
+  border-radius: 2px;
+  box-shadow: inset 0 -1px 0 currentColor;
+}
+
+.workflow-diff table.delta span.delta-novel-add {
+  background: rgba(46, 160, 67, 0.55);
+}
+
+.workflow-diff table.delta span.delta-novel-del {
+  background: rgba(248, 81, 73, 0.55);
+}
+
+.workflow-diff .delta-review {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workflow-diff .delta-file-section {
+  position: relative;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  background: #0d1117;
+  color: #c9d1d9;
+  overflow: hidden;
+}
+
+.workflow-diff .delta-file-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  padding: 8px 116px 8px 12px;
+  background: #161b22;
+  color: #58a6ff;
+  font-weight: 600;
+}
+
+.workflow-diff .delta-file-summary::-webkit-details-marker {
+  display: none;
+}
+
+.workflow-diff .delta-chevron {
+  width: 0;
+  height: 0;
+  flex: none;
+  transition: transform 0.15s ease;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 6px solid #8b949e;
+}
+
+.workflow-diff .delta-file-details[open] .delta-chevron {
+  transform: rotate(90deg);
+}
+
+.workflow-diff .delta-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-diff .delta-stats {
+  margin-left: auto;
+  color: #8b949e;
+  white-space: nowrap;
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.workflow-diff .delta-add-count {
+  color: #3fb950;
+}
+
+.workflow-diff .delta-del-count {
+  color: #f85149;
+}
+
+.workflow-diff .delta-viewed {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #c9d1d9;
+  cursor: pointer;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.workflow-diff .delta-viewed input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: #2f6fec;
+}
+
+.workflow-diff .delta-file-body .delta-wrap {
+  margin: 0;
+  border-radius: 0;
+}
+
+.workflow-diff .delta-file-section:has(.delta-viewed-input:checked) .delta-file-body {
+  display: none;
+}
+
+.workflow-diff table.delta tr.delta-hunk td {
+  background: #161b22;
+  color: #79c0ff;
+  padding: 4px 10px;
+}
+
+.workflow-diff table.delta tr.delta-meta td {
+  color: #8b949e;
+  font-style: italic;
+  padding: 2px 10px;
+}
+
 .md-icon {
   vertical-align: -0.15em;
   flex: none;

@@ -146,6 +146,7 @@ export const api = {
       repository_ids: repositoryIds,
       inputs,
     }),
+  renderDiff: (diff: string) => post<{ html: string }>('/api/render/diff', { diff }),
   icons: () => request<Record<string, string>>('/api/icons'),
   repositoryIssues: (id: string) =>
     request<RepositoryIssuesResponse>(`/api/repositories/${encodeURIComponent(id)}/issues`),

@@ -105,6 +105,9 @@ body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "He
 .ta-doc table.delta tr.delta-add td { background: rgba(63, 185, 80, .18); }
 .ta-doc table.delta tr.delta-del td { background: rgba(248, 81, 73, .18); }
 .ta-doc table.delta tr.delta-ctx td { background: transparent; }
+.ta-doc table.delta span.delta-novel { border-radius: 2px; box-shadow: inset 0 -1px 0 currentColor; }
+.ta-doc table.delta span.delta-novel-add { background: rgba(46, 160, 67, .55); }
+.ta-doc table.delta span.delta-novel-del { background: rgba(248, 81, 73, .55); }
 .ta-doc .delta-review { display: flex; flex-direction: column; gap: 14px; }
 .ta-doc .delta-file-section {
   position: relative; border: 1px solid #30363d; border-radius: 8px;
