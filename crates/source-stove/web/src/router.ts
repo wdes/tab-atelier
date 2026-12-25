@@ -10,10 +10,37 @@ const knownRoutes = new Set([
   '/sources',
   '/email',
   '/workflows',
+  '/settings',
+  '/audit',
 ])
 
+export type RepositoryItemsKind = 'issues' | 'pull-requests'
+
+export interface RepositoryItemsRoute {
+  id: string
+  kind: RepositoryItemsKind
+}
+
+export function parseRepositoryItemsPath(pathname: string): RepositoryItemsRoute | null {
+  const match = /^\/repositories\/([^/]+)\/(issues|pull-requests)$/.exec(pathname)
+  if (!match) {
+    return null
+  }
+  return {
+    id: decodeURIComponent(match[1]),
+    kind: match[2] as RepositoryItemsKind,
+  }
+}
+
+export function repositoryItemsPath(repositoryId: string, kind: RepositoryItemsKind): string {
+  return `/repositories/${encodeURIComponent(repositoryId)}/${kind}`
+}
+
 function normalize(pathname: string): string {
-  return knownRoutes.has(pathname) ? pathname : '/'
+  if (knownRoutes.has(pathname) || parseRepositoryItemsPath(pathname)) {
+    return pathname
+  }
+  return '/'
 }
 
 export const currentPath = ref(normalize(window.location.pathname))

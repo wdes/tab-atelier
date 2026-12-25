@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, errorMessage, formatTime } from '../api'
-import { navigate, startWorkflowFor } from '../router'
+import { api, errorMessage } from '../api'
+import { formatDateTime } from '../datetime'
+import MdIcon from '../components/MdIcon.vue'
+import { navigate, repositoryItemsPath, startWorkflowFor } from '../router'
 import type { Overview, RepositoryView } from '../types'
 
 const overview = ref<Overview | null>(null)
@@ -48,6 +50,10 @@ async function dismiss(repository: RepositoryView): Promise<void> {
   }
 }
 
+function openItems(repository: RepositoryView, kind: 'issues' | 'pull-requests'): void {
+  navigate(repositoryItemsPath(repository.id, kind))
+}
+
 function projectName(projectId: string | null): string {
   if (!projectId || !overview.value) {
     return ''
@@ -67,9 +73,11 @@ onMounted(load)
       </div>
       <div class="d-flex gap-2">
         <button class="btn btn-outline-secondary" @click="navigate('/repositories')">
-          Discover repositories
+          <MdIcon name="discover" :size="16" class="me-1" />Discover repositories
         </button>
-        <button class="btn btn-warning" @click="navigate('/sources')">Add source</button>
+        <button class="btn btn-warning" @click="navigate('/sources')">
+          <MdIcon name="plus" :size="16" class="me-1" />Add source
+        </button>
       </div>
     </div>
 
@@ -82,7 +90,7 @@ onMounted(load)
         <div class="d-flex align-items-center justify-content-between mb-3">
           <h2 class="h5 mb-0">Projects</h2>
           <button class="btn btn-sm btn-outline-secondary" @click="navigate('/projects')">
-            Manage projects
+            <MdIcon name="projects" :size="14" class="me-1" />Manage projects
           </button>
         </div>
         <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
@@ -96,7 +104,7 @@ onMounted(load)
                   </div>
                 </div>
                 <button class="btn btn-sm btn-outline-secondary" @click="navigate('/projects')">
-                  Open
+                  <MdIcon name="openNew" :size="14" class="me-1" />Open
                 </button>
               </div>
             </div>
@@ -131,10 +139,24 @@ onMounted(load)
                     {{ projectName(repository.project_id) }}
                   </span>
                 </div>
-                <div v-if="repository.setup" class="d-flex flex-wrap gap-2 mb-2">
+                <div v-if="repository.setup" class="d-flex flex-wrap align-items-center gap-2 mb-2">
                   <template v-if="repository.counts.issues !== null">
-                    <span class="badge stat-pill">Issues: {{ repository.counts.issues }}</span>
-                    <span class="badge stat-pill">Open PRs: {{ repository.counts.open_prs }}</span>
+                    <button
+                      type="button"
+                      class="badge stat-pill stat-link"
+                      @click="openItems(repository, 'issues')"
+                    >
+                      <MdIcon name="bugOutline" :size="14" class="me-1" />Issues:
+                      {{ repository.counts.issues }}
+                    </button>
+                    <button
+                      type="button"
+                      class="badge stat-pill stat-link"
+                      @click="openItems(repository, 'pull-requests')"
+                    >
+                      <MdIcon name="pullRequest" :size="14" class="me-1" />Open PRs:
+                      {{ repository.counts.open_prs }}
+                    </button>
                   </template>
                   <span v-else-if="!repository.counts.error" class="small text-muted">
                     Counts not loaded yet
@@ -144,7 +166,7 @@ onMounted(load)
                   </span>
                 </div>
                 <div class="small text-muted mt-2">
-                  Counts refreshed: {{ formatTime(repository.counts.refreshed_at) }}
+                  Counts refreshed: {{ formatDateTime(repository.counts.refreshed_at) }}
                 </div>
               </div>
               <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
@@ -154,27 +176,27 @@ onMounted(load)
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Open
+                  <MdIcon name="openNew" :size="14" class="me-1" />Open
                 </a>
                 <button
                   class="btn btn-sm btn-outline-secondary"
                   :disabled="busyId === repository.id"
                   @click="refreshCounts(repository)"
                 >
-                  Refresh counts
+                  <MdIcon name="refresh" :size="14" class="me-1" />Refresh counts
                 </button>
                 <button
                   class="btn btn-sm btn-outline-primary"
                   @click="startWorkflowFor([repository.id])"
                 >
-                  Run workflow
+                  <MdIcon name="play" :size="14" class="me-1" />Run workflow
                 </button>
                 <button
                   class="btn btn-sm btn-outline-danger"
                   :disabled="busyId === repository.id"
                   @click="dismiss(repository)"
                 >
-                  Dismiss
+                  <MdIcon name="dismissed" :size="14" class="me-1" />Dismiss
                 </button>
               </div>
             </div>
@@ -193,9 +215,11 @@ onMounted(load)
             is listed here until you set a repository up.
           </p>
           <div class="d-flex justify-content-center gap-2">
-            <button class="btn btn-warning" @click="navigate('/sources')">Add a source</button>
+            <button class="btn btn-warning" @click="navigate('/sources')">
+              <MdIcon name="plus" :size="16" class="me-1" />Add a source
+            </button>
             <button class="btn btn-outline-secondary" @click="navigate('/projects')">
-              Create a project
+              <MdIcon name="projects" :size="16" class="me-1" />Create a project
             </button>
           </div>
         </div>

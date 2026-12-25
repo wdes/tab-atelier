@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Source Stove workflow worker
+After=source-stove.service
+Requires=source-stove.service
+
+[Service]
+Type=simple
+User=source-stove
+Group=source-stove
+StateDirectory=source-stove
+StateDirectoryMode=0700
+Environment=SOURCE_STOVE_STATE=%S/source-stove
+Environment=HOME=%S/source-stove
+Environment=RUST_LOG=source_stove_worker=info
+ExecStart=/usr/bin/source-stove-worker
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+UMask=0077
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @privileged @raw-io @reboot @resources @swap @keyring @pkey
+SystemCallFilter=~capset setuid setgid setgroups setresuid setresgid setreuid setregid setfsuid setfsgid
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -89,3 +89,48 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.md-icon {
+  vertical-align: -0.15em;
+  flex: none;
+}
+
+.stat-link {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.stat-link:hover {
+  background: #ffedd5;
+}
+
+.avatar-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  object-fit: cover;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fff;
+  background: #6c757d;
+  border: 2px solid transparent;
+}
+
+.avatar-approval {
+  border-color: #198754;
+}
+
+.avatar-assignee {
+  border-color: #b45309;
+}
+
+.assignee-label {
+  color: #9a3412;
+}
+
+.approval-label {
+  color: #166534;
+}

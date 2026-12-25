@@ -2,7 +2,7 @@
 [Unit]
 Description=Source Stove repository dashboard
 After=network-online.target
-Wants=network-online.target
+Wants=network-online.target source-stove-worker.service
 
 [Service]
 Type=simple
@@ -15,7 +15,9 @@ StateDirectoryMode=0700
 Environment=SOURCE_STOVE_STATE=%S/source-stove
 Environment=HOME=%S/source-stove
 Environment=RUST_LOG=source_stove=info
-ExecStart=/usr/bin/source-stove serve --listen 0.0.0.0:8090
+# systemd starts the separate source-stove-worker unit; do not embed a second one.
+Environment=SOURCE_STOVE_EMBEDDED_WORKER=0
+ExecStart=/usr/bin/source-stove serve --listen 127.0.0.1:8090
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=10s

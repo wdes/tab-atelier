@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { api, errorMessage } from '../api'
+import MdIcon from '../components/MdIcon.vue'
 
 const emit = defineEmits<{ signedIn: [username: string] }>()
 
@@ -28,7 +29,7 @@ async function submit(): Promise<void> {
 <template>
   <div class="page-narrow py-5">
     <div class="text-center mb-4">
-      <span class="brand-mark mb-2">S</span>
+      <span class="brand-mark mb-2"><MdIcon name="workflows" :size="18" /></span>
       <h1 class="h3 mt-2">Source Stove</h1>
       <p class="text-muted">Sign in with the account created by the CLI.</p>
     </div>

@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
+import MdIcon from '../components/MdIcon.vue'
 import { navigate } from '../router'
 import type { RepositoryView } from '../types'
 
@@ -42,13 +43,13 @@ onMounted(load)
   <div>
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
       <div>
-        <h1 class="h2 mb-1">Dismissed repositories</h1>
+        <h1 class="h2 mb-1"><MdIcon name="dismissed" :size="24" class="me-1" />Dismissed repositories</h1>
         <p class="text-muted mb-0">
           Repositories hidden from the home and discovery pages. Un-dismiss one to bring it back.
         </p>
       </div>
       <button class="btn btn-outline-secondary" @click="navigate('/repositories')">
-        Back to discover
+        <MdIcon name="back" :size="16" class="me-1" />Back to discover
       </button>
     </div>
 
@@ -86,14 +87,14 @@ onMounted(load)
               target="_blank"
               rel="noopener noreferrer"
             >
-              Open
+              <MdIcon name="openNew" :size="14" class="me-1" />Open
             </a>
             <button
               class="btn btn-sm btn-warning"
               :disabled="busyId === repository.id"
               @click="restore(repository)"
             >
-              Un-dismiss
+              <MdIcon name="restore" :size="14" class="me-1" />Un-dismiss
             </button>
           </div>
         </div>

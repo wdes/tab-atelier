@@ -19,12 +19,15 @@ path = "src/lib.rs"
 argon2 = "0.5"
 base64 = "0.22"
 bytes = "1"
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+concurrent-round-robin = "0.1.0"
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "env"] }
 env_logger = "0.11"
 hmac = "0.12"
 # The IMAP connector only needs headers; full message bodies are never fetched.
 imap = { version = "3.0.0-alpha.15", default-features = false, features = ["rustls-tls"] }
 log = "0.4"
+material-design-icons = "7.4.48"
 rocket = { workspace = true }
 rpassword = "8"
 serde = { version = "1", features = ["derive"] }
@@ -32,6 +35,7 @@ serde_json = "1"
 sha2 = { version = "0.10", default-features = false }
 tab-atelier-api = { path = "../tab-atelier-api" }
 tab-atelier-web = { path = "../tab-atelier-web" }
+tungstenite = "0.29"
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal"] }
 ureq = { version = "3", features = ["json"] }
 url = "2"
@@ -66,10 +70,12 @@ priority = "optional"
 depends = "$auto, ca-certificates, adduser, init-system-helpers, phpr-cli | php-cli"
 assets = [
     ["target/release/source-stove", "/usr/bin/", "755"],
+    ["target/release/source-stove-worker", "/usr/bin/", "755"],
     ["assets/index.html", "/usr/share/source-stove/web/", "644"],
     ["assets/vite/*.js", "/usr/share/source-stove/web/vite/", "644"],
     ["assets/vite/*.css", "/usr/share/source-stove/web/vite/", "644"],
     ["systemd/source-stove.service", "/usr/lib/systemd/system/", "644"],
+    ["systemd/source-stove-worker.service", "/usr/lib/systemd/system/", "644"],
     ["README.md", "/usr/share/doc/source-stove/", "644"],
 ]
 maintainer-scripts = "debian/"

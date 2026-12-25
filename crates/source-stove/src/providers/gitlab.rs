@@ -2,23 +2,29 @@
 
 //! GitLab provider layer, including self-managed GitLab hosts.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 use url::Url;
 
-use super::http::{self, parse_base, with_segments};
+use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, Provider, ProviderCounts, ProviderDescriptor, ProviderError, RemoteRepository,
-    id_string, json_array, optional_str, required_str,
+    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError, PullRequestItem,
+    RemoteRepository, id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
+    required_str, string_field,
 };
+use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source};
 
 pub struct GitLabProvider {
-    agent: ureq::Agent,
+    http: OutboundHttp,
 }
 
 impl GitLabProvider {
-    pub fn new() -> Self {
-        Self { agent: http::agent() }
+    pub fn new(audit: Arc<AuditLog>) -> Self {
+        Self {
+            http: OutboundHttp::new("gitlab", audit),
+        }
     }
 
     fn headers(source: &Source) -> [(&'static str, String); 2] {
@@ -26,6 +32,46 @@ impl GitLabProvider {
             ("PRIVATE-TOKEN", source.token.trim().to_owned()),
             ("Accept", "application/json".to_owned()),
         ]
+    }
+
+    fn project_api_url(api: &Url, repository: &Repository, tail: &[&str]) -> Result<Url, ProviderError> {
+        let mut segments = vec!["projects", repository.external_id.as_str()];
+        segments.extend_from_slice(tail);
+        with_segments(api, &segments)
+    }
+
+    fn fetch_approvals(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        repository: &Repository,
+        iid: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<super::Person>, ProviderError> {
+        let iid_text = iid.to_string();
+        let url = Self::project_api_url(api, repository, &["merge_requests", &iid_text, "approvals"])?;
+        let Some(response) =
+            self.http
+                .get_optional(&url, headers, actor, "GitLab merge request approvals", &[403, 404])?
+        else {
+            return Ok(Vec::new());
+        };
+        let value: Value = response.json("GitLab merge request approvals")?;
+        let Some(entries) = value.get("approved_by").and_then(Value::as_array) else {
+            return Ok(Vec::new());
+        };
+        let mut people = Vec::new();
+        for entry in entries {
+            let user = entry.get("user").unwrap_or(entry);
+            if let Some(person) = parse_person(user, &["username"], &["name", "username"])
+                && !people
+                    .iter()
+                    .any(|known: &super::Person| known.username == person.username)
+            {
+                people.push(person);
+            }
+        }
+        Ok(people)
     }
 
     fn api_base(source: &Source) -> Result<Url, ProviderError> {
@@ -39,6 +85,7 @@ impl GitLabProvider {
         repository: &Repository,
         resource: &str,
         context: &str,
+        actor: &AuditActor,
     ) -> Result<u64, ProviderError> {
         let api = Self::api_base(source)?;
         let mut url = with_segments(&api, &["projects", &repository.external_id, resource])?;
@@ -50,7 +97,7 @@ impl GitLabProvider {
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
-        let response = http::get_agent(&self.agent, &url, &borrowed, context)?;
+        let response = self.http.get(&url, &borrowed, actor, context)?;
         response
             .header("x-total")
             .and_then(|value| value.trim().parse::<u64>().ok())
@@ -69,7 +116,7 @@ impl Provider for GitLabProvider {
         }
     }
 
-    fn list_repositories(&self, source: &Source) -> Result<Vec<RemoteRepository>, ProviderError> {
+    fn list_repositories(&self, source: &Source, actor: &AuditActor) -> Result<Vec<RemoteRepository>, ProviderError> {
         let api = Self::api_base(source)?;
         let headers = Self::headers(source);
         let borrowed = headers
@@ -87,7 +134,7 @@ impl Provider for GitLabProvider {
                 .append_pair("page", &page)
                 .append_pair("order_by", "updated_at")
                 .append_pair("sort", "desc");
-            let response = http::get_agent(&self.agent, &url, &borrowed, "GitLab list projects")?;
+            let response = self.http.get(&url, &borrowed, actor, "GitLab list projects")?;
             let items = json_array(&response.body, "GitLab list projects")?;
             let count = items.len();
             for item in &items {
@@ -122,14 +169,142 @@ impl Provider for GitLabProvider {
         Ok(repositories)
     }
 
-    fn fetch_counts(&self, source: &Source, repository: &Repository) -> Result<ProviderCounts, ProviderError> {
-        let issues = self.count_from_header(source, repository, "issues", "GitLab issue count")?;
-        let open_prs = self.count_from_header(source, repository, "merge_requests", "GitLab merge request count")?;
+    fn fetch_counts(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<ProviderCounts, ProviderError> {
+        let issues = self.count_from_header(source, repository, "issues", "GitLab issue count", actor)?;
+        let open_prs = self.count_from_header(
+            source,
+            repository,
+            "merge_requests",
+            "GitLab merge request count",
+            actor,
+        )?;
         Ok(ProviderCounts { issues, open_prs })
     }
 
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
         Ok(Self::api_base(source)?.to_string())
+    }
+
+    fn list_issues(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<IssueItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut issues = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::project_api_url(&api, repository, &["issues"])?;
+            url.query_pairs_mut()
+                .append_pair("state", "opened")
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let response = self.http.get(&url, &borrowed, actor, "GitLab list issues")?;
+            let items = json_array(&response.body, "GitLab list issues")?;
+            let count = items.len();
+            for item in &items {
+                let Some(number) = parse_u64_field(item, "iid").or_else(|| parse_u64_field(item, "number")) else {
+                    continue;
+                };
+                let mut assignees = parse_people(item.get("assignees"), &["username"], &["name", "username"]);
+                if assignees.is_empty() {
+                    assignees = parse_people(item.get("assignee"), &["username"], &["name", "username"]);
+                }
+                issues.push(IssueItem {
+                    number,
+                    title: string_field(item, "title").unwrap_or_default(),
+                    web_url: string_field(item, "web_url").unwrap_or_default(),
+                    labels: parse_labels(item.get("labels")),
+                    assignees,
+                    created_at: string_field(item, "created_at"),
+                });
+            }
+            let next = response
+                .header("x-next-page")
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|value| *value <= 100);
+            let Some(next_page) = next.or_else(|| (count == 100 && page < 100).then_some(page + 1)) else {
+                break;
+            };
+            page = next_page;
+        }
+        Ok(issues)
+    }
+
+    fn list_pull_requests(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<PullRequestItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut pull_requests = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::project_api_url(&api, repository, &["merge_requests"])?;
+            url.query_pairs_mut()
+                .append_pair("state", "opened")
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let response = self.http.get(&url, &borrowed, actor, "GitLab list merge requests")?;
+            let items = json_array(&response.body, "GitLab list merge requests")?;
+            let count = items.len();
+            for item in &items {
+                let Some(number) = parse_u64_field(item, "iid").or_else(|| parse_u64_field(item, "number")) else {
+                    continue;
+                };
+                let mut assignees = parse_people(item.get("assignees"), &["username"], &["name", "username"]);
+                if assignees.is_empty() {
+                    assignees = parse_people(item.get("assignee"), &["username"], &["name", "username"]);
+                }
+                let is_draft = item
+                    .get("draft")
+                    .and_then(Value::as_bool)
+                    .or_else(|| item.get("work_in_progress").and_then(Value::as_bool))
+                    .unwrap_or(false);
+                let approvals = self.fetch_approvals(&api, &borrowed, repository, number, actor)?;
+                pull_requests.push(PullRequestItem {
+                    number,
+                    title: string_field(item, "title").unwrap_or_default(),
+                    web_url: string_field(item, "web_url").unwrap_or_default(),
+                    labels: parse_labels(item.get("labels")),
+                    assignees,
+                    approvals,
+                    is_draft,
+                    target_branch: string_field(item, "target_branch").unwrap_or_default(),
+                    created_at: string_field(item, "created_at").unwrap_or_default(),
+                });
+            }
+            let next = response
+                .header("x-next-page")
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|value| *value <= 100);
+            let Some(next_page) = next.or_else(|| (count == 100 && page < 100).then_some(page + 1)) else {
+                break;
+            };
+            page = next_page;
+        }
+        Ok(pull_requests)
     }
 
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {

@@ -5,6 +5,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rocket::Request;
@@ -12,6 +13,7 @@ use rocket::http::Status;
 use rocket::request::{FromRequest, Outcome};
 use tab_atelier_api::refusal::{Refusal, remember};
 
+use crate::audit::AuditLog;
 use crate::auth::{COOKIE_NAME, SessionKey};
 use crate::config;
 use crate::data::DataStore;
@@ -19,6 +21,10 @@ use crate::events::EventRouter;
 use crate::providers::ProviderRegistry;
 use crate::users::UserStore;
 use crate::util::ensure_state_dir;
+use crate::workers::{
+    JobCompletion, WorkerPool, bind_worker_socket, default_worker_id, run_worker_client_loop, spawn_scheduler,
+    spawn_worker_server,
+};
 
 /// Shared state mounted in Rocket and handed to the IMAP worker.
 pub struct AppState {
@@ -28,6 +34,10 @@ pub struct AppState {
     pub sessions: SessionKey,
     pub providers: Arc<ProviderRegistry>,
     pub events: Arc<EventRouter>,
+    pub audit: Arc<AuditLog>,
+    pub workers: Arc<WorkerPool>,
+    pub workflow_completion_rx: Mutex<Option<Receiver<JobCompletion>>>,
+    pub worker_socket: PathBuf,
     pub web_root: PathBuf,
 }
 
@@ -46,13 +56,20 @@ impl AppState {
         let session_key_path = state_dir.join("session.key");
         let data = DataStore::load(&data_path)?;
         let sessions = SessionKey::load_or_create(&session_key_path)?;
+        let audit = Arc::new(AuditLog::load(&state_dir.join("audit.json"))?);
+        let worker_socket = config::resolve_worker_socket(&state_dir);
+        let (workers, workflow_completion_rx) = WorkerPool::new();
         Ok(Self {
             state_dir,
             users_path,
             data: Mutex::new(data),
             sessions,
-            providers: Arc::new(ProviderRegistry::builtin()),
+            providers: Arc::new(ProviderRegistry::builtin(Arc::clone(&audit))),
             events: Arc::new(EventRouter::default_routes()),
+            audit,
+            workers,
+            workflow_completion_rx: Mutex::new(Some(workflow_completion_rx)),
+            worker_socket,
             web_root,
         })
     }
@@ -151,12 +168,51 @@ pub fn build_rocket(state: Arc<AppState>, bind: SocketAddr) -> rocket::Rocket<ro
     let figment = rocket::Config::figment()
         .merge(("address", bind.ip().to_string()))
         .merge(("port", bind.port()))
-        .merge(("limits.json", tab_atelier_api::MAX_BODY_BYTES))
+        .merge(("limits.json", 2 * 1024 * 1024))
         .merge(("log_level", "normal"));
     rocket::custom(figment)
         .manage(state)
         .mount("/", crate::routes::all())
         .register("/", tab_atelier_api::catchers())
+}
+
+/// Start the worker pool transport, completion handler, scheduler and (unless
+/// disabled by `SOURCE_STOVE_EMBEDDED_WORKER=0`) one embedded host worker.
+///
+/// # Errors
+///
+/// Returns an error when the worker socket cannot be bound or runtime threads
+/// cannot be started.
+pub fn start_workflow_runtime(state: &Arc<AppState>) -> Result<(), String> {
+    let receiver = state
+        .workflow_completion_rx
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .ok_or_else(|| "workflow runtime already started".to_owned())?;
+    let result_state = Arc::clone(state);
+    std::thread::Builder::new()
+        .name("source-stove-workflow-results".to_owned())
+        .spawn(move || {
+            while let Ok(completion) = receiver.recv() {
+                crate::service::handle_job_completion(&result_state, completion);
+            }
+        })
+        .map_err(|error| format!("start workflow result handler: {error}"))?;
+    spawn_scheduler(Arc::clone(&state.workers));
+    let listener = bind_worker_socket(&state.worker_socket)?;
+    spawn_worker_server(Arc::clone(&state.workers), listener);
+    let embedded = std::env::var("SOURCE_STOVE_EMBEDDED_WORKER")
+        .map_or(true, |value| !matches!(value.as_str(), "0" | "false" | "no"));
+    if embedded {
+        let socket = state.worker_socket.clone();
+        let worker_id = default_worker_id()?;
+        std::thread::Builder::new()
+            .name("source-stove-embedded-worker".to_owned())
+            .spawn(move || run_worker_client_loop(&socket, &worker_id, "embedded"))
+            .map_err(|error| format!("start embedded workflow worker: {error}"))?;
+    }
+    Ok(())
 }
 
 /// Serve until the process ends, also running the background IMAP worker.
@@ -165,6 +221,7 @@ pub fn build_rocket(state: Arc<AppState>, bind: SocketAddr) -> rocket::Rocket<ro
 ///
 /// Returns an error when Rocket stops with an error.
 pub async fn serve(state: Arc<AppState>, bind: SocketAddr) -> Result<(), String> {
+    start_workflow_runtime(&state)?;
     crate::service::spawn_imap_worker(Arc::clone(&state), config::imap_poll_interval());
     build_rocket(state, bind)
         .launch()

@@ -14,6 +14,25 @@ providers and an IMAP mail watcher.
 - Issues and open PR/MR counts shown for set-up repositories
 - IMAP folder watcher: reads message headers only, recognises repository
   headers from providers, and refreshes matching repository counts
+- Issue and pull-request listings are cached per repository for 24 hours,
+  capped to 50 items, bypassed without fetching when the stored count is zero,
+  and invalidated when a matching repository email event arrives.
+- Users store an IANA timezone in Settings; all interface dates are rendered
+  through one central formatter using that timezone rather than the browser
+  timezone.
+- Clickable issue and pull-request counts on repository cards open dedicated
+  issue/PR pages. Issues show titles, Bootstrap label badges and assignee avatar
+  bubbles; pull requests are grouped by target branch, sorted by creation date
+  with drafts last, and show labels, approver avatar bubbles ("Approved by") and
+  clearly separated assignee avatar bubbles ("Assignees").
+- Material Design Icons (the shared `material-design-icons` Rust crate used by
+  the headless renderer) are exposed through `GET /api/icons` and used across
+  the Vue UI.
+- Outbound provider HTTP traffic is recorded by one central `OutboundHttp`
+  audit layer (provider routes, status/outcome, actor = end user with user id
+  or automation, and last action sent at). Workflow PHP HTTP calls are recorded
+  into the same audit log; the Audit page browses the latest 100 entries sorted
+  by last action sent at.
 - Workflow actions: run system-defined PHP actions against one repository or a
   list of repositories, with action inputs and per-repository run history
 - Vue 3 + Vite front end styled with Bootstrap 5.3.9, served through the
@@ -98,13 +117,39 @@ outputs are written as a JSON object to `argv[2]` (also
 `SOURCE_STOVE_OUTPUT_FILE`). Temporary files are owner-only and removed after
 the run.
 
+## Workflow worker pool
+
+Workflow jobs are executed by a pool of workers connected to the service over a
+Unix domain socket speaking WebSocket (`workflow-worker.sock` in the state
+directory, or `SOURCE_STOVE_WORKER_SOCKET`):
+
+- The service runs the WebSocket server, a completion handler, and a scheduler.
+- `source-stove-worker` is a separate binary and systemd unit
+  (`source-stove-worker.service`) that connects as a WebSocket client. The
+  systemd units depend on each other (`source-stove.service` wants the worker
+  unit; the worker unit requires/after the service).
+- For non-systemd runs, `source-stove serve` starts one embedded host worker by
+  default; set `SOURCE_STOVE_EMBEDDED_WORKER=0` to disable it when running
+  external worker processes/units.
+- Idle worker selection cycles through the `concurrent-round-robin` crate.
+- The server sends a job, and the worker must confirm it with an `accepted`
+  message before executing. Unconfirmed jobs are retried on another worker
+  after 2 minutes (`ACK_TIMEOUT_SECS`). Results from stale attempts are ignored.
+- Server and client exchange WebSocket Ping/Pong frames every 15 seconds;
+  received frames bump the worker's `last_seen_at` timestamp, shown in the
+  Audit page and `GET /api/workers`.
+- Job execution runs the same workflow engine (`execute_workflow_job`) as the
+  embedded worker and returns outputs, steps, logs and outbound audit records.
+
 ## Debian package
 
 The repository CI builds a `source-stove` `.deb` alongside the kiosk and proxy
 packages. It installs:
 
 - `/usr/bin/source-stove`
+- `/usr/bin/source-stove-worker`
 - `/usr/lib/systemd/system/source-stove.service`
+- `/usr/lib/systemd/system/source-stove-worker.service`
 - `/usr/share/source-stove/web/` (the built Vite front end)
 - `/usr/share/doc/source-stove/README.md`
 
@@ -117,7 +162,8 @@ cargo deb -p source-stove --maintainer "$MAINTAINER"
 ```
 
 The systemd unit runs as the `source-stove` system user, keeps its state in the
-unit's `StateDirectory`, and listens on `0.0.0.0:8090`. The state directory is
+unit's `StateDirectory`, and listens on `127.0.0.1:8090` by default; override the
+unit's `--listen` or place it behind a TLS reverse proxy to expose it. The state directory is
 owned by the service user with mode `0700`; point `SOURCE_STOVE_STATE` at that
 directory when running `source-stove user add ...` as the service user. Put a
 TLS-terminating reverse proxy in front if the server is reachable beyond a

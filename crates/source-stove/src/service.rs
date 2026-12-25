@@ -7,14 +7,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
-    ImapAccountView, ImapFolder, ProjectView, RepoCounts, Repository, RepositoryView, Source, SourceView, UserData,
-    WorkflowRun, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
+    CachedIssues, CachedPullRequests, ImapAccountView, ImapFolder, ProjectView, RepoCounts, Repository, RepositoryView,
+    Source, SourceView, UserData, UserSettings, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
+    WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
+use crate::providers::{IssueItem, PullRequestItem, sort_issues, sort_pull_requests};
 use crate::server::AppState;
 use crate::util::now_unix;
+
+const LISTING_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
+const LISTING_LIMIT: usize = 50;
 
 /// Build a source view from a user's stored state.
 #[must_use]
@@ -61,7 +67,7 @@ pub(crate) fn project_view(user: &UserData, project: &crate::data::Project) -> P
 ///
 /// Returns a provider error after recording it on the source. Storage errors
 /// are also returned.
-pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str) -> Result<(), String> {
+pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, actor: &AuditActor) -> Result<(), String> {
     let source = {
         let data = state.lock_data();
         data.user(username)
@@ -73,7 +79,7 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str) -> 
         .providers
         .get(&source.provider)
         .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
-    let remote_result = provider.list_repositories(&source);
+    let remote_result = provider.list_repositories(&source, actor);
     let now = now_unix();
 
     let mut data = state.lock_data();
@@ -150,7 +156,12 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str) -> 
 ///
 /// Returns an error only when the repository is missing or state cannot be
 /// saved.
-pub(crate) fn refresh_counts(state: &AppState, username: &str, repository_id: &str) -> Result<RepositoryView, String> {
+pub(crate) fn refresh_counts(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    actor: &AuditActor,
+) -> Result<RepositoryView, String> {
     let (repository, source) = {
         let data = state.lock_data();
         let user = data.user(username).ok_or_else(|| "user not found".to_owned())?;
@@ -172,7 +183,7 @@ pub(crate) fn refresh_counts(state: &AppState, username: &str, repository_id: &s
         .providers
         .get(&source.provider)
         .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
-    let fetched = provider.fetch_counts(&source, &repository);
+    let fetched = provider.fetch_counts(&source, &repository, actor);
     let now = now_unix();
     let mut data = state.lock_data();
     let user = data.user_mut(username);
@@ -206,7 +217,12 @@ pub(crate) fn refresh_counts(state: &AppState, username: &str, repository_id: &s
 /// # Errors
 ///
 /// Returns an error when repository state cannot be saved.
-pub(crate) fn apply_event(state: &AppState, username: &str, event: &EmailEvent) -> Result<(), String> {
+pub(crate) fn apply_event(
+    state: &AppState,
+    username: &str,
+    event: &EmailEvent,
+    actor: &AuditActor,
+) -> Result<(), String> {
     let actions = state.events.actions_for(event);
     if actions.is_empty() || !actions.contains(&EventAction::RefreshCounts) {
         return Ok(());
@@ -216,6 +232,7 @@ pub(crate) fn apply_event(state: &AppState, username: &str, event: &EmailEvent) 
         let user = data.user_mut(username);
         let now = now_unix();
         let mut refresh_ids = Vec::new();
+        let mut matched_ids = Vec::new();
         let mut changed = false;
         for repository in user.repositories.iter_mut().filter(|repository| {
             !repository.archived
@@ -224,9 +241,19 @@ pub(crate) fn apply_event(state: &AppState, username: &str, event: &EmailEvent) 
                 && repository.path.eq_ignore_ascii_case(&event.repo_path)
         }) {
             repository.last_event_at = Some(now);
+            matched_ids.push(repository.id.clone());
             changed = true;
             if repository.setup && !repository.dismissed {
                 refresh_ids.push(repository.id.clone());
+            }
+        }
+        for repository_id in &matched_ids {
+            if let Some(cache) = user.listing_cache.get_mut(repository_id)
+                && (cache.issues.is_some() || cache.pull_requests.is_some())
+            {
+                cache.issues = None;
+                cache.pull_requests = None;
+                changed = true;
             }
         }
         if changed {
@@ -235,7 +262,7 @@ pub(crate) fn apply_event(state: &AppState, username: &str, event: &EmailEvent) 
         refresh_ids
     };
     for repository_id in refresh_ids {
-        refresh_counts(state, username, &repository_id)?;
+        refresh_counts(state, username, &repository_id, actor)?;
     }
     Ok(())
 }
@@ -371,6 +398,7 @@ pub fn poll_all_imap(state: &AppState) {
         accounts
     };
     for (username, account) in accounts {
+        let actor = AuditActor::automation();
         let polled = imap::poll_account(&account);
         match polled {
             Ok(result) => {
@@ -418,7 +446,7 @@ pub fn poll_all_imap(state: &AppState) {
                     }
                 }
                 for event in &events {
-                    if let Err(error) = apply_event(state, &username, event) {
+                    if let Err(error) = apply_event(state, &username, event, &actor) {
                         log::warn!("source-stove: event {} {}: {error}", event.provider, event.repo_path);
                     }
                 }
@@ -462,6 +490,167 @@ pub fn spawn_imap_worker(state: Arc<AppState>, interval: Duration) {
 }
 
 // ---------------------------------------------------------------------------
+// Repository issue / pull request listings
+// ---------------------------------------------------------------------------
+
+fn repository_listing_context(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+) -> Result<(Repository, Source, RepositoryView), (u16, String)> {
+    let data = state.lock_data();
+    let Some(user) = data.user(username) else {
+        return Err((404, "user not found".to_owned()));
+    };
+    let Some(repository) = user
+        .repositories
+        .iter()
+        .find(|repository| repository.id == repository_id)
+        .cloned()
+    else {
+        return Err((404, "repository not found".to_owned()));
+    };
+    let Some(source) = user
+        .sources
+        .iter()
+        .find(|source| source.id == repository.source_id)
+        .cloned()
+    else {
+        return Err((502, "repository source not found".to_owned()));
+    };
+    let view = repository_view(state, user, &repository);
+    Ok((repository, source, view))
+}
+
+/// List open issues for one repository, newest first, capped to 50 items and
+/// cached for 24h unless a new repository email invalidates the cache.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories or provider failures.
+pub(crate) fn list_repository_issues(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    actor: &AuditActor,
+) -> Result<(RepositoryView, Vec<IssueItem>), (u16, String)> {
+    let (repository, source, view) = repository_listing_context(state, username, repository_id)?;
+    if repository.counts.issues == Some(0) {
+        return Ok((view, Vec::new()));
+    }
+    let now = now_unix();
+    if let Some(cached) = {
+        let data = state.lock_data();
+        data.user(username)
+            .and_then(|user| user.listing_cache.get(repository_id))
+            .and_then(|cache| cache.issues.as_ref())
+            .filter(|cache| now.saturating_sub(cache.fetched_at) < LISTING_CACHE_TTL_SECS)
+            .map(|cache| cache.items.clone())
+    } {
+        return Ok((view, cached));
+    }
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let mut issues = provider
+        .list_issues(&source, &repository, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    sort_issues(&mut issues);
+    issues.truncate(LISTING_LIMIT);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut(username);
+        user.listing_cache.entry(repository_id.to_owned()).or_default().issues = Some(CachedIssues {
+            fetched_at: now,
+            items: issues.clone(),
+        });
+        data.save().map_err(|error| (500, error))?;
+    }
+    Ok((view, issues))
+}
+
+/// List open pull/merge requests with providers' grouping/sort order, capped
+/// to 50 items and cached for 24h unless a new repository email invalidates it.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories or provider failures.
+pub(crate) fn list_repository_pull_requests(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    actor: &AuditActor,
+) -> Result<(RepositoryView, Vec<PullRequestItem>), (u16, String)> {
+    let (repository, source, view) = repository_listing_context(state, username, repository_id)?;
+    if repository.counts.open_prs == Some(0) {
+        return Ok((view, Vec::new()));
+    }
+    let now = now_unix();
+    if let Some(cached) = {
+        let data = state.lock_data();
+        data.user(username)
+            .and_then(|user| user.listing_cache.get(repository_id))
+            .and_then(|cache| cache.pull_requests.as_ref())
+            .filter(|cache| now.saturating_sub(cache.fetched_at) < LISTING_CACHE_TTL_SECS)
+            .map(|cache| cache.items.clone())
+    } {
+        return Ok((view, cached));
+    }
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let mut pull_requests = provider
+        .list_pull_requests(&source, &repository, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    sort_pull_requests(&mut pull_requests);
+    pull_requests.truncate(LISTING_LIMIT);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut(username);
+        user.listing_cache
+            .entry(repository_id.to_owned())
+            .or_default()
+            .pull_requests = Some(CachedPullRequests {
+            fetched_at: now,
+            items: pull_requests.clone(),
+        });
+        data.save().map_err(|error| (500, error))?;
+    }
+    Ok((view, pull_requests))
+}
+
+/// Read a user's interface settings.
+#[must_use]
+pub(crate) fn user_settings(state: &AppState, username: &str) -> UserSettings {
+    state
+        .lock_data()
+        .user(username)
+        .map_or_else(UserSettings::default, |user| user.settings.clone())
+}
+
+/// Validate and persist a user's timezone setting.
+///
+/// # Errors
+///
+/// Returns an error for an unknown timezone or when state cannot be saved.
+pub(crate) fn update_user_settings(state: &AppState, username: &str, timezone: &str) -> Result<UserSettings, String> {
+    let trimmed = timezone.trim();
+    if trimmed.is_empty() {
+        return Err("timezone is required".to_owned());
+    }
+    let parsed: chrono_tz::Tz = trimmed
+        .parse()
+        .map_err(|_error| format!("unknown timezone `{trimmed}`"))?;
+    let canonical = parsed.name().to_owned();
+    let mut data = state.lock_data();
+    data.user_mut(username).settings.timezone.clone_from(&canonical);
+    data.save()?;
+    Ok(UserSettings { timezone: canonical })
+}
+
+// ---------------------------------------------------------------------------
 // Workflow runs
 // ---------------------------------------------------------------------------
 
@@ -494,6 +683,7 @@ fn validate_workflow_inputs(
 ///
 /// Returns an error for an unknown workflow, invalid inputs, an empty
 /// selection, an unavailable repository, or when state cannot be saved.
+#[allow(clippy::too_many_lines)]
 pub fn start_workflow_run(
     state: &Arc<AppState>,
     username: &str,
@@ -513,7 +703,8 @@ pub fn start_workflow_run(
         }
     }
     let now = now_unix();
-    let run = {
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let (run, jobs) = {
         let mut data = state.lock_data();
         let user = data.user_mut(username);
         for id in &selected {
@@ -532,8 +723,53 @@ pub fn start_workflow_run(
                 ));
             }
         }
+        let mut jobs = Vec::new();
+        for id in &selected {
+            let repository = user
+                .repositories
+                .iter()
+                .find(|repository| &repository.id == id)
+                .ok_or_else(|| format!("repository `{id}` not found"))?;
+            let source = user
+                .sources
+                .iter()
+                .find(|source| source.id == repository.source_id)
+                .ok_or_else(|| "repository source not found".to_owned())?;
+            let api_base_url = state
+                .providers
+                .get(&source.provider)
+                .and_then(|provider| provider.api_base_url(source).ok())
+                .unwrap_or_default();
+            jobs.push(crate::workflows::WorkflowJob {
+                job_id: uuid::Uuid::new_v4().to_string(),
+                run_id: run_id.clone(),
+                username: username.to_owned(),
+                workflow_id: workflow.descriptor.id.to_owned(),
+                repository: crate::workflows::WorkflowJobRepository {
+                    id: repository.id.clone(),
+                    path: repository.path.clone(),
+                    name: repository.name.clone(),
+                    provider: repository.provider.clone(),
+                    external_id: repository.external_id.clone(),
+                    default_branch: repository.default_branch.clone(),
+                    web_url: repository.web_url.clone(),
+                    source: crate::workflows::WorkflowJobSource {
+                        id: source.id.clone(),
+                        label: source.label.clone(),
+                        provider: source.provider.clone(),
+                        base_url: source.base_url.clone(),
+                        api_base_url: api_base_url.clone(),
+                        actions_api_base_url: api_base_url,
+                        username: source.username.clone(),
+                        token: source.token.clone(),
+                    },
+                },
+                inputs: inputs.clone(),
+                attempt: 0,
+            });
+        }
         let run = WorkflowRun {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: run_id,
             workflow_id: workflow.descriptor.id.to_owned(),
             workflow_name: workflow.descriptor.name.to_owned(),
             status: WorkflowRunStatus::Running,
@@ -550,439 +786,71 @@ pub fn start_workflow_run(
             user.workflow_runs.drain(0..excess);
         }
         data.save()?;
-        run
+        (run, jobs)
     };
-    let thread_state = Arc::clone(state);
-    let username_owned = username.to_owned();
-    let run_id = run.id.clone();
-    let spawned = std::thread::Builder::new()
-        .name("source-stove-workflow".to_owned())
-        .spawn(move || execute_workflow_run(&thread_state, &username_owned, &run_id));
-    if let Err(error) = spawned {
-        let mut data = state.lock_data();
-        if let Some(stored) = data
-            .user_mut(username)
-            .workflow_runs
-            .iter_mut()
-            .find(|stored| stored.id == run.id)
-        {
-            stored.status = WorkflowRunStatus::Failed;
-            stored.finished_at = Some(now_unix());
-        }
-        let _ = data.save();
-        return Err(format!("start workflow worker: {error}"));
+    for job in jobs {
+        state.workers.submit(job);
     }
     Ok(run)
 }
 
-/// Execute a previously created workflow run, updating state after each target.
-pub fn execute_workflow_run(state: &AppState, username: &str, run_id: &str) {
-    let (workflow_id, repository_ids, inputs) = {
-        let data = state.lock_data();
-        let Some(run) = data
-            .user(username)
-            .and_then(|user| user.workflow_runs.iter().find(|run| run.id == run_id))
-        else {
-            return;
+/// Apply a completed worker job to its workflow run and audit log.
+pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers::JobCompletion) {
+    let crate::workers::JobCompletion { job, result, .. } = completion;
+    let actor = AuditActor::user(&job.username);
+    for call in &result.outbound {
+        let outcome = if call.outcome.is_empty() {
+            "error".to_owned()
+        } else {
+            call.outcome.clone()
         };
-        (run.workflow_id.clone(), run.repository_ids.clone(), run.inputs.clone())
-    };
-    let Some(workflow) = crate::workflows::find(&workflow_id) else {
-        finalize_workflow_run(state, username, run_id);
+        state.audit.record(AuditEntry {
+            id: uuid::Uuid::new_v4().to_string(),
+            provider: if call.provider.is_empty() {
+                job.repository.provider.clone()
+            } else {
+                call.provider.clone()
+            },
+            route: if call.route.is_empty() {
+                call.method.clone()
+            } else {
+                call.route.clone()
+            },
+            actor: actor.clone(),
+            status: call.status,
+            outcome,
+            error: call.error.clone(),
+            last_action_at: now_unix(),
+        });
+    }
+    let mut data = state.lock_data();
+    let user = data.user_mut(&job.username);
+    let Some(run) = user.workflow_runs.iter_mut().find(|run| run.id == job.run_id) else {
         return;
     };
-    for repository_id in repository_ids {
-        let started_at = now_unix();
-        let snapshot = {
-            let data = state.lock_data();
-            data.user(username).and_then(|user| {
-                let repository = user
-                    .repositories
-                    .iter()
-                    .find(|repository| repository.id == repository_id)?;
-                let source = user.sources.iter().find(|source| source.id == repository.source_id)?;
-                Some((repository.clone(), source.clone()))
-            })
-        };
-        let result = match snapshot {
-            Some((repository, source)) => {
-                execute_workflow_for_repository(state, workflow, run_id, &repository, &source, &inputs, started_at)
-            }
-            None => WorkflowTargetResult {
-                repository_id: repository_id.clone(),
-                repository_path: repository_id.clone(),
-                provider: String::new(),
-                status: WorkflowTargetStatus::Failed,
-                summary: "repository or source no longer exists".to_owned(),
-                stdout: String::new(),
-                stderr: String::new(),
-                outputs: crate::workflows::empty_outputs(),
-                steps: Vec::new(),
-                runtime: None,
-                exit_code: None,
-                started_at,
-                finished_at: now_unix(),
-            },
-        };
-        append_workflow_result(state, username, run_id, result);
-    }
-    finalize_workflow_run(state, username, run_id);
-}
-
-struct DefinitionOutcome {
-    status: WorkflowTargetStatus,
-    summary: String,
-    stdout: String,
-    stderr: String,
-    outputs: serde_json::Value,
-    steps: Vec<crate::data::WorkflowStepResult>,
-    runtime: Option<String>,
-    exit_code: Option<i32>,
-    started_at: u64,
-    finished_at: u64,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn execute_workflow_for_repository(
-    state: &AppState,
-    workflow: &'static crate::workflows::SystemWorkflow,
-    run_id: &str,
-    repository: &Repository,
-    source: &Source,
-    inputs: &std::collections::BTreeMap<String, String>,
-    started_at: u64,
-) -> WorkflowTargetResult {
-    let outcome = execute_definition(state, workflow, run_id, repository, source, inputs, 0, started_at);
-    WorkflowTargetResult {
-        repository_id: repository.id.clone(),
-        repository_path: repository.path.clone(),
-        provider: repository.provider.clone(),
-        status: outcome.status,
-        summary: outcome.summary,
-        stdout: outcome.stdout,
-        stderr: outcome.stderr,
-        outputs: outcome.outputs,
-        steps: outcome.steps,
-        runtime: outcome.runtime,
-        exit_code: outcome.exit_code,
-        started_at: outcome.started_at,
-        finished_at: outcome.finished_at,
-    }
-}
-
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn execute_definition(
-    state: &AppState,
-    workflow: &'static crate::workflows::SystemWorkflow,
-    run_id: &str,
-    repository: &Repository,
-    source: &Source,
-    inputs: &std::collections::BTreeMap<String, String>,
-    depth: usize,
-    started_at: u64,
-) -> DefinitionOutcome {
-    if depth > 8 {
-        return DefinitionOutcome {
-            status: WorkflowTargetStatus::Failed,
-            summary: "workflow call depth exceeded".to_owned(),
-            stdout: String::new(),
-            stderr: String::new(),
-            outputs: crate::workflows::empty_outputs(),
-            steps: Vec::new(),
-            runtime: None,
-            exit_code: None,
-            started_at,
-            finished_at: now_unix(),
-        };
-    }
-    if !workflow.supports_provider(&repository.provider) {
-        return DefinitionOutcome {
-            status: WorkflowTargetStatus::Skipped,
-            summary: format!(
-                "workflow supports {}, not {}",
-                workflow.descriptor.providers.join(", "),
-                repository.provider
-            ),
-            stdout: String::new(),
-            stderr: String::new(),
-            outputs: crate::workflows::empty_outputs(),
-            steps: Vec::new(),
-            runtime: None,
-            exit_code: None,
-            started_at,
-            finished_at: now_unix(),
-        };
-    }
-    let api_base_url = match state
-        .providers
-        .get(&source.provider)
-        .ok_or_else(|| format!("unknown provider `{}`", source.provider))
-        .and_then(|provider| provider.api_base_url(source).map_err(|error| error.to_string()))
+    if run
+        .results
+        .iter()
+        .any(|result| result.repository_id == job.repository.id)
     {
-        Ok(value) => value,
-        Err(error) => {
-            return DefinitionOutcome {
-                status: WorkflowTargetStatus::Failed,
-                summary: error.clone(),
-                stdout: String::new(),
-                stderr: truncate_text(&error, 32_000),
-                outputs: crate::workflows::empty_outputs(),
-                steps: Vec::new(),
-                runtime: None,
-                exit_code: None,
-                started_at,
-                finished_at: now_unix(),
-            };
-        }
-    };
-    match &workflow.kind {
-        crate::workflows::WorkflowKind::Script { script, .. } => {
-            let context = crate::workflows::WorkflowContext {
-                workflow: crate::workflows::WorkflowInfo {
-                    id: workflow.descriptor.id,
-                    name: workflow.descriptor.name,
-                },
-                run_id,
-                repository: crate::workflows::WorkflowRepository {
-                    id: &repository.id,
-                    path: &repository.path,
-                    name: &repository.name,
-                    provider: &repository.provider,
-                    external_id: &repository.external_id,
-                    default_branch: repository.default_branch.as_deref(),
-                    web_url: &repository.web_url,
-                    source: crate::workflows::WorkflowSource {
-                        id: &source.id,
-                        label: &source.label,
-                        provider: &source.provider,
-                        base_url: &source.base_url,
-                        api_base_url: api_base_url.clone(),
-                        actions_api_base_url: api_base_url,
-                        username: &source.username,
-                        token: &source.token,
-                    },
-                },
-                inputs,
-            };
-            match crate::workflows::run_script_workflow(workflow, script, &context) {
-                Ok(process) => {
-                    let succeeded = process.success && process.exit_code == Some(0);
-                    let summary = summarize_script(&process);
-                    DefinitionOutcome {
-                        status: if succeeded {
-                            WorkflowTargetStatus::Success
-                        } else {
-                            WorkflowTargetStatus::Failed
-                        },
-                        summary,
-                        stdout: truncate_text(&process.stdout, 32_000),
-                        stderr: truncate_text(&process.stderr, 32_000),
-                        outputs: process.outputs,
-                        steps: Vec::new(),
-                        runtime: Some(process.runtime),
-                        exit_code: process.exit_code,
-                        started_at,
-                        finished_at: now_unix(),
-                    }
-                }
-                Err(error) => DefinitionOutcome {
-                    status: WorkflowTargetStatus::Failed,
-                    summary: error.clone(),
-                    stdout: String::new(),
-                    stderr: truncate_text(&error, 32_000),
-                    outputs: crate::workflows::empty_outputs(),
-                    steps: Vec::new(),
-                    runtime: None,
-                    exit_code: None,
-                    started_at,
-                    finished_at: now_unix(),
-                },
-            }
-        }
-        crate::workflows::WorkflowKind::Composite { steps, outputs } => {
-            let mut template_context = serde_json::json!({
-                "inputs": inputs,
-                "steps": {}
-            });
-            let mut step_results = Vec::new();
-            let mut last_summary = String::new();
-            let mut last_stdout = String::new();
-            let mut last_stderr = String::new();
-            let mut last_runtime = None;
-            let mut last_exit = None;
-            for step in *steps {
-                let step_started = now_unix();
-                let Some(child) = crate::workflows::find(step.workflow_id) else {
-                    let error = format!("unknown workflow `{}`", step.workflow_id);
-                    step_results.push(crate::data::WorkflowStepResult {
-                        step_id: step.id.to_owned(),
-                        workflow_id: step.workflow_id.to_owned(),
-                        status: WorkflowTargetStatus::Failed,
-                        summary: error.clone(),
-                        stdout: String::new(),
-                        stderr: error.clone(),
-                        outputs: crate::workflows::empty_outputs(),
-                        runtime: None,
-                        exit_code: None,
-                        started_at: step_started,
-                        finished_at: now_unix(),
-                        steps: Vec::new(),
-                    });
-                    return DefinitionOutcome {
-                        status: WorkflowTargetStatus::Failed,
-                        summary: error,
-                        stdout: String::new(),
-                        stderr: String::new(),
-                        outputs: crate::workflows::empty_outputs(),
-                        steps: step_results,
-                        runtime: None,
-                        exit_code: None,
-                        started_at,
-                        finished_at: now_unix(),
-                    };
-                };
-                let mut child_inputs = std::collections::BTreeMap::new();
-                for binding in step.inputs {
-                    child_inputs.insert(
-                        binding.name.to_owned(),
-                        crate::workflows::render_template(binding.template, &template_context),
-                    );
-                }
-                if let Err(error) = validate_workflow_inputs(&child.descriptor, &child_inputs) {
-                    step_results.push(crate::data::WorkflowStepResult {
-                        step_id: step.id.to_owned(),
-                        workflow_id: step.workflow_id.to_owned(),
-                        status: WorkflowTargetStatus::Failed,
-                        summary: error.clone(),
-                        stdout: String::new(),
-                        stderr: error.clone(),
-                        outputs: crate::workflows::empty_outputs(),
-                        runtime: None,
-                        exit_code: None,
-                        started_at: step_started,
-                        finished_at: now_unix(),
-                        steps: Vec::new(),
-                    });
-                    return DefinitionOutcome {
-                        status: WorkflowTargetStatus::Failed,
-                        summary: format!("step {}: {error}", step.id),
-                        stdout: String::new(),
-                        stderr: truncate_text(&error, 32_000),
-                        outputs: crate::workflows::empty_outputs(),
-                        steps: step_results,
-                        runtime: None,
-                        exit_code: None,
-                        started_at,
-                        finished_at: now_unix(),
-                    };
-                }
-                let outcome = execute_definition(
-                    state,
-                    child,
-                    run_id,
-                    repository,
-                    source,
-                    &child_inputs,
-                    depth + 1,
-                    step_started,
-                );
-                let step_outputs = outcome.outputs.clone();
-                let failed = outcome.status == WorkflowTargetStatus::Failed;
-                let summary = outcome.summary.clone();
-                let stdout = outcome.stdout.clone();
-                let stderr = outcome.stderr.clone();
-                let runtime = outcome.runtime.clone();
-                let exit_code = outcome.exit_code;
-                step_results.push(crate::data::WorkflowStepResult {
-                    step_id: step.id.to_owned(),
-                    workflow_id: step.workflow_id.to_owned(),
-                    status: outcome.status,
-                    summary: outcome.summary,
-                    stdout: outcome.stdout,
-                    stderr: outcome.stderr,
-                    outputs: step_outputs.clone(),
-                    runtime: outcome.runtime,
-                    exit_code: outcome.exit_code,
-                    started_at: step_started,
-                    finished_at: now_unix(),
-                    steps: outcome.steps,
-                });
-                if let Some(steps_map) = template_context
-                    .get_mut("steps")
-                    .and_then(serde_json::Value::as_object_mut)
-                {
-                    steps_map.insert(step.id.to_owned(), serde_json::json!({ "outputs": step_outputs }));
-                }
-                if failed {
-                    return DefinitionOutcome {
-                        status: WorkflowTargetStatus::Failed,
-                        summary: format!("step {} failed: {summary}", step.id),
-                        stdout,
-                        stderr,
-                        outputs: crate::workflows::empty_outputs(),
-                        steps: step_results,
-                        runtime,
-                        exit_code,
-                        started_at,
-                        finished_at: now_unix(),
-                    };
-                }
-                last_summary = summary;
-                last_stdout = stdout;
-                last_stderr = stderr;
-                last_runtime = runtime;
-                last_exit = exit_code;
-            }
-            let mut output_map = serde_json::Map::new();
-            for binding in *outputs {
-                output_map.insert(
-                    binding.name.to_owned(),
-                    crate::workflows::resolve_template_value(binding.template, &template_context),
-                );
-            }
-            DefinitionOutcome {
-                status: WorkflowTargetStatus::Success,
-                summary: if last_summary.is_empty() {
-                    "workflow completed".to_owned()
-                } else {
-                    last_summary
-                },
-                stdout: last_stdout,
-                stderr: last_stderr,
-                outputs: serde_json::Value::Object(output_map),
-                steps: step_results,
-                runtime: last_runtime,
-                exit_code: last_exit,
-                started_at,
-                finished_at: now_unix(),
-            }
-        }
+        return;
     }
-}
-
-fn append_workflow_result(state: &AppState, username: &str, run_id: &str, result: WorkflowTargetResult) {
-    let mut data = state.lock_data();
-    if let Some(run) = data
-        .user_mut(username)
-        .workflow_runs
-        .iter_mut()
-        .find(|run| run.id == run_id)
-    {
-        run.results.push(result);
-        if let Err(error) = data.save() {
-            log::error!("source-stove: save workflow result: {error}");
-        }
-    }
-}
-
-fn finalize_workflow_run(state: &AppState, username: &str, run_id: &str) {
-    let mut data = state.lock_data();
-    if let Some(run) = data
-        .user_mut(username)
-        .workflow_runs
-        .iter_mut()
-        .find(|run| run.id == run_id)
-    {
+    run.results.push(WorkflowTargetResult {
+        repository_id: job.repository.id.clone(),
+        repository_path: job.repository.path.clone(),
+        provider: job.repository.provider.clone(),
+        status: result.status,
+        summary: result.summary,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        outputs: result.outputs,
+        steps: result.steps,
+        runtime: result.runtime,
+        exit_code: result.exit_code,
+        started_at: result.started_at,
+        finished_at: result.finished_at,
+    });
+    if run.results.len() >= run.total {
         let failed = run
             .results
             .iter()
@@ -996,9 +864,9 @@ fn finalize_workflow_run(state: &AppState, username: &str, run_id: &str) {
             WorkflowRunStatus::Partial
         };
         run.finished_at = Some(now_unix());
-        if let Err(error) = data.save() {
-            log::error!("source-stove: finalize workflow run: {error}");
-        }
+    }
+    if let Err(error) = data.save() {
+        log::error!("source-stove: save workflow completion: {error}");
     }
 }
 
@@ -1025,34 +893,4 @@ pub(crate) fn get_workflow_run(state: &AppState, username: &str, run_id: &str) -
         .lock_data()
         .user(username)
         .and_then(|user| user.workflow_runs.iter().find(|run| run.id == run_id).cloned())
-}
-
-fn summarize_script(process: &crate::workflows::ScriptRunResult) -> String {
-    let last_line = |text: &str| {
-        text.lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(str::to_owned)
-    };
-    if let Some(line) = last_line(&process.stdout) {
-        return truncate_text(&line, 240);
-    }
-    if let Some(line) = last_line(&process.stderr) {
-        return truncate_text(&line, 240);
-    }
-    match process.exit_code {
-        Some(0) => "completed".to_owned(),
-        Some(code) => format!("script exited with status {code}"),
-        None => "script was terminated by a signal".to_owned(),
-    }
-}
-
-fn truncate_text(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    let mut truncated = text.chars().take(max_chars).collect::<String>();
-    truncated.push_str("\n[truncated]");
-    truncated
 }

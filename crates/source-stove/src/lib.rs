@@ -7,10 +7,12 @@
 //! a small JSON data directory, serves a Vue/Vite/Bootstrap front end through
 //! `tab-atelier-web`, and polls IMAP folders for new repository activity.
 
+pub mod audit;
 pub mod auth;
 pub mod config;
 pub mod data;
 pub mod events;
+pub mod icons;
 pub mod imap;
 pub mod providers;
 mod routes;
@@ -18,6 +20,7 @@ pub mod server;
 pub mod service;
 pub mod users;
 pub mod util;
+pub mod workers;
 pub mod workflows;
 
 #[cfg(test)]

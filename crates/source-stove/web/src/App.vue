@@ -1,14 +1,20 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, errorMessage } from './api'
-import { currentPath, navigate } from './router'
+import MdIcon from './components/MdIcon.vue'
+import { loadIcons } from './icons'
+import { setTimeZone } from './datetime'
+import { currentPath, navigate, parseRepositoryItemsPath } from './router'
+import AuditView from './views/AuditView.vue'
 import DismissedView from './views/DismissedView.vue'
 import EmailView from './views/EmailView.vue'
 import HomeView from './views/HomeView.vue'
 import LoginView from './views/LoginView.vue'
 import ProjectsView from './views/ProjectsView.vue'
 import RepositoriesView from './views/RepositoriesView.vue'
+import RepositoryItemsView from './views/RepositoryItemsView.vue'
+import SettingsView from './views/SettingsView.vue'
 import SourcesView from './views/SourcesView.vue'
 import WorkflowsView from './views/WorkflowsView.vue'
 
@@ -17,19 +23,25 @@ const checked = ref(false)
 const authError = ref('')
 
 const links = [
-  { path: '/', label: 'Home' },
-  { path: '/repositories', label: 'Discover' },
-  { path: '/projects', label: 'Projects' },
-  { path: '/workflows', label: 'Workflows' },
-  { path: '/dismissed', label: 'Dismissed' },
-  { path: '/sources', label: 'Sources' },
-  { path: '/email', label: 'Email' },
+  { path: '/', label: 'Home', icon: 'home' },
+  { path: '/repositories', label: 'Discover', icon: 'discover' },
+  { path: '/projects', label: 'Projects', icon: 'projects' },
+  { path: '/workflows', label: 'Workflows', icon: 'workflows' },
+  { path: '/dismissed', label: 'Dismissed', icon: 'dismissed' },
+  { path: '/sources', label: 'Sources', icon: 'sources' },
+  { path: '/email', label: 'Email', icon: 'email' },
+  { path: '/settings', label: 'Settings', icon: 'settings' },
+  { path: '/audit', label: 'Audit', icon: 'audit' },
 ]
 
+const itemRoute = computed(() => parseRepositoryItemsPath(currentPath.value))
+
 onMounted(async () => {
+  void loadIcons()
   try {
     const me = await api.me()
     username.value = me.username
+    await applyUserSettings()
   } catch {
     username.value = null
   } finally {
@@ -37,8 +49,18 @@ onMounted(async () => {
   }
 })
 
+async function applyUserSettings(): Promise<void> {
+  try {
+    const settings = await api.settings()
+    setTimeZone(settings.timezone)
+  } catch {
+    setTimeZone('UTC')
+  }
+}
+
 function signedIn(name: string): void {
   username.value = name
+  void applyUserSettings()
   navigate('/')
 }
 
@@ -50,6 +72,7 @@ async function signOut(): Promise<void> {
     authError.value = errorMessage(caught)
   }
   username.value = null
+  setTimeZone('UTC')
   navigate('/')
 }
 </script>
@@ -63,7 +86,7 @@ async function signOut(): Promise<void> {
     <nav class="navbar navbar-expand-lg navbar-stove">
       <div class="container">
         <a class="navbar-brand d-flex align-items-center gap-2" href="/" @click.prevent="navigate('/')">
-          <span class="brand-mark">S</span>
+          <span class="brand-mark"><MdIcon name="workflows" :size="16" /></span>
           Source Stove
         </a>
         <button
@@ -86,7 +109,7 @@ async function signOut(): Promise<void> {
                 :href="link.path"
                 @click.prevent="navigate(link.path)"
               >
-                {{ link.label }}
+                <MdIcon :name="link.icon" :size="16" class="me-1" />{{ link.label }}
               </a>
             </li>
           </ul>
@@ -107,6 +130,14 @@ async function signOut(): Promise<void> {
       <DismissedView v-else-if="currentPath === '/dismissed'" />
       <SourcesView v-else-if="currentPath === '/sources'" />
       <EmailView v-else-if="currentPath === '/email'" />
+      <SettingsView v-else-if="currentPath === '/settings'" />
+      <AuditView v-else-if="currentPath === '/audit'" />
+      <RepositoryItemsView
+        v-else-if="itemRoute"
+        :key="`${itemRoute.kind}:${itemRoute.id}`"
+        :repository-id="itemRoute.id"
+        :kind="itemRoute.kind"
+      />
     </main>
   </template>
 </template>

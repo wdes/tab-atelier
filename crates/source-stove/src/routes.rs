@@ -13,10 +13,12 @@ use rocket::{State, delete, get, options, patch, post, put};
 use serde::Serialize;
 use tab_atelier_api::{Reply, json_of};
 
+use crate::audit::AuditActor;
 use crate::auth::{clear_session_cookie, session_cookie};
 use crate::data::{ImapAccount, ImapAccountView, Project, ProjectView, RepositoryView, Source};
 use crate::imap::validate_security;
 use crate::providers::ProviderDescriptor;
+use crate::providers::{IssueItem, PullRequestItem};
 use crate::server::{AppState, AuthUser, api_error};
 use crate::service;
 use crate::util::now_unix;
@@ -96,6 +98,23 @@ struct Overview {
 #[derive(Debug, Serialize)]
 struct MeResponse {
     username: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateSettingsRequest {
+    timezone: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RepositoryIssuesResponse {
+    repository: RepositoryView,
+    issues: Vec<IssueItem>,
+}
+
+#[derive(Debug, Serialize)]
+struct RepositoryPullRequestsResponse {
+    repository: RepositoryView,
+    pull_requests: Vec<PullRequestItem>,
 }
 
 async fn blocking<T, F>(work: F) -> Result<T, String>
@@ -262,7 +281,11 @@ pub async fn setup_repository(id: &str, user: AuthUser, state: Held<'_>) -> Repl
     let task_state = Arc::clone(&state);
     let username = user.username.clone();
     let repository_id = id.to_owned();
-    match blocking(move || service::refresh_counts(&task_state, &username, &repository_id)).await {
+    match blocking(move || {
+        service::refresh_counts(&task_state, &username, &repository_id, &AuditActor::user(&username))
+    })
+    .await
+    {
         Ok(Ok(view)) => reply(200, &view),
         Ok(Err(error)) | Err(error) => api_error(500, &error),
     }
@@ -304,7 +327,11 @@ pub async fn refresh_repository(id: &str, user: AuthUser, state: Held<'_>) -> Re
     let task_state = Arc::clone(&state);
     let username = user.username.clone();
     let repository_id = id.to_owned();
-    match blocking(move || service::refresh_counts(&task_state, &username, &repository_id)).await {
+    match blocking(move || {
+        service::refresh_counts(&task_state, &username, &repository_id, &AuditActor::user(&username))
+    })
+    .await
+    {
         Ok(Ok(view)) => reply(200, &view),
         Ok(Err(error)) => api_error(404, &error),
         Err(error) => api_error(500, &error),
@@ -530,7 +557,9 @@ pub async fn create_source(body: Json<CreateSource>, user: AuthUser, state: Held
     let task_state = Arc::clone(&state);
     let username = user.username.clone();
     let source_id = source.id.clone();
-    if let Err(error) = blocking(move || service::sync_source(&task_state, &username, &source_id)).await {
+    if let Err(error) =
+        blocking(move || service::sync_source(&task_state, &username, &source_id, &AuditActor::user(&username))).await
+    {
         log::warn!("source-stove: initial source sync failed: {error}");
     }
     let data = state.lock_data();
@@ -597,7 +626,10 @@ pub async fn update_source(id: &str, body: Json<UpdateSource>, user: AuthUser, s
         let task_state = Arc::clone(&state);
         let username = user.username.clone();
         let source_id = id.to_owned();
-        if let Err(error) = blocking(move || service::sync_source(&task_state, &username, &source_id)).await {
+        if let Err(error) =
+            blocking(move || service::sync_source(&task_state, &username, &source_id, &AuditActor::user(&username)))
+                .await
+        {
             log::warn!("source-stove: source sync failed: {error}");
         }
     }
@@ -634,7 +666,8 @@ pub async fn sync_source(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
     let task_state = Arc::clone(&state);
     let username = user.username.clone();
     let source_id = id.to_owned();
-    match blocking(move || service::sync_source(&task_state, &username, &source_id)).await {
+    match blocking(move || service::sync_source(&task_state, &username, &source_id, &AuditActor::user(&username))).await
+    {
         Ok(Ok(())) => {
             let data = state.lock_data();
             let Some(user_data) = data.user(&user.username) else {
@@ -765,6 +798,88 @@ pub fn delete_imap(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
         return api_error(500, &error);
     }
     Reply::empty(204)
+}
+
+#[get("/api/workers")]
+pub fn list_workers(_user: AuthUser, state: Held<'_>) -> Reply {
+    reply(200, &state_of(state).workers.snapshot())
+}
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+
+#[get("/api/audit")]
+pub fn audit_log(_user: AuthUser, state: Held<'_>) -> Reply {
+    reply(200, &state_of(state).audit.recent(100))
+}
+
+// ---------------------------------------------------------------------------
+// User settings
+// ---------------------------------------------------------------------------
+
+#[get("/api/settings")]
+pub fn get_settings(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    reply(200, &service::user_settings(&state, &user.username))
+}
+
+#[put("/api/settings", data = "<body>")]
+pub fn update_settings(body: Json<UpdateSettingsRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    match service::update_user_settings(&state, &user.username, &body.timezone) {
+        Ok(settings) => reply(200, &settings),
+        Err(error) => api_error(400, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Repository issues / pull requests
+// ---------------------------------------------------------------------------
+
+#[get("/api/repositories/<id>/issues")]
+pub async fn repository_issues(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || {
+        service::list_repository_issues(&task_state, &username, &repository_id, &AuditActor::user(&username))
+    })
+    .await
+    {
+        Ok(Ok((repository, issues))) => reply(200, &RepositoryIssuesResponse { repository, issues }),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[get("/api/repositories/<id>/pull-requests")]
+pub async fn repository_pull_requests(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || {
+        service::list_repository_pull_requests(&task_state, &username, &repository_id, &AuditActor::user(&username))
+    })
+    .await
+    {
+        Ok(Ok((repository, pull_requests))) => reply(
+            200,
+            &RepositoryPullRequestsResponse {
+                repository,
+                pull_requests,
+            },
+        ),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[get("/api/icons")]
+pub fn icons() -> Reply {
+    reply(200, &crate::icons::icon_map())
 }
 
 // ---------------------------------------------------------------------------
@@ -908,6 +1023,13 @@ pub fn all() -> Vec<rocket::Route> {
         refresh_imap_folders,
         save_imap_folders,
         delete_imap,
+        get_settings,
+        update_settings,
+        audit_log,
+        list_workers,
+        repository_issues,
+        repository_pull_requests,
+        icons,
         list_workflows,
         list_workflow_runs,
         start_workflow_run,

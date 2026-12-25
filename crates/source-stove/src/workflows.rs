@@ -16,10 +16,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::util::{random_hex, write_private_atomic};
+use crate::data::{WorkflowStepResult, WorkflowTargetStatus};
+use crate::util::{now_unix, random_hex, write_private_atomic};
 
 /// Description of one workflow input rendered by the UI.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -485,6 +486,23 @@ pub struct WorkflowSource<'a> {
     pub token: &'a str,
 }
 
+/// Outbound HTTP call recorded by a PHP workflow script.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ScriptAuditRecord {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub route: String,
+    #[serde(default)]
+    pub status: Option<u16>,
+    #[serde(default)]
+    pub outcome: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// Result of one script process plus its structured outputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptRunResult {
@@ -494,6 +512,7 @@ pub struct ScriptRunResult {
     pub stderr: String,
     pub success: bool,
     pub outputs: Value,
+    pub outbound: Vec<ScriptAuditRecord>,
 }
 
 /// Execute a script workflow with a private JSON context file and output file.
@@ -520,16 +539,37 @@ pub fn run_script_workflow(
     let script_path = dir.join("workflow.php");
     let context_path = dir.join("context.json");
     let output_path = dir.join("outputs.json");
+    let audit_path = dir.join("audit.jsonl");
+    let audit_provider = context.repository.source.provider;
     let result = (|| {
         write_private_atomic(&script_path, script.as_bytes())?;
         let rendered = serde_json::to_vec(context).map_err(|error| format!("serialize workflow context: {error}"))?;
         write_private_atomic(&context_path, &rendered)?;
-        let mut result = run_php(&dir, &script_path, &context_path, &output_path)?;
+        let mut result = run_php(
+            &dir,
+            &script_path,
+            &context_path,
+            &output_path,
+            &audit_path,
+            audit_provider,
+        )?;
         result.outputs = read_outputs(&output_path, result.success, workflow.descriptor.id)?;
+        result.outbound = read_script_audit(&audit_path);
         Ok(result)
     })();
     let _ = fs::remove_dir_all(&dir);
     result
+}
+
+fn read_script_audit(path: &Path) -> Vec<ScriptAuditRecord> {
+    let Ok(contents) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    contents
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<ScriptAuditRecord>(line).ok())
+        .collect()
 }
 
 fn read_outputs(path: &Path, success: bool, workflow_id: &str) -> Result<Value, String> {
@@ -560,7 +600,14 @@ fn php_binaries() -> Vec<String> {
     vec!["phpr".to_owned(), "php".to_owned()]
 }
 
-fn run_php(dir: &Path, script: &Path, context: &Path, output_path: &Path) -> Result<ScriptRunResult, String> {
+fn run_php(
+    dir: &Path,
+    script: &Path,
+    context: &Path,
+    output_path: &Path,
+    audit_path: &Path,
+    audit_provider: &str,
+) -> Result<ScriptRunResult, String> {
     let binaries = php_binaries();
     let mut last_error = None;
     for (index, binary) in binaries.iter().enumerate() {
@@ -573,6 +620,8 @@ fn run_php(dir: &Path, script: &Path, context: &Path, output_path: &Path) -> Res
             .env("SOURCE_STOVE_CONTEXT", context)
             .env("SOURCE_STOVE_OUTPUT_FILE", output_path)
             .env("SOURCE_STOVE_WORKFLOW_SCRIPT", script)
+            .env("SOURCE_STOVE_AUDIT_FILE", audit_path)
+            .env("SOURCE_STOVE_AUDIT_PROVIDER", audit_provider)
             .output();
         match output {
             Ok(output) => {
@@ -586,6 +635,7 @@ fn run_php(dir: &Path, script: &Path, context: &Path, output_path: &Path) -> Res
                     stdout,
                     stderr,
                     outputs: Value::Object(Map::new()),
+                    outbound: Vec::new(),
                 });
             }
             Err(error) if error.kind() == ErrorKind::NotFound && index + 1 < binaries.len() => {
@@ -638,7 +688,7 @@ pub fn resolve_template_value(template: &str, context: &Value) -> Value {
 }
 
 /// Interpolate `{{ path }}` placeholders in a template. Missing or non-scalar
-/// paths render as an empty string (matching the forgiving templater).
+/// paths render as an empty string (forgiving templater semantics).
 #[must_use]
 pub fn render_template(template: &str, context: &Value) -> String {
     let mut output = String::new();
@@ -663,6 +713,405 @@ pub fn render_template(template: &str, context: &Value) -> String {
     }
     output.push_str(rest);
     output
+}
+
+/// Repository/source snapshot sent to a workflow worker.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowJobSource {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub base_url: String,
+    pub api_base_url: String,
+    pub actions_api_base_url: String,
+    pub username: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowJobRepository {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub provider: String,
+    pub external_id: String,
+    pub default_branch: Option<String>,
+    pub web_url: String,
+    pub source: WorkflowJobSource,
+}
+
+/// One dispatchable workflow job for one repository target.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowJob {
+    pub job_id: String,
+    pub run_id: String,
+    pub username: String,
+    pub workflow_id: String,
+    pub repository: WorkflowJobRepository,
+    pub inputs: BTreeMap<String, String>,
+    #[serde(default)]
+    pub attempt: u32,
+}
+
+/// Result returned by a worker for one job.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowJobResult {
+    pub status: WorkflowTargetStatus,
+    pub summary: String,
+    pub stdout: String,
+    pub stderr: String,
+    pub outputs: Value,
+    pub steps: Vec<WorkflowStepResult>,
+    pub runtime: Option<String>,
+    pub exit_code: Option<i32>,
+    pub started_at: u64,
+    pub finished_at: u64,
+    #[serde(default)]
+    pub outbound: Vec<ScriptAuditRecord>,
+}
+
+struct JobOutcome {
+    status: WorkflowTargetStatus,
+    summary: String,
+    stdout: String,
+    stderr: String,
+    outputs: Value,
+    steps: Vec<WorkflowStepResult>,
+    runtime: Option<String>,
+    exit_code: Option<i32>,
+    started_at: u64,
+    finished_at: u64,
+    outbound: Vec<ScriptAuditRecord>,
+}
+
+fn failed_outcome(message: String, started_at: u64) -> JobOutcome {
+    JobOutcome {
+        status: WorkflowTargetStatus::Failed,
+        summary: message.clone(),
+        stdout: String::new(),
+        stderr: message,
+        outputs: empty_outputs(),
+        steps: Vec::new(),
+        runtime: None,
+        exit_code: None,
+        started_at,
+        finished_at: now_unix(),
+        outbound: Vec::new(),
+    }
+}
+
+/// Execute one workflow job on this worker.
+#[must_use]
+pub fn execute_workflow_job(job: &WorkflowJob) -> WorkflowJobResult {
+    let started_at = now_unix();
+    let Some(workflow) = find(&job.workflow_id) else {
+        let outcome = failed_outcome(format!("unknown workflow `{}`", job.workflow_id), started_at);
+        return into_job_result(outcome);
+    };
+    let outcome = execute_job_definition(workflow, &job.run_id, &job.repository, &job.inputs, 0, started_at);
+    into_job_result(outcome)
+}
+
+fn into_job_result(outcome: JobOutcome) -> WorkflowJobResult {
+    WorkflowJobResult {
+        status: outcome.status,
+        summary: outcome.summary,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        outputs: outcome.outputs,
+        steps: outcome.steps,
+        runtime: outcome.runtime,
+        exit_code: outcome.exit_code,
+        started_at: outcome.started_at,
+        finished_at: outcome.finished_at,
+        outbound: outcome.outbound,
+    }
+}
+
+fn validate_job_inputs(descriptor: &WorkflowDescriptor, inputs: &BTreeMap<String, String>) -> Result<(), String> {
+    for (name, value) in inputs {
+        let Some(definition) = descriptor.inputs.iter().find(|input| input.name == name) else {
+            return Err(format!("unknown input `{name}` for workflow `{}`", descriptor.id));
+        };
+        if definition.required && value.trim().is_empty() {
+            return Err(format!("input `{}` is required", definition.label));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn execute_job_definition(
+    workflow: &'static SystemWorkflow,
+    run_id: &str,
+    repository: &WorkflowJobRepository,
+    inputs: &BTreeMap<String, String>,
+    depth: usize,
+    started_at: u64,
+) -> JobOutcome {
+    if depth > 8 {
+        return failed_outcome("workflow call depth exceeded".to_owned(), started_at);
+    }
+    if !workflow.supports_provider(&repository.provider) {
+        return JobOutcome {
+            status: WorkflowTargetStatus::Skipped,
+            summary: format!(
+                "workflow supports {}, not {}",
+                workflow.descriptor.providers.join(", "),
+                repository.provider
+            ),
+            stdout: String::new(),
+            stderr: String::new(),
+            outputs: empty_outputs(),
+            steps: Vec::new(),
+            runtime: None,
+            exit_code: None,
+            started_at,
+            finished_at: now_unix(),
+            outbound: Vec::new(),
+        };
+    }
+    match &workflow.kind {
+        WorkflowKind::Script { script, .. } => {
+            let source = &repository.source;
+            let context = WorkflowContext {
+                workflow: WorkflowInfo {
+                    id: workflow.descriptor.id,
+                    name: workflow.descriptor.name,
+                },
+                run_id,
+                repository: WorkflowRepository {
+                    id: &repository.id,
+                    path: &repository.path,
+                    name: &repository.name,
+                    provider: &repository.provider,
+                    external_id: &repository.external_id,
+                    default_branch: repository.default_branch.as_deref(),
+                    web_url: &repository.web_url,
+                    source: WorkflowSource {
+                        id: &source.id,
+                        label: &source.label,
+                        provider: &source.provider,
+                        base_url: &source.base_url,
+                        api_base_url: source.api_base_url.clone(),
+                        actions_api_base_url: source.actions_api_base_url.clone(),
+                        username: &source.username,
+                        token: &source.token,
+                    },
+                },
+                inputs,
+            };
+            match run_script_workflow(workflow, script, &context) {
+                Ok(process) => {
+                    let succeeded = process.success && process.exit_code == Some(0);
+                    let summary = summarize_process_text(&process.stdout, &process.stderr, process.exit_code);
+                    JobOutcome {
+                        status: if succeeded {
+                            WorkflowTargetStatus::Success
+                        } else {
+                            WorkflowTargetStatus::Failed
+                        },
+                        summary,
+                        stdout: truncate_chars(&process.stdout, 32_000),
+                        stderr: truncate_chars(&process.stderr, 32_000),
+                        outputs: process.outputs,
+                        steps: Vec::new(),
+                        runtime: Some(process.runtime),
+                        exit_code: process.exit_code,
+                        started_at,
+                        finished_at: now_unix(),
+                        outbound: process.outbound,
+                    }
+                }
+                Err(error) => failed_outcome(error, started_at),
+            }
+        }
+        WorkflowKind::Composite { steps, outputs } => {
+            let mut template_context = serde_json::json!({
+                "inputs": inputs,
+                "steps": {}
+            });
+            let mut step_results = Vec::new();
+            let mut all_outbound = Vec::new();
+            let mut last_summary = String::new();
+            let mut last_stdout = String::new();
+            let mut last_stderr = String::new();
+            let mut last_runtime = None;
+            let mut last_exit = None;
+            for step in *steps {
+                let step_started = now_unix();
+                let Some(child) = find(step.workflow_id) else {
+                    let error = format!("unknown workflow `{}`", step.workflow_id);
+                    step_results.push(WorkflowStepResult {
+                        step_id: step.id.to_owned(),
+                        workflow_id: step.workflow_id.to_owned(),
+                        status: WorkflowTargetStatus::Failed,
+                        summary: error.clone(),
+                        stdout: String::new(),
+                        stderr: error.clone(),
+                        outputs: empty_outputs(),
+                        runtime: None,
+                        exit_code: None,
+                        started_at: step_started,
+                        finished_at: now_unix(),
+                        steps: Vec::new(),
+                    });
+                    return JobOutcome {
+                        status: WorkflowTargetStatus::Failed,
+                        summary: error.clone(),
+                        stdout: String::new(),
+                        stderr: error,
+                        outputs: empty_outputs(),
+                        steps: step_results,
+                        runtime: None,
+                        exit_code: None,
+                        started_at,
+                        finished_at: now_unix(),
+                        outbound: all_outbound,
+                    };
+                };
+                let mut child_inputs = BTreeMap::new();
+                for binding in step.inputs {
+                    child_inputs.insert(
+                        binding.name.to_owned(),
+                        render_template(binding.template, &template_context),
+                    );
+                }
+                if let Err(error) = validate_job_inputs(&child.descriptor, &child_inputs) {
+                    step_results.push(WorkflowStepResult {
+                        step_id: step.id.to_owned(),
+                        workflow_id: step.workflow_id.to_owned(),
+                        status: WorkflowTargetStatus::Failed,
+                        summary: error.clone(),
+                        stdout: String::new(),
+                        stderr: error.clone(),
+                        outputs: empty_outputs(),
+                        runtime: None,
+                        exit_code: None,
+                        started_at: step_started,
+                        finished_at: now_unix(),
+                        steps: Vec::new(),
+                    });
+                    return JobOutcome {
+                        status: WorkflowTargetStatus::Failed,
+                        summary: format!("step {}: {error}", step.id),
+                        stdout: String::new(),
+                        stderr: error,
+                        outputs: empty_outputs(),
+                        steps: step_results,
+                        runtime: None,
+                        exit_code: None,
+                        started_at,
+                        finished_at: now_unix(),
+                        outbound: all_outbound,
+                    };
+                }
+                let outcome = execute_job_definition(child, run_id, repository, &child_inputs, depth + 1, step_started);
+                all_outbound.extend(outcome.outbound.clone());
+                let step_outputs = outcome.outputs.clone();
+                let failed = outcome.status == WorkflowTargetStatus::Failed;
+                let summary = outcome.summary.clone();
+                let stdout = outcome.stdout.clone();
+                let stderr = outcome.stderr.clone();
+                let runtime = outcome.runtime.clone();
+                let exit_code = outcome.exit_code;
+                step_results.push(WorkflowStepResult {
+                    step_id: step.id.to_owned(),
+                    workflow_id: step.workflow_id.to_owned(),
+                    status: outcome.status,
+                    summary: outcome.summary,
+                    stdout: outcome.stdout,
+                    stderr: outcome.stderr,
+                    outputs: step_outputs.clone(),
+                    runtime: outcome.runtime,
+                    exit_code: outcome.exit_code,
+                    started_at: step_started,
+                    finished_at: now_unix(),
+                    steps: outcome.steps,
+                });
+                if let Some(steps_map) = template_context
+                    .get_mut("steps")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    steps_map.insert(step.id.to_owned(), serde_json::json!({ "outputs": step_outputs }));
+                }
+                if failed {
+                    return JobOutcome {
+                        status: WorkflowTargetStatus::Failed,
+                        summary: format!("step {} failed: {summary}", step.id),
+                        stdout,
+                        stderr,
+                        outputs: empty_outputs(),
+                        steps: step_results,
+                        runtime,
+                        exit_code,
+                        started_at,
+                        finished_at: now_unix(),
+                        outbound: all_outbound,
+                    };
+                }
+                last_summary = summary;
+                last_stdout = stdout;
+                last_stderr = stderr;
+                last_runtime = runtime;
+                last_exit = exit_code;
+            }
+            let mut output_map = serde_json::Map::new();
+            for binding in *outputs {
+                output_map.insert(
+                    binding.name.to_owned(),
+                    resolve_template_value(binding.template, &template_context),
+                );
+            }
+            JobOutcome {
+                status: WorkflowTargetStatus::Success,
+                summary: if last_summary.is_empty() {
+                    "workflow completed".to_owned()
+                } else {
+                    last_summary
+                },
+                stdout: last_stdout,
+                stderr: last_stderr,
+                outputs: Value::Object(output_map),
+                steps: step_results,
+                runtime: last_runtime,
+                exit_code: last_exit,
+                started_at,
+                finished_at: now_unix(),
+                outbound: all_outbound,
+            }
+        }
+    }
+}
+
+fn summarize_process_text(stdout: &str, stderr: &str, exit_code: Option<i32>) -> String {
+    let last_line = |text: &str| {
+        text.lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(line) = last_line(stdout) {
+        return truncate_chars(&line, 240);
+    }
+    if let Some(line) = last_line(stderr) {
+        return truncate_chars(&line, 240);
+    }
+    match exit_code {
+        Some(0) => "completed".to_owned(),
+        Some(code) => format!("script exited with status {code}"),
+        None => "script was terminated by a signal".to_owned(),
+    }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let mut truncated = text.chars().take(max_chars).collect::<String>();
+    truncated.push_str("\n[truncated]");
+    truncated
 }
 
 #[cfg(test)]

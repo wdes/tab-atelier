@@ -2,23 +2,30 @@
 
 //! GitHub provider layer, including GitHub Enterprise hosts.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use serde_json::Value;
 use url::Url;
 
-use super::http::{self, parse_base, with_segments};
+use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, Provider, ProviderCounts, ProviderDescriptor, ProviderError, RemoteRepository,
-    id_string, json_array, optional_str, required_str,
+    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError, PullRequestItem,
+    RemoteRepository, id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
+    required_str, string_field,
 };
+use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source};
 
 pub struct GitHubProvider {
-    agent: ureq::Agent,
+    http: OutboundHttp,
 }
 
 impl GitHubProvider {
-    pub fn new() -> Self {
-        Self { agent: http::agent() }
+    pub fn new(audit: Arc<AuditLog>) -> Self {
+        Self {
+            http: OutboundHttp::new("github", audit),
+        }
     }
 
     fn headers(source: &Source) -> [(&'static str, String); 4] {
@@ -39,7 +46,64 @@ impl GitHubProvider {
         Ok(http::api_base(&base, "/api/v3"))
     }
 
-    fn search_count(&self, source: &Source, repo_path: &str, kind: &str) -> Result<u64, ProviderError> {
+    fn repo_api_url(api: &Url, repository: &Repository, tail: &[&str]) -> Result<Url, ProviderError> {
+        let mut segments = vec!["repos"];
+        segments.extend(repository.path.split('/'));
+        segments.extend_from_slice(tail);
+        with_segments(api, &segments)
+    }
+
+    fn fetch_approvals(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<super::Person>, ProviderError> {
+        let number_text = number.to_string();
+        let mut url = Self::repo_api_url(api, repository, &["pulls", &number_text, "reviews"])?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let Some(response) =
+            self.http
+                .get_optional(&url, headers, actor, "GitHub pull request reviews", &[403, 404])?
+        else {
+            return Ok(Vec::new());
+        };
+        let items = json_array(&response.body, "GitHub pull request reviews")?;
+        let mut latest: BTreeMap<String, (String, usize, super::Person, bool)> = BTreeMap::new();
+        for (index, item) in items.iter().enumerate() {
+            let Some(user) = item.get("user") else {
+                continue;
+            };
+            let Some(person) = parse_person(user, &["login"], &["name", "login"]) else {
+                continue;
+            };
+            let submitted = string_field(item, "submitted_at").unwrap_or_default();
+            let state = string_field(item, "state").unwrap_or_default().to_ascii_uppercase();
+            let replace = match latest.get(&person.username) {
+                None => true,
+                Some((previous_time, previous_index, _, _)) => {
+                    submitted > *previous_time || (submitted == *previous_time && index >= *previous_index)
+                }
+            };
+            if replace {
+                latest.insert(person.username.clone(), (submitted, index, person, state == "APPROVED"));
+            }
+        }
+        Ok(latest
+            .into_values()
+            .filter_map(|(_, _, person, approved)| approved.then_some(person))
+            .collect())
+    }
+
+    fn search_count(
+        &self,
+        source: &Source,
+        repo_path: &str,
+        kind: &str,
+        actor: &AuditActor,
+    ) -> Result<u64, ProviderError> {
         let api = Self::api_base(source)?;
         let mut url = with_segments(&api, &["search", "issues"])?;
         let query = format!("repo:{repo_path} is:{kind} is:open");
@@ -51,7 +115,7 @@ impl GitHubProvider {
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
-        let response = http::get_agent(&self.agent, &url, &borrowed, "GitHub search issues")?;
+        let response = self.http.get(&url, &borrowed, actor, "GitHub search issues")?;
         let value: Value = response.json("GitHub search issues")?;
         value
             .get("total_count")
@@ -71,7 +135,7 @@ impl Provider for GitHubProvider {
         }
     }
 
-    fn list_repositories(&self, source: &Source) -> Result<Vec<RemoteRepository>, ProviderError> {
+    fn list_repositories(&self, source: &Source, actor: &AuditActor) -> Result<Vec<RemoteRepository>, ProviderError> {
         let api = Self::api_base(source)?;
         let headers = Self::headers(source);
         let borrowed = headers
@@ -87,7 +151,7 @@ impl Provider for GitHubProvider {
                 .append_pair("per_page", "100")
                 .append_pair("page", &page.to_string())
                 .append_pair("sort", "updated");
-            let response = http::get_agent(&self.agent, &url, &borrowed, "GitHub list repositories")?;
+            let response = self.http.get(&url, &borrowed, actor, "GitHub list repositories")?;
             let items = json_array(&response.body, "GitHub list repositories")?;
             let count = items.len();
             for item in &items {
@@ -102,14 +166,140 @@ impl Provider for GitHubProvider {
         Ok(repositories)
     }
 
-    fn fetch_counts(&self, source: &Source, repository: &Repository) -> Result<ProviderCounts, ProviderError> {
-        let issues = self.search_count(source, &repository.path, "issue")?;
-        let open_prs = self.search_count(source, &repository.path, "pr")?;
+    fn fetch_counts(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<ProviderCounts, ProviderError> {
+        let issues = self.search_count(source, &repository.path, "issue", actor)?;
+        let open_prs = self.search_count(source, &repository.path, "pr", actor)?;
         Ok(ProviderCounts { issues, open_prs })
     }
 
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
         Ok(Self::api_base(source)?.to_string())
+    }
+
+    fn list_issues(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<IssueItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut issues = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::repo_api_url(&api, repository, &["issues"])?;
+            url.query_pairs_mut()
+                .append_pair("state", "open")
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let response = self.http.get(&url, &borrowed, actor, "GitHub list issues")?;
+            let items = json_array(&response.body, "GitHub list issues")?;
+            let count = items.len();
+            for item in &items {
+                if item.get("pull_request").is_some() {
+                    continue;
+                }
+                let Some(number) = parse_u64_field(item, "number") else {
+                    continue;
+                };
+                issues.push(IssueItem {
+                    number,
+                    title: string_field(item, "title").unwrap_or_default(),
+                    web_url: string_field(item, "html_url").unwrap_or_default(),
+                    labels: parse_labels(item.get("labels")),
+                    assignees: parse_people(item.get("assignees"), &["login"], &["name", "login"]),
+                    created_at: string_field(item, "created_at"),
+                });
+            }
+            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            if !has_next || count == 0 || page >= 100 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(issues)
+    }
+
+    fn list_pull_requests(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<PullRequestItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut pull_requests = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::repo_api_url(&api, repository, &["pulls"])?;
+            url.query_pairs_mut()
+                .append_pair("state", "open")
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let response = self.http.get(&url, &borrowed, actor, "GitHub list pull requests")?;
+            let items = json_array(&response.body, "GitHub list pull requests")?;
+            let count = items.len();
+            for item in &items {
+                let Some(number) = parse_u64_field(item, "number") else {
+                    continue;
+                };
+                let mut assignees = parse_people(item.get("assignees"), &["login"], &["name", "login"]);
+                if item.get("assignees").is_none() {
+                    let number_text = number.to_string();
+                    let detail_url = Self::repo_api_url(&api, repository, &["pulls", &number_text])?;
+                    if let Some(detail_response) = self.http.get_optional(
+                        &detail_url,
+                        &borrowed,
+                        actor,
+                        "GitHub pull request details",
+                        &[403, 404],
+                    )? {
+                        let detail: Option<Value> = serde_json::from_str(&detail_response.body).ok();
+                        assignees = parse_people(
+                            detail.as_ref().and_then(|value| value.get("assignees")),
+                            &["login"],
+                            &["name", "login"],
+                        );
+                    }
+                }
+                let approvals = self.fetch_approvals(&api, &borrowed, repository, number, actor)?;
+                pull_requests.push(PullRequestItem {
+                    number,
+                    title: string_field(item, "title").unwrap_or_default(),
+                    web_url: string_field(item, "html_url").unwrap_or_default(),
+                    labels: parse_labels(item.get("labels")),
+                    assignees,
+                    approvals,
+                    is_draft: item.get("draft").and_then(Value::as_bool).unwrap_or(false),
+                    target_branch: item
+                        .get("base")
+                        .and_then(|base| base.get("ref"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    created_at: string_field(item, "created_at").unwrap_or_default(),
+                });
+            }
+            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            if !has_next || count == 0 || page >= 100 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(pull_requests)
     }
 
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {

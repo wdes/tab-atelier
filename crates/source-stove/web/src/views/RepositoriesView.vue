@@ -2,7 +2,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
-import { navigate, startWorkflowFor } from '../router'
+import MdIcon from '../components/MdIcon.vue'
+import { navigate, repositoryItemsPath, startWorkflowFor } from '../router'
 import type { RepositoryView } from '../types'
 
 const repositories = ref<RepositoryView[]>([])
@@ -41,6 +42,10 @@ function replaceRepository(updated: RepositoryView): void {
   if (index >= 0) {
     repositories.value[index] = updated
   }
+}
+
+function openItems(repository: RepositoryView, kind: 'issues' | 'pull-requests'): void {
+  navigate(repositoryItemsPath(repository.id, kind))
 }
 
 async function setup(repository: RepositoryView): Promise<void> {
@@ -92,7 +97,9 @@ onMounted(load)
           Repositories discovered from your sources. Set up the ones you want on the home page.
         </p>
       </div>
-      <button class="btn btn-outline-secondary" @click="navigate('/sources')">Manage sources</button>
+      <button class="btn btn-outline-secondary" @click="navigate('/sources')">
+        <MdIcon name="sources" :size="16" class="me-1" />Manage sources
+      </button>
     </div>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
@@ -135,9 +142,26 @@ onMounted(load)
             <p v-if="repository.description" class="small text-muted mb-2">
               {{ repository.description }}
             </p>
-            <div v-if="repository.setup && repository.counts.issues !== null" class="d-flex gap-2">
-              <span class="badge stat-pill">Issues: {{ repository.counts.issues }}</span>
-              <span class="badge stat-pill">Open PRs: {{ repository.counts.open_prs }}</span>
+            <div
+              v-if="repository.setup && repository.counts.issues !== null"
+              class="d-flex flex-wrap gap-2"
+            >
+              <button
+                type="button"
+                class="badge stat-pill stat-link"
+                @click="openItems(repository, 'issues')"
+              >
+                <MdIcon name="bugOutline" :size="14" class="me-1" />Issues:
+                {{ repository.counts.issues }}
+              </button>
+              <button
+                type="button"
+                class="badge stat-pill stat-link"
+                @click="openItems(repository, 'pull-requests')"
+              >
+                <MdIcon name="pullRequest" :size="14" class="me-1" />Open PRs:
+                {{ repository.counts.open_prs }}
+              </button>
             </div>
             <div v-if="repository.counts.error" class="small text-danger mt-2">
               {{ repository.counts.error }}
@@ -150,7 +174,7 @@ onMounted(load)
               target="_blank"
               rel="noopener noreferrer"
             >
-              Open
+              <MdIcon name="openNew" :size="14" class="me-1" />Open
             </a>
             <button
               v-if="!repository.setup"
@@ -158,7 +182,7 @@ onMounted(load)
               :disabled="busyId === repository.id"
               @click="setup(repository)"
             >
-              Set up
+              <MdIcon name="plus" :size="14" class="me-1" />Set up
             </button>
             <button
               v-if="repository.setup"
@@ -166,17 +190,17 @@ onMounted(load)
               :disabled="busyId === repository.id"
               @click="refreshCounts(repository)"
             >
-              Refresh counts
+              <MdIcon name="refresh" :size="14" class="me-1" />Refresh counts
             </button>
             <button class="btn btn-sm btn-outline-primary" @click="startWorkflowFor([repository.id])">
-              Run workflow
+              <MdIcon name="play" :size="14" class="me-1" />Run workflow
             </button>
             <button
               class="btn btn-sm btn-outline-danger"
               :disabled="busyId === repository.id"
               @click="dismiss(repository)"
             >
-              Dismiss
+              <MdIcon name="dismissed" :size="14" class="me-1" />Dismiss
             </button>
           </div>
         </div>

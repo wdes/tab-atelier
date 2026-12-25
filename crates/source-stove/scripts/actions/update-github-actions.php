@@ -12,6 +12,29 @@ declare(strict_types=1);
 
 function stove_http(string $method, string $url, array $headers, ?string $body): array
 {
+    [$status, $raw, $error] = stove_http_raw($method, $url, $headers, $body);
+    $auditFile = getenv('SOURCE_STOVE_AUDIT_FILE');
+    if (is_string($auditFile) && $auditFile !== '') {
+        $path = parse_url($url, PHP_URL_PATH);
+        $entry = [
+            'provider' => (string) getenv('SOURCE_STOVE_AUDIT_PROVIDER'),
+            'method' => $method,
+            'route' => $method . ' ' . (is_string($path) ? $path : $url),
+            'status' => $status > 0 ? $status : null,
+            'outcome' => ($error === '' && $status >= 200 && $status < 400) ? 'ok' : 'error',
+            'error' => $error === '' ? null : $error,
+        ];
+        @file_put_contents(
+            $auditFile,
+            json_encode($entry, JSON_UNESCAPED_SLASHES) . "\n",
+            FILE_APPEND
+        );
+    }
+    return [$status, $raw, $error];
+}
+
+function stove_http_raw(string $method, string $url, array $headers, ?string $body): array
+{
     if (function_exists('curl_init')) {
         $handle = curl_init($url);
         curl_setopt($handle, CURLOPT_RETURNTRANSFER, true);
@@ -19,7 +42,7 @@ function stove_http(string $method, string $url, array $headers, ?string $body):
         curl_setopt($handle, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($handle, CURLOPT_TIMEOUT, 30);
         curl_setopt($handle, CURLOPT_CONNECTTIMEOUT, 10);
-        curl_setopt($handle, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($handle, CURLOPT_FOLLOWLOCATION, false);
         if ($body !== null) {
             curl_setopt($handle, CURLOPT_POSTFIELDS, $body);
         }
@@ -40,7 +63,7 @@ function stove_http(string $method, string $url, array $headers, ?string $body):
             'content' => $body ?? '',
             'timeout' => 30,
             'ignore_errors' => true,
-            'follow_location' => 1,
+            'follow_location' => 0,
         ],
     ]);
     $raw = @file_get_contents($url, false, $context);
@@ -88,7 +111,7 @@ function stove_api(
         return null;
     }
     if ($status < 200 || $status >= 300) {
-        throw new RuntimeException($method . ' ' . $path . ' returned HTTP ' . $status . ': ' . substr($raw, 0, 300));
+        throw new RuntimeException($method . ' ' . $path . ' returned HTTP ' . $status);
     }
     if ($status === 204 || trim($raw) === '') {
         return null;
@@ -223,7 +246,16 @@ function stove_update_workflow(
                 return $matches[0];
             }
             $parts = explode('/', $actionPath);
-            if (count($parts) < 2 || $parts[0] === '' || $parts[1] === '') {
+            if (count($parts) < 2
+                || $parts[0] === ''
+                || $parts[1] === ''
+                || $parts[0] === '.'
+                || $parts[0] === '..'
+                || $parts[1] === '.'
+                || $parts[1] === '..'
+                || preg_match('/^[A-Za-z0-9_.-]+$/', $parts[0]) !== 1
+                || preg_match('/^[A-Za-z0-9_.-]+$/', $parts[1]) !== 1
+            ) {
                 return $matches[0];
             }
             $ownerRepo = $parts[0] . '/' . $parts[1];

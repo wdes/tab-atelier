@@ -1548,6 +1548,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "concurrent-round-robin"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e6d58f7407bfcdeff93bcd695c6718edf7c9e7e4a6caf8242a826f2b3ac8840"
+dependencies = [
+ "chrono",
+ "dashmap",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2051,6 +2061,19 @@ dependencies = [
  "darling_core 0.24.1",
  "quote",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "dashmap"
+version = "5.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "978747c1d849a7d2ee5e8adc0159961c48fb7e5db2f06af6723b80123bb53856"
+dependencies = [
+ "cfg-if",
+ "hashbrown 0.14.5",
+ "lock_api",
+ "once_cell",
+ "parking_lot_core",
 ]
 
 [[package]]
@@ -7828,11 +7851,14 @@ dependencies = [
  "argon2",
  "base64 0.22.1",
  "bytes",
+ "chrono-tz",
  "clap",
+ "concurrent-round-robin",
  "env_logger",
  "hmac",
  "imap",
  "log",
+ "material-design-icons",
  "rocket",
  "rpassword",
  "serde",
@@ -7841,6 +7867,7 @@ dependencies = [
  "tab-atelier-api",
  "tab-atelier-web",
  "tokio",
+ "tungstenite",
  "ureq",
  "url",
  "uuid",
@@ -8560,7 +8587,7 @@ dependencies = [
  "parking_lot",
  "rustix 1.1.4",
  "signal-hook 0.3.18",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { reactive, onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
+import MdIcon from '../components/MdIcon.vue'
 import type { ProjectView, RepositoryView } from '../types'
 
 const projects = ref<ProjectView[]>([])
@@ -125,7 +126,7 @@ onMounted(load)
   <div>
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
       <div>
-        <h1 class="h2 mb-1">Projects</h1>
+        <h1 class="h2 mb-1"><MdIcon name="projects" :size="24" class="me-1" />Projects</h1>
         <p class="text-muted mb-0">Group repositories into projects for your home page.</p>
       </div>
     </div>
@@ -146,7 +147,7 @@ onMounted(load)
             />
           </div>
           <div class="col-auto">
-            <button class="btn btn-warning" type="submit">Create project</button>
+            <button class="btn btn-warning" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Create project</button>
           </div>
         </form>
       </div>
@@ -185,14 +186,14 @@ onMounted(load)
               </div>
               <div class="d-flex gap-1">
                 <button class="btn btn-sm btn-outline-secondary" @click="startRename(project)">
-                  Rename
+                  <MdIcon name="draft" :size="14" class="me-1" />Rename
                 </button>
                 <button
                   class="btn btn-sm btn-outline-danger"
                   :disabled="busyId === project.id"
                   @click="deleteProject(project)"
                 >
-                  Delete
+                  <MdIcon name="close" :size="14" class="me-1" />Delete
                 </button>
               </div>
             </template>
@@ -219,7 +220,7 @@ onMounted(load)
                   :disabled="busyId === repository.id"
                   @click="unassign(project, repository)"
                 >
-                  Remove
+                  <MdIcon name="close" :size="14" class="me-1" />Remove
                 </button>
               </li>
             </ul>
@@ -239,7 +240,7 @@ onMounted(load)
                 </option>
               </select>
               <button class="btn btn-sm btn-warning" type="submit" :disabled="!assignDraft[project.id]">
-                Add
+                <MdIcon name="plus" :size="14" class="me-1" />Add
               </button>
             </form>
           </div>

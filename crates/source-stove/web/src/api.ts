@@ -7,8 +7,13 @@ import type {
   Overview,
   ProjectView,
   ProviderDescriptor,
+  RepositoryIssuesResponse,
+  RepositoryPullRequestsResponse,
   RepositoryView,
   SourceView,
+  AuditEntry,
+  UserSettings,
+  WorkerInfo,
   WorkflowRun,
 } from './types'
 
@@ -141,6 +146,18 @@ export const api = {
       repository_ids: repositoryIds,
       inputs,
     }),
+  icons: () => request<Record<string, string>>('/api/icons'),
+  repositoryIssues: (id: string) =>
+    request<RepositoryIssuesResponse>(`/api/repositories/${encodeURIComponent(id)}/issues`),
+  repositoryPullRequests: (id: string) =>
+    request<RepositoryPullRequestsResponse>(
+      `/api/repositories/${encodeURIComponent(id)}/pull-requests`,
+    ),
+  audit: () => request<AuditEntry[]>('/api/audit'),
+  workers: () => request<WorkerInfo[]>('/api/workers'),
+  settings: () => request<UserSettings>('/api/settings'),
+  updateSettings: (timezone: string) =>
+    put<UserSettings>('/api/settings', { timezone }),
 }
 
 export function errorMessage(error: unknown): string {
@@ -148,11 +165,4 @@ export function errorMessage(error: unknown): string {
     return error.message
   }
   return String(error)
-}
-
-export function formatTime(seconds: number | null): string {
-  if (!seconds) {
-    return 'never'
-  }
-  return new Date(seconds * 1000).toLocaleString()
 }

@@ -23,6 +23,7 @@ use rocket::http::{ContentType, Header, Method, Status};
 use rocket::local::blocking::Client;
 use serde_json::{Value, json};
 
+use crate::audit::{AuditActor, AuditEntry, AuditLog};
 use crate::auth::SessionKey;
 use crate::data::{DataStore, ImapAccount, ImapFolder, RepoCounts, Repository, Source};
 use crate::events::{EmailEvent, EventAction, EventRoute, EventRouter};
@@ -194,7 +195,7 @@ fn email_headers_unfold_and_provider_headers_are_recognised() {
     assert_eq!(headers.get("x-gitea-repository-path"), Some("acme/widget"));
     assert_eq!(headers.get("missing"), None);
 
-    let registry = ProviderRegistry::builtin();
+    let registry = ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
     let github = registry.match_email(&headers).unwrap();
     assert_eq!(github.provider, "github");
     assert_eq!(github.repo_path, "acme/widget");
@@ -420,7 +421,7 @@ fn imap_connector_lists_folders_baselines_and_fetches_new_headers() {
     assert_eq!(folder.highest_uid, 11);
     assert_eq!(folder.emails.len(), 2);
     assert_eq!(folder.emails[0].uid, 10);
-    let registry = ProviderRegistry::builtin();
+    let registry = ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
     let github = registry.match_email(&folder.emails[0].headers).unwrap();
     assert_eq!(github.provider, "github");
     assert_eq!(github.repo_path, "acme/widget");
@@ -652,6 +653,13 @@ fn update_github_actions_script_produces_diff_output() {
             .stdout
             .contains("Updated 1 workflow file(s), 4 action reference(s) in diff output.")
     );
+
+    assert!(!result.outbound.is_empty(), "PHP workflow HTTP calls must be audited");
+    assert!(result.outbound.iter().any(|call| {
+        call.provider == "github"
+            && call.route == "GET /api/v3/repos/actions/checkout/releases/latest"
+            && call.outcome == "ok"
+    }));
 
     let outputs = &result.outputs;
     assert_eq!(outputs["has_changes"], true);
@@ -1085,6 +1093,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
         return;
     }
     let (_dir, state) = test_support::test_app("workflow-api");
+    crate::server::start_workflow_runtime(&state).unwrap();
     let mock = workflow_action_mock();
     let source = source_for("github", &mock.base_url);
     let gitlab_source = Source {
@@ -1377,6 +1386,750 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
     );
     assert_eq!(failed["results"][0]["outputs"]["valid"], false);
     assert_eq!(failed["results"][0]["outputs"]["label"], "inline YAML text");
+
+    let (status, audit) = request_json(&client, &cookie, Method::Get, "/api/audit", None);
+    assert_eq!(status, Status::Ok);
+    let entries = audit.as_array().unwrap();
+    assert!(!entries.is_empty());
+    assert!(entries.iter().all(|entry| entry["actor"]["kind"] == "user"));
+    assert!(entries.iter().all(|entry| entry["actor"]["user_id"] == "alice"));
+    assert!(entries.iter().any(|entry| {
+        entry["provider"] == "github"
+            && entry["route"] == "GET /api/v3/repos/acme/widget/contents/.github/workflows"
+            && entry["status"] == 200
+            && entry["outcome"] == "ok"
+    }));
+    assert!(entries.iter().any(|entry| {
+        entry["provider"] == "github"
+            && entry["route"] == "POST /api/v3/repos/acme/widget/pulls"
+            && entry["outcome"] == "ok"
+    }));
+
+    let (status, workers) = request_json(&client, &cookie, Method::Get, "/api/workers", None);
+    assert_eq!(status, Status::Ok);
+    let workers = workers.as_array().unwrap();
+    assert!(!workers.is_empty());
+    assert!(workers[0]["last_seen_at"].as_u64().unwrap() > 0);
+    assert!(workers[0]["status"].is_string());
+}
+
+fn items_github_mock() -> MockServer {
+    MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v3/repos/acme/widget/issues?") {
+            MockResponse::json(json!([
+                {
+                    "number": 10,
+                    "title": "Bug A",
+                    "html_url": "https://github.test/acme/widget/issues/10",
+                    "labels": [{"name": "bug", "color": "d73a4a"}],
+                    "assignees": [{"login": "alice", "avatar_url": "https://avatars.test/alice.png"}],
+                    "created_at": "2026-01-02T10:00:00Z"
+                },
+                {
+                    "number": 11,
+                    "title": "Feature B",
+                    "html_url": "https://github.test/acme/widget/issues/11",
+                    "labels": [{"name": "enhancement", "color": "a2eeef"}],
+                    "assignees": [],
+                    "created_at": "2026-01-04T10:00:00Z"
+                },
+                {
+                    "number": 12,
+                    "title": "Filtered PR",
+                    "pull_request": {},
+                    "created_at": "2026-01-05T10:00:00Z"
+                }
+            ]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls?") {
+            MockResponse::json(json!([
+                {
+                    "number": 20,
+                    "title": "Regular PR",
+                    "html_url": "https://github.test/acme/widget/pull/20",
+                    "labels": [{"name": "enhancement", "color": "a2eeef"}],
+                    "assignees": [{"login": "alice", "avatar_url": "https://avatars.test/alice.png"}],
+                    "draft": false,
+                    "base": {"ref": "main"},
+                    "created_at": "2026-01-05T10:00:00Z"
+                },
+                {
+                    "number": 21,
+                    "title": "Draft PR",
+                    "html_url": "https://github.test/acme/widget/pull/21",
+                    "labels": [],
+                    "assignees": [{"login": "bob", "avatar_url": "https://avatars.test/bob.png"}],
+                    "draft": true,
+                    "base": {"ref": "main"},
+                    "created_at": "2026-01-06T10:00:00Z"
+                },
+                {
+                    "number": 22,
+                    "title": "Release PR",
+                    "html_url": "https://github.test/acme/widget/pull/22",
+                    "labels": [],
+                    "assignees": [],
+                    "draft": false,
+                    "base": {"ref": "release"},
+                    "created_at": "2026-01-03T10:00:00Z"
+                }
+            ]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/reviews") {
+            MockResponse::json(json!([
+                {"user": {"login": "alice", "avatar_url": "https://avatars.test/alice.png"}, "state": "APPROVED", "submitted_at": "2026-01-05T11:00:00Z"},
+                {"user": {"login": "bob", "avatar_url": "https://avatars.test/bob.png"}, "state": "APPROVED", "submitted_at": "2026-01-05T12:00:00Z"},
+                {"user": {"login": "bob", "avatar_url": "https://avatars.test/bob.png"}, "state": "CHANGES_REQUESTED", "submitted_at": "2026-01-05T13:00:00Z"},
+                {"user": {"login": "carol", "avatar_url": "https://avatars.test/carol.png"}, "state": "COMMENTED", "submitted_at": "2026-01-05T14:00:00Z"},
+                {"user": {"login": "dave", "avatar_url": "https://avatars.test/dave.png"}, "state": "APPROVED", "submitted_at": "2026-01-05T15:00:00Z"}
+            ]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls/21/reviews") {
+            MockResponse::json(json!([]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    })
+}
+
+#[test]
+fn provider_layers_list_issues_and_pull_requests_with_approvals() {
+    let registry = ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
+
+    // GitHub
+    let github = items_github_mock();
+    let source = source_for("github", &github.base_url);
+    let repository = Repository {
+        id: "repo-widget".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "101".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+    };
+    let provider = registry.get("github").unwrap();
+    let mut issues = provider
+        .list_issues(&source, &repository, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(issues.len(), 2);
+    crate::providers::sort_issues(&mut issues);
+    assert_eq!(issues[0].number, 11);
+    assert_eq!(issues[0].title, "Feature B");
+    assert_eq!(issues[0].labels[0].name, "enhancement");
+    assert_eq!(issues[0].labels[0].color.as_deref(), Some("#a2eeef"));
+    assert_eq!(issues[1].number, 10);
+    assert_eq!(issues[1].assignees[0].username, "alice");
+    assert_eq!(
+        issues[1].assignees[0].avatar_url.as_deref(),
+        Some("https://avatars.test/alice.png")
+    );
+    let mut pull_requests = provider
+        .list_pull_requests(&source, &repository, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    crate::providers::sort_pull_requests(&mut pull_requests);
+    assert_eq!(
+        pull_requests.iter().map(|item| item.number).collect::<Vec<_>>(),
+        vec![20, 21, 22]
+    );
+    assert_eq!(pull_requests[0].target_branch, "main");
+    assert!(!pull_requests[0].is_draft);
+    assert_eq!(pull_requests[1].number, 21);
+    assert!(pull_requests[1].is_draft);
+    assert_eq!(pull_requests[2].target_branch, "release");
+    let approvals = pull_requests[0]
+        .approvals
+        .iter()
+        .map(|person| person.username.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(approvals, vec!["alice", "dave"]);
+    assert_eq!(pull_requests[0].assignees[0].username, "alice");
+    assert_eq!(pull_requests[0].labels[0].name, "enhancement");
+
+    // GitLab
+    let gitlab = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v4/projects/7/issues?") {
+            MockResponse::json(json!([{
+                "iid": 30,
+                "title": "GL Bug",
+                "web_url": "https://gitlab.test/team/app/-/issues/30",
+                "labels": ["bug"],
+                "assignees": [{"username": "gina", "name": "Gina", "avatar_url": "https://avatars.test/gina.png"}],
+                "created_at": "2026-01-01T10:00:00Z"
+            }]))
+        } else if path.starts_with("/api/v4/projects/7/merge_requests?") {
+            MockResponse::json(json!([
+                {
+                    "iid": 40,
+                    "title": "GL MR",
+                    "web_url": "https://gitlab.test/team/app/-/merge_requests/40",
+                    "labels": ["review"],
+                    "assignees": [{"username": "gina", "name": "Gina", "avatar_url": "https://avatars.test/gina.png"}],
+                    "draft": false,
+                    "target_branch": "main",
+                    "created_at": "2026-01-02T10:00:00Z"
+                },
+                {
+                    "iid": 41,
+                    "title": "GL Draft MR",
+                    "web_url": "https://gitlab.test/team/app/-/merge_requests/41",
+                    "labels": [],
+                    "assignees": [],
+                    "draft": true,
+                    "target_branch": "main",
+                    "created_at": "2026-01-03T10:00:00Z"
+                }
+            ]))
+        } else if path == "/api/v4/projects/7/merge_requests/40/approvals" {
+            MockResponse::json(json!({
+                "approved_by": [{"user": {"username": "gina", "name": "Gina", "avatar_url": "https://avatars.test/gina.png"}}]
+            }))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let source = source_for("gitlab", &gitlab.base_url);
+    let repository = Repository {
+        id: "repo-gitlab".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitlab".to_owned(),
+        external_id: "7".to_owned(),
+        path: "team/app".to_owned(),
+        name: "app".to_owned(),
+        ..repository
+    };
+    let provider = registry.get("gitlab").unwrap();
+    let issues = provider
+        .list_issues(&source, &repository, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(issues[0].number, 30);
+    assert_eq!(issues[0].labels[0].name, "bug");
+    assert_eq!(issues[0].assignees[0].username, "gina");
+    let mut pull_requests = provider
+        .list_pull_requests(&source, &repository, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    crate::providers::sort_pull_requests(&mut pull_requests);
+    assert_eq!(pull_requests[0].number, 40);
+    assert_eq!(pull_requests[0].approvals[0].username, "gina");
+    assert!(pull_requests[1].is_draft);
+    assert_eq!(pull_requests[1].target_branch, "main");
+
+    // Gitea
+    let gitea = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v1/repos/org/tool/issues?") {
+            MockResponse::json(json!([{
+                "number": 50,
+                "title": "GT Bug",
+                "html_url": "https://gitea.test/org/tool/issues/50",
+                "labels": [{"name": "bug", "color": "e11d48"}],
+                "assignees": [{"login": "harry", "full_name": "Harry", "avatar_url": "https://avatars.test/harry.png"}],
+                "created_at": "2026-01-01T10:00:00Z"
+            }]))
+        } else if path.starts_with("/api/v1/repos/org/tool/pulls?") {
+            MockResponse::json(json!([{
+                "number": 60,
+                "title": "GT PR",
+                "html_url": "https://gitea.test/org/tool/pulls/60",
+                "labels": [{"name": "review", "color": "2563eb"}],
+                "assignees": [{"login": "harry", "full_name": "Harry", "avatar_url": "https://avatars.test/harry.png"}],
+                "draft": false,
+                "base": {"ref": "main"},
+                "created_at": "2026-01-02T10:00:00Z"
+            }]))
+        } else if path == "/api/v1/repos/org/tool/pulls/60/reviews" {
+            MockResponse::json(json!([
+                {"user": {"login": "harry", "full_name": "Harry", "avatar_url": "https://avatars.test/harry.png"}, "state": "APPROVED", "submitted_at": "2026-01-02T11:00:00Z"}
+            ]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let source = source_for("gitea", &gitea.base_url);
+    let repository = Repository {
+        id: "repo-gitea".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "9".to_owned(),
+        path: "org/tool".to_owned(),
+        name: "tool".to_owned(),
+        ..repository
+    };
+    let provider = registry.get("gitea").unwrap();
+    let issues = provider
+        .list_issues(&source, &repository, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(issues[0].number, 50);
+    assert_eq!(issues[0].labels[0].color.as_deref(), Some("#e11d48"));
+    let pull_requests = provider
+        .list_pull_requests(&source, &repository, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(pull_requests[0].number, 60);
+    assert_eq!(pull_requests[0].approvals[0].name, "Harry");
+    assert_eq!(pull_requests[0].target_branch, "main");
+}
+
+#[test]
+fn http_api_repository_issues_pull_requests_and_icons() {
+    let (_dir, state) = test_support::test_app("repository-items-api");
+    let mock = items_github_mock();
+    let source = source_for("github", &mock.base_url);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+        });
+        data.save().unwrap();
+    }
+    let mut users = UserStore::load(&state.users_path).unwrap();
+    users.add("alice", "password123").unwrap();
+    users.save().unwrap();
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let response = client
+        .post("/api/auth/login")
+        .header(ContentType::JSON)
+        .body(json!({"username": "alice", "password": "password123"}).to_string())
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    let set_cookie = response.headers().get_one("set-cookie").unwrap();
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+
+    let (status, icons) = request_json(&client, &cookie, Method::Get, "/api/icons", None);
+    assert_eq!(status, Status::Ok);
+    assert!(icons["bugOutline"].as_str().unwrap().starts_with('M'));
+    assert!(icons["pullRequest"].as_str().unwrap().starts_with('M'));
+    assert!(icons["approved"].as_str().unwrap().starts_with('M'));
+    assert!(icons["assignee"].as_str().unwrap().starts_with('M'));
+
+    let (status, issues) = request_json(
+        &client,
+        &cookie,
+        Method::Get,
+        "/api/repositories/repo-widget/issues",
+        None,
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(issues["repository"]["path"], "acme/widget");
+    assert_eq!(issues["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(issues["issues"][0]["number"], 11);
+    assert_eq!(issues["issues"][1]["labels"][0]["name"], "bug");
+    assert_eq!(issues["issues"][1]["assignees"][0]["username"], "alice");
+
+    let (status, pull_requests) = request_json(
+        &client,
+        &cookie,
+        Method::Get,
+        "/api/repositories/repo-widget/pull-requests",
+        None,
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(pull_requests["repository"]["path"], "acme/widget");
+    let items = pull_requests["pull_requests"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["number"], 20);
+    assert_eq!(items[0]["target_branch"], "main");
+    assert_eq!(items[0]["approvals"].as_array().unwrap().len(), 2);
+    assert_eq!(items[1]["number"], 21);
+    assert_eq!(items[1]["is_draft"], true);
+    assert_eq!(items[2]["number"], 22);
+    assert_eq!(items[2]["target_branch"], "release");
+
+    let (status, _) = request_json(&client, &cookie, Method::Get, "/api/repositories/missing/issues", None);
+    assert_eq!(status, Status::NotFound);
+}
+
+#[test]
+fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
+    let (_dir, state) = test_support::test_app("listing-cache");
+    let mock = items_github_mock();
+    let source = source_for("github", &mock.base_url);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: false,
+            dismissed: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+        });
+        data.save().unwrap();
+    }
+
+    let (_, issues) =
+        service::list_repository_issues(&state, "alice", "repo-widget", &crate::audit::AuditActor::user("alice"))
+            .unwrap();
+    assert_eq!(issues.len(), 2);
+    let after_first_issues = mock.requests().len();
+    let (_, cached_issues) =
+        service::list_repository_issues(&state, "alice", "repo-widget", &crate::audit::AuditActor::user("alice"))
+            .unwrap();
+    assert_eq!(cached_issues.len(), 2);
+    assert_eq!(
+        mock.requests().len(),
+        after_first_issues,
+        "second issues listing should use the 24h cache"
+    );
+
+    let (_, pull_requests) = service::list_repository_pull_requests(
+        &state,
+        "alice",
+        "repo-widget",
+        &crate::audit::AuditActor::user("alice"),
+    )
+    .unwrap();
+    assert_eq!(pull_requests.len(), 3);
+    let after_first_prs = mock.requests().len();
+    let (_, cached_prs) = service::list_repository_pull_requests(
+        &state,
+        "alice",
+        "repo-widget",
+        &crate::audit::AuditActor::user("alice"),
+    )
+    .unwrap();
+    assert_eq!(cached_prs.len(), 3);
+    assert_eq!(
+        mock.requests().len(),
+        after_first_prs,
+        "second PR listing should use the 24h cache"
+    );
+
+    // A matching email event invalidates both listing caches.
+    let event = EmailEvent::new(
+        "imap-1",
+        "INBOX",
+        1,
+        EmailSignal {
+            provider: "github".to_owned(),
+            repo_path: "acme/widget".to_owned(),
+            event_type: Some("issues".to_owned()),
+        },
+        EmailHeaders::default(),
+    );
+    service::apply_event(&state, "alice", &event, &crate::audit::AuditActor::automation()).unwrap();
+    let (_, refreshed) =
+        service::list_repository_issues(&state, "alice", "repo-widget", &crate::audit::AuditActor::user("alice"))
+            .unwrap();
+    assert_eq!(refreshed.len(), 2);
+    assert_eq!(
+        mock.requests().len(),
+        after_first_prs + 1,
+        "email event should force a fresh issues fetch"
+    );
+    let after_event = mock.requests().len();
+    let (_, refreshed_prs) = service::list_repository_pull_requests(
+        &state,
+        "alice",
+        "repo-widget",
+        &crate::audit::AuditActor::user("alice"),
+    )
+    .unwrap();
+    assert_eq!(refreshed_prs.len(), 3);
+    assert!(mock.requests().len() > after_event);
+
+    // Expired cache (>24h) forces a fresh fetch.
+    {
+        let mut data = state.lock_data();
+        let cache = data
+            .user_mut("alice")
+            .listing_cache
+            .get_mut("repo-widget")
+            .unwrap()
+            .issues
+            .as_mut()
+            .unwrap();
+        cache.fetched_at = crate::util::now_unix() - 90_000;
+    }
+    let before_expired = mock.requests().len();
+    let (_, after_expiry) =
+        service::list_repository_issues(&state, "alice", "repo-widget", &crate::audit::AuditActor::user("alice"))
+            .unwrap();
+    assert_eq!(after_expiry.len(), 2);
+    assert_eq!(mock.requests().len(), before_expired + 1);
+
+    // Known zero counts bypass fetching and caching entirely.
+    {
+        let mut data = state.lock_data();
+        let repository = data
+            .user_mut("alice")
+            .repositories
+            .iter_mut()
+            .find(|repository| repository.id == "repo-widget")
+            .unwrap();
+        repository.counts.issues = Some(0);
+        repository.counts.open_prs = Some(0);
+    }
+    let before_zero = mock.requests().len();
+    let (_, zero_issues) =
+        service::list_repository_issues(&state, "alice", "repo-widget", &crate::audit::AuditActor::user("alice"))
+            .unwrap();
+    assert!(zero_issues.is_empty());
+    let (_, zero_prs) = service::list_repository_pull_requests(
+        &state,
+        "alice",
+        "repo-widget",
+        &crate::audit::AuditActor::user("alice"),
+    )
+    .unwrap();
+    assert!(zero_prs.is_empty());
+    assert_eq!(mock.requests().len(), before_zero);
+
+    // The listing is capped at 50 items (newest first after sorting).
+    let many = MockServer::start(|request| {
+        if request.path.starts_with("/api/v3/repos/acme/widget/issues?") {
+            let items = (1..=55)
+                .map(|number| {
+                    json!({
+                        "number": number,
+                        "title": format!("Issue {number}"),
+                        "html_url": format!("https://github.test/acme/widget/issues/{number}"),
+                        "labels": [],
+                        "assignees": [],
+                        "created_at": format!("2026-01-01T10:{:02}:{:02}Z", number / 60, number % 60)
+                    })
+                })
+                .collect::<Vec<_>>();
+            MockResponse::json(Value::Array(items))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let (_many_dir, many_state) = test_support::test_app("listing-limit");
+    let mut many_source = source_for("github", &many.base_url);
+    many_source.id = "source-many".to_owned();
+    {
+        let mut data = many_state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(many_source.clone());
+        user.repositories.push(Repository {
+            id: "repo-many".to_owned(),
+            source_id: many_source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: false,
+            dismissed: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+        });
+        data.save().unwrap();
+    }
+    let (_, limited) = service::list_repository_issues(
+        &many_state,
+        "alice",
+        "repo-many",
+        &crate::audit::AuditActor::user("alice"),
+    )
+    .unwrap();
+    assert_eq!(limited.len(), 50);
+    assert_eq!(limited[0].number, 55);
+    assert_eq!(limited[49].number, 6);
+}
+
+#[test]
+fn http_api_user_settings_timezone_validation_and_persistence() {
+    let (_dir, state) = test_support::test_app("settings-api");
+    let mut users = UserStore::load(&state.users_path).unwrap();
+    users.add("alice", "password123").unwrap();
+    users.save().unwrap();
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let response = client
+        .post("/api/auth/login")
+        .header(ContentType::JSON)
+        .body(json!({"username": "alice", "password": "password123"}).to_string())
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    let set_cookie = response.headers().get_one("set-cookie").unwrap();
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+
+    let (status, settings) = request_json(&client, &cookie, Method::Get, "/api/settings", None);
+    assert_eq!(status, Status::Ok);
+    assert_eq!(settings["timezone"], "UTC");
+
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        "/api/settings",
+        Some(json!({"timezone": "Mars/Olympus"})),
+    );
+    assert_eq!(status, Status::BadRequest);
+
+    let (status, updated) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        "/api/settings",
+        Some(json!({"timezone": "Europe/Paris"})),
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(updated["timezone"], "Europe/Paris");
+
+    let (_, persisted) = request_json(&client, &cookie, Method::Get, "/api/settings", None);
+    assert_eq!(persisted["timezone"], "Europe/Paris");
+    let data = state.lock_data();
+    assert_eq!(data.user("alice").unwrap().settings.timezone, "Europe/Paris");
+}
+
+#[test]
+fn outbound_http_records_provider_routes_actors_and_errors() {
+    let audit = Arc::new(AuditLog::memory());
+    let registry = ProviderRegistry::builtin(Arc::clone(&audit));
+    let mock = items_github_mock();
+    let source = source_for("github", &mock.base_url);
+    let repository = Repository {
+        id: "repo-widget".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "101".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+    };
+    let provider = registry.get("github").unwrap();
+    provider
+        .list_issues(&source, &repository, &AuditActor::user("alice"))
+        .unwrap();
+    provider
+        .list_issues(&source, &repository, &AuditActor::automation())
+        .unwrap();
+
+    let missing = Repository {
+        id: "repo-missing".to_owned(),
+        path: "acme/missing".to_owned(),
+        ..repository
+    };
+    let error = provider
+        .list_issues(&source, &missing, &AuditActor::user("bob"))
+        .unwrap_err();
+    assert!(error.0.contains("404"));
+
+    let entries = audit.recent(10);
+    assert_eq!(entries.len(), 3);
+    let user_entry = entries
+        .iter()
+        .find(|entry| {
+            entry.actor.kind == crate::audit::AuditActorKind::User && entry.actor.user_id.as_deref() == Some("alice")
+        })
+        .unwrap();
+    assert_eq!(user_entry.provider, "github");
+    assert_eq!(user_entry.route, "GET /api/v3/repos/acme/widget/issues");
+    assert_eq!(user_entry.status, Some(200));
+    assert_eq!(user_entry.outcome, "ok");
+    assert!(user_entry.last_action_at > 0);
+    let automation_entry = entries
+        .iter()
+        .find(|entry| entry.actor.kind == crate::audit::AuditActorKind::Automation)
+        .unwrap();
+    assert_eq!(automation_entry.actor.user_id, None);
+    let error_entry = entries
+        .iter()
+        .find(|entry| entry.actor.user_id.as_deref() == Some("bob"))
+        .unwrap();
+    assert_eq!(error_entry.route, "GET /api/v3/repos/acme/missing/issues");
+    assert_eq!(error_entry.status, Some(404));
+    assert_eq!(error_entry.outcome, "error");
+    assert!(error_entry.error.is_some());
+}
+
+#[test]
+fn audit_log_persists_sorts_and_returns_last_100() {
+    let dir = test_support::ScratchDir::new("audit-log");
+    let path = dir.path().join("audit.json");
+    let log = AuditLog::load(&path).unwrap();
+    for index in 0..105_u64 {
+        log.record(AuditEntry {
+            id: format!("entry-{index}"),
+            provider: "github".to_owned(),
+            route: format!("GET /route/{index}"),
+            actor: AuditActor::user("alice"),
+            status: Some(200),
+            outcome: "ok".to_owned(),
+            error: None,
+            last_action_at: index,
+        });
+    }
+    let recent = log.recent(100);
+    assert_eq!(recent.len(), 100);
+    assert_eq!(recent[0].last_action_at, 104);
+    assert_eq!(recent[99].last_action_at, 5);
+
+    let reloaded = AuditLog::load(&path).unwrap();
+    let persisted = reloaded.recent(3);
+    assert_eq!(persisted[0].last_action_at, 104);
+    assert_eq!(persisted[2].last_action_at, 102);
+    assert_eq!(persisted[0].actor.user_id.as_deref(), Some("alice"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1657,7 +2410,7 @@ fn source_for(provider: &str, base_url: &str) -> Source {
 
 #[test]
 fn provider_layers_list_repositories_and_fetch_counts() {
-    let registry = ProviderRegistry::builtin();
+    let registry = ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
     let descriptors = registry.descriptors();
     assert_eq!(descriptors.len(), 3);
     let ids = descriptors.iter().map(|item| item.id.as_str()).collect::<Vec<_>>();
@@ -1669,7 +2422,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
     let github = github_mock();
     let source = source_for("github", &github.base_url);
     let provider = registry.get("github").unwrap();
-    let repos = provider.list_repositories(&source).unwrap();
+    let repos = provider
+        .list_repositories(&source, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
     assert_eq!(repos.len(), 2);
     assert_eq!(repos[0].path, "acme/widget");
     assert!(!repos[0].archived);
@@ -1700,7 +2455,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         last_event_at: None,
     };
     assert_eq!(
-        provider.fetch_counts(&source, &stored).unwrap(),
+        provider
+            .fetch_counts(&source, &stored, &crate::audit::AuditActor::user("alice"))
+            .unwrap(),
         ProviderCounts { issues: 5, open_prs: 2 }
     );
 
@@ -1708,7 +2465,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
     let gitlab = gitlab_mock();
     let source = source_for("gitlab", &gitlab.base_url);
     let provider = registry.get("gitlab").unwrap();
-    let repos = provider.list_repositories(&source).unwrap();
+    let repos = provider
+        .list_repositories(&source, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
     assert_eq!(repos[0].path, "team/app");
     assert!(
         gitlab
@@ -1735,7 +2494,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         last_event_at: None,
     };
     assert_eq!(
-        provider.fetch_counts(&source, &stored).unwrap(),
+        provider
+            .fetch_counts(&source, &stored, &crate::audit::AuditActor::user("alice"))
+            .unwrap(),
         ProviderCounts { issues: 4, open_prs: 1 }
     );
 
@@ -1743,7 +2504,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
     let gitea = gitea_mock();
     let source = source_for("gitea", &gitea.base_url);
     let provider = registry.get("gitea").unwrap();
-    let repos = provider.list_repositories(&source).unwrap();
+    let repos = provider
+        .list_repositories(&source, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
     assert_eq!(repos[0].path, "org/tool");
     assert!(
         gitea
@@ -1770,7 +2533,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         last_event_at: None,
     };
     assert_eq!(
-        provider.fetch_counts(&source, &stored).unwrap(),
+        provider
+            .fetch_counts(&source, &stored, &crate::audit::AuditActor::user("alice"))
+            .unwrap(),
         ProviderCounts { issues: 6, open_prs: 3 }
     );
 }
@@ -1968,7 +2733,7 @@ fn apply_event_refreshes_only_enabled_repositories() {
         },
         EmailHeaders::default(),
     );
-    service::apply_event(&state, "alice", &event).unwrap();
+    service::apply_event(&state, "alice", &event, &crate::audit::AuditActor::automation()).unwrap();
     let data = state.lock_data();
     let user = data.user("alice").unwrap();
     let enabled = user

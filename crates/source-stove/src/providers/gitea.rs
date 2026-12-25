@@ -2,23 +2,30 @@
 
 //! Gitea provider layer, including self-managed Gitea/Forgejo hosts.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use serde_json::Value;
 use url::Url;
 
-use super::http::{self, parse_base, with_segments};
+use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, Provider, ProviderCounts, ProviderDescriptor, ProviderError, RemoteRepository,
-    id_string, json_array, optional_str, required_str,
+    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError, PullRequestItem,
+    RemoteRepository, id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
+    required_str, string_field,
 };
+use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source};
 
 pub struct GiteaProvider {
-    agent: ureq::Agent,
+    http: OutboundHttp,
 }
 
 impl GiteaProvider {
-    pub fn new() -> Self {
-        Self { agent: http::agent() }
+    pub fn new(audit: Arc<AuditLog>) -> Self {
+        Self {
+            http: OutboundHttp::new("gitea", audit),
+        }
     }
 
     fn headers(source: &Source) -> [(&'static str, String); 2] {
@@ -26,6 +33,64 @@ impl GiteaProvider {
             ("Authorization", format!("token {}", source.token.trim())),
             ("Accept", "application/json".to_owned()),
         ]
+    }
+
+    fn repo_api_url(api: &Url, repository: &Repository, tail: &[&str]) -> Result<Url, ProviderError> {
+        let parts = repository.path.split('/').collect::<Vec<_>>();
+        if parts.len() != 2 {
+            return Err(ProviderError(format!(
+                "Gitea repository path `{}` is not owner/repo",
+                repository.path
+            )));
+        }
+        let mut segments = vec!["repos", parts[0], parts[1]];
+        segments.extend_from_slice(tail);
+        with_segments(api, &segments)
+    }
+
+    fn fetch_approvals(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<super::Person>, ProviderError> {
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(api, repository, &["pulls", &number_text, "reviews"])?;
+        let Some(response) = self
+            .http
+            .get_optional(&url, headers, actor, "Gitea pull request reviews", &[403, 404])?
+        else {
+            return Ok(Vec::new());
+        };
+        let items = json_array(&response.body, "Gitea pull request reviews")?;
+        let mut latest: BTreeMap<String, (String, usize, super::Person, bool)> = BTreeMap::new();
+        for (index, item) in items.iter().enumerate() {
+            let Some(user) = item.get("user") else {
+                continue;
+            };
+            let Some(person) = parse_person(user, &["login", "username"], &["full_name", "login", "username"]) else {
+                continue;
+            };
+            let submitted = string_field(item, "submitted_at")
+                .or_else(|| string_field(item, "created_at"))
+                .unwrap_or_default();
+            let state = string_field(item, "state").unwrap_or_default().to_ascii_uppercase();
+            let replace = match latest.get(&person.username) {
+                None => true,
+                Some((previous_time, previous_index, _, _)) => {
+                    submitted > *previous_time || (submitted == *previous_time && index >= *previous_index)
+                }
+            };
+            if replace {
+                latest.insert(person.username.clone(), (submitted, index, person, state == "APPROVED"));
+            }
+        }
+        Ok(latest
+            .into_values()
+            .filter_map(|(_, _, person, approved)| approved.then_some(person))
+            .collect())
     }
 
     fn api_base(source: &Source) -> Result<Url, ProviderError> {
@@ -39,6 +104,7 @@ impl GiteaProvider {
         repository: &Repository,
         kind: &str,
         context: &str,
+        actor: &AuditActor,
     ) -> Result<Option<u64>, ProviderError> {
         let api = Self::api_base(source)?;
         let parts = repository.path.split('/').collect::<Vec<_>>();
@@ -58,13 +124,18 @@ impl GiteaProvider {
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
-        let response = http::get_agent(&self.agent, &url, &borrowed, context)?;
+        let response = self.http.get(&url, &borrowed, actor, context)?;
         Ok(response
             .header("x-total-count")
             .and_then(|value| value.trim().parse::<u64>().ok()))
     }
 
-    fn repo_field_counts(&self, source: &Source, repository: &Repository) -> Result<ProviderCounts, ProviderError> {
+    fn repo_field_counts(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<ProviderCounts, ProviderError> {
         let api = Self::api_base(source)?;
         let parts = repository.path.split('/').collect::<Vec<_>>();
         if parts.len() != 2 {
@@ -79,7 +150,7 @@ impl GiteaProvider {
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
-        let response = http::get_agent(&self.agent, &url, &borrowed, "Gitea repository details")?;
+        let response = self.http.get(&url, &borrowed, actor, "Gitea repository details")?;
         let value: Value = response.json("Gitea repository details")?;
         let issues = value
             .get("open_issues_count")
@@ -101,7 +172,7 @@ impl Provider for GiteaProvider {
         }
     }
 
-    fn list_repositories(&self, source: &Source) -> Result<Vec<RemoteRepository>, ProviderError> {
+    fn list_repositories(&self, source: &Source, actor: &AuditActor) -> Result<Vec<RemoteRepository>, ProviderError> {
         let api = Self::api_base(source)?;
         let headers = Self::headers(source);
         let borrowed = headers
@@ -115,7 +186,7 @@ impl Provider for GiteaProvider {
             url.query_pairs_mut()
                 .append_pair("page", &page.to_string())
                 .append_pair("limit", "50");
-            let response = http::get_agent(&self.agent, &url, &borrowed, "Gitea list repositories")?;
+            let response = self.http.get(&url, &borrowed, actor, "Gitea list repositories")?;
             let items = json_array(&response.body, "Gitea list repositories")?;
             let count = items.len();
             for item in &items {
@@ -129,17 +200,152 @@ impl Provider for GiteaProvider {
         Ok(repositories)
     }
 
-    fn fetch_counts(&self, source: &Source, repository: &Repository) -> Result<ProviderCounts, ProviderError> {
-        let issues = self.open_counts(source, repository, "issues", "Gitea issue count")?;
-        let open_prs = self.open_counts(source, repository, "pulls", "Gitea pull request count")?;
+    fn fetch_counts(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<ProviderCounts, ProviderError> {
+        let issues = self.open_counts(source, repository, "issues", "Gitea issue count", actor)?;
+        let open_prs = self.open_counts(source, repository, "pulls", "Gitea pull request count", actor)?;
         match (issues, open_prs) {
             (Some(issues), Some(open_prs)) => Ok(ProviderCounts { issues, open_prs }),
-            _ => self.repo_field_counts(source, repository),
+            _ => self.repo_field_counts(source, repository, actor),
         }
     }
 
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
         Ok(Self::api_base(source)?.to_string())
+    }
+
+    fn list_issues(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<IssueItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut issues = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::repo_api_url(&api, repository, &["issues"])?;
+            url.query_pairs_mut()
+                .append_pair("state", "open")
+                .append_pair("type", "issues")
+                .append_pair("limit", "50")
+                .append_pair("page", &page.to_string());
+            let response = self.http.get(&url, &borrowed, actor, "Gitea list issues")?;
+            let items = json_array(&response.body, "Gitea list issues")?;
+            let count = items.len();
+            for item in &items {
+                let Some(number) = parse_u64_field(item, "number") else {
+                    continue;
+                };
+                issues.push(IssueItem {
+                    number,
+                    title: string_field(item, "title").unwrap_or_default(),
+                    web_url: string_field(item, "html_url").unwrap_or_default(),
+                    labels: parse_labels(item.get("labels")),
+                    assignees: parse_people(
+                        item.get("assignees"),
+                        &["login", "username"],
+                        &["full_name", "login", "username"],
+                    ),
+                    created_at: string_field(item, "created_at"),
+                });
+            }
+            if count < 50 || count == 0 || page >= 100 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(issues)
+    }
+
+    fn list_pull_requests(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<PullRequestItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut pull_requests = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::repo_api_url(&api, repository, &["pulls"])?;
+            url.query_pairs_mut()
+                .append_pair("state", "open")
+                .append_pair("limit", "50")
+                .append_pair("page", &page.to_string());
+            let response = self.http.get(&url, &borrowed, actor, "Gitea list pull requests")?;
+            let items = json_array(&response.body, "Gitea list pull requests")?;
+            let count = items.len();
+            for item in &items {
+                let Some(number) = parse_u64_field(item, "number") else {
+                    continue;
+                };
+                let mut assignees = parse_people(
+                    item.get("assignees"),
+                    &["login", "username"],
+                    &["full_name", "login", "username"],
+                );
+                if item.get("assignees").is_none() {
+                    let number_text = number.to_string();
+                    let detail_url = Self::repo_api_url(&api, repository, &["pulls", &number_text])?;
+                    if let Some(detail_response) = self.http.get_optional(
+                        &detail_url,
+                        &borrowed,
+                        actor,
+                        "Gitea pull request details",
+                        &[403, 404],
+                    )? {
+                        let detail: Option<Value> = serde_json::from_str(&detail_response.body).ok();
+                        assignees = parse_people(
+                            detail.as_ref().and_then(|value| value.get("assignees")),
+                            &["login", "username"],
+                            &["full_name", "login", "username"],
+                        );
+                    }
+                }
+                let approvals = self.fetch_approvals(&api, &borrowed, repository, number, actor)?;
+                pull_requests.push(PullRequestItem {
+                    number,
+                    title: string_field(item, "title").unwrap_or_default(),
+                    web_url: string_field(item, "html_url").unwrap_or_default(),
+                    labels: parse_labels(item.get("labels")),
+                    assignees,
+                    approvals,
+                    is_draft: item
+                        .get("draft")
+                        .and_then(Value::as_bool)
+                        .or_else(|| item.get("work_in_progress").and_then(Value::as_bool))
+                        .unwrap_or(false),
+                    target_branch: item
+                        .get("base")
+                        .and_then(|base| base.get("ref"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .or_else(|| string_field(item, "base_branch"))
+                        .unwrap_or_default(),
+                    created_at: string_field(item, "created_at").unwrap_or_default(),
+                });
+            }
+            if count < 50 || count == 0 || page >= 100 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(pull_requests)
     }
 
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {

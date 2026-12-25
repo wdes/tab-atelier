@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { api, errorMessage, formatTime } from '../api'
+import { api, errorMessage } from '../api'
+import { formatDateTime } from '../datetime'
+import MdIcon from '../components/MdIcon.vue'
 import type { ProviderDescriptor, SourceView } from '../types'
 
 const providers = ref<ProviderDescriptor[]>([])
@@ -129,7 +131,7 @@ onMounted(load)
 <template>
   <div>
     <div class="mb-4">
-      <h1 class="h2 mb-1">Sources</h1>
+      <h1 class="h2 mb-1"><MdIcon name="sources" :size="24" class="me-1" />Sources</h1>
       <p class="text-muted mb-0">
         Enroll API keys per provider host and account. Each source is one host/user pair.
       </p>
@@ -199,7 +201,7 @@ onMounted(load)
             />
           </div>
           <div class="col-12">
-            <button class="btn btn-warning" type="submit">Enroll source</button>
+            <button class="btn btn-warning" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Enroll source</button>
           </div>
         </form>
       </div>
@@ -228,7 +230,7 @@ onMounted(load)
               Account: {{ source.username || 'not specified' }} | Repositories: {{ source.repository_count }}
             </div>
             <div class="small text-muted mb-2">
-              Last sync: {{ formatTime(source.last_sync_at) }} | API key enrolled:
+              Last sync: {{ formatDateTime(source.last_sync_at) }} | API key enrolled:
               {{ source.token_set ? 'yes' : 'no' }}
             </div>
             <div v-if="source.last_error" class="alert alert-warning py-2 mb-0 small">
@@ -241,14 +243,16 @@ onMounted(load)
               :disabled="busyId === source.id"
               @click="sync(source)"
             >
-              {{ busyId === source.id ? 'Syncing...' : 'Sync now' }}
+              <MdIcon name="refresh" :size="14" class="me-1" />{{
+                busyId === source.id ? 'Syncing...' : 'Sync now'
+              }}
             </button>
             <button
               class="btn btn-sm btn-outline-danger"
               :disabled="busyId === source.id"
               @click="removeSource(source)"
             >
-              Remove
+              <MdIcon name="close" :size="14" class="me-1" />Remove
             </button>
           </div>
         </div>

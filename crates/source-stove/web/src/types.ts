@@ -174,3 +174,72 @@ export interface WorkflowRun {
   finished_at: number | null
   results: WorkflowTargetResult[]
 }
+
+export interface Person {
+  name: string
+  username: string
+  avatar_url: string | null
+}
+
+export interface LabelItem {
+  name: string
+  color: string | null
+}
+
+export interface IssueItem {
+  number: number
+  title: string
+  web_url: string
+  labels: LabelItem[]
+  assignees: Person[]
+  created_at: string | null
+}
+
+export interface PullRequestItem {
+  number: number
+  title: string
+  web_url: string
+  labels: LabelItem[]
+  assignees: Person[]
+  approvals: Person[]
+  is_draft: boolean
+  target_branch: string
+  created_at: string
+}
+
+export interface RepositoryIssuesResponse {
+  repository: RepositoryView
+  issues: IssueItem[]
+}
+
+export interface RepositoryPullRequestsResponse {
+  repository: RepositoryView
+  pull_requests: PullRequestItem[]
+}
+
+export interface UserSettings {
+  timezone: string
+}
+
+export interface AuditActor {
+  kind: 'user' | 'automation'
+  user_id: string | null
+}
+
+export interface AuditEntry {
+  id: string
+  provider: string
+  route: string
+  actor: AuditActor
+  status: number | null
+  outcome: string
+  error: string | null
+  last_action_at: number
+}
+
+export interface WorkerInfo {
+  id: string
+  name: string
+  status: string
+  last_seen_at: number
+}

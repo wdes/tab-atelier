@@ -13,11 +13,13 @@ mod gitlab;
 mod http;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source};
 
 use self::gitea::GiteaProvider;
@@ -35,6 +37,57 @@ impl std::fmt::Display for ProviderError {
 }
 
 impl std::error::Error for ProviderError {}
+
+/// A user shown as an avatar bubble (assignee or approver).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Person {
+    pub name: String,
+    pub username: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+/// One repository label rendered as a Bootstrap badge.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LabelItem {
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// One open issue with labels and assignees.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IssueItem {
+    pub number: u64,
+    pub title: String,
+    pub web_url: String,
+    #[serde(default)]
+    pub labels: Vec<LabelItem>,
+    #[serde(default)]
+    pub assignees: Vec<Person>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+/// One open pull/merge request with labels, assignees, approvals and draft info.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PullRequestItem {
+    pub number: u64,
+    pub title: String,
+    pub web_url: String,
+    #[serde(default)]
+    pub labels: Vec<LabelItem>,
+    #[serde(default)]
+    pub assignees: Vec<Person>,
+    #[serde(default)]
+    pub approvals: Vec<Person>,
+    #[serde(default)]
+    pub is_draft: bool,
+    #[serde(default)]
+    pub target_branch: String,
+    #[serde(default)]
+    pub created_at: String,
+}
 
 /// A repository as reported by a provider's API.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,14 +214,19 @@ pub trait Provider: Send + Sync {
     /// # Errors
     ///
     /// Returns a provider/API error.
-    fn list_repositories(&self, source: &Source) -> Result<Vec<RemoteRepository>, ProviderError>;
+    fn list_repositories(&self, source: &Source, actor: &AuditActor) -> Result<Vec<RemoteRepository>, ProviderError>;
 
     /// Fetch current open issue and open PR/MR counts for one repository.
     ///
     /// # Errors
     ///
     /// Returns a provider/API error.
-    fn fetch_counts(&self, source: &Source, repository: &Repository) -> Result<ProviderCounts, ProviderError>;
+    fn fetch_counts(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<ProviderCounts, ProviderError>;
 
     /// Base URL of the provider's REST API for this source.
     ///
@@ -176,6 +234,31 @@ pub trait Provider: Send + Sync {
     ///
     /// Returns an error when the source's base URL is invalid.
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError>;
+
+    /// List open issues, labels, assignees and creation dates.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    fn list_issues(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<IssueItem>, ProviderError>;
+
+    /// List open pull/merge requests with labels, assignees, approvals, draft
+    /// state, target branch and creation date.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    fn list_pull_requests(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<PullRequestItem>, ProviderError>;
 
     /// Match repository activity headers for this provider.
     fn match_email(&self, _headers: &EmailHeaders) -> Option<EmailSignal> {
@@ -192,14 +275,14 @@ pub struct ProviderRegistry {
 impl ProviderRegistry {
     /// Build the registry with the built-in providers.
     #[must_use]
-    pub fn builtin() -> Self {
+    pub fn builtin(audit: Arc<AuditLog>) -> Self {
         let mut registry = Self {
             providers: Vec::new(),
             descriptors: BTreeMap::new(),
         };
-        registry.register(Box::new(GitHubProvider::new()));
-        registry.register(Box::new(GitLabProvider::new()));
-        registry.register(Box::new(GiteaProvider::new()));
+        registry.register(Box::new(GitHubProvider::new(Arc::clone(&audit))));
+        registry.register(Box::new(GitLabProvider::new(Arc::clone(&audit))));
+        registry.register(Box::new(GiteaProvider::new(audit)));
         registry
     }
 
@@ -250,6 +333,124 @@ impl std::fmt::Debug for ProviderRegistry {
             .field("providers", &self.descriptors.keys().collect::<Vec<_>>())
             .finish()
     }
+}
+
+pub(crate) fn normalize_label_color(raw: &str) -> Option<String> {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Some(format!("#{hex}"))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn parse_labels(value: Option<&Value>) -> Vec<LabelItem> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Value::String(name) if !name.is_empty() => Some(LabelItem {
+                name: name.clone(),
+                color: None,
+            }),
+            Value::Object(_) => {
+                let name = item.get("name").and_then(Value::as_str)?;
+                if name.is_empty() {
+                    return None;
+                }
+                Some(LabelItem {
+                    name: name.to_owned(),
+                    color: item
+                        .get("color")
+                        .and_then(Value::as_str)
+                        .and_then(normalize_label_color),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn parse_person(value: &Value, username_keys: &[&str], name_keys: &[&str]) -> Option<Person> {
+    let username = username_keys
+        .iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_str))
+        .unwrap_or_default();
+    let name = name_keys
+        .iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_str))
+        .filter(|text| !text.is_empty())
+        .unwrap_or(username);
+    if username.is_empty() && name.is_empty() {
+        return None;
+    }
+    let username = if username.is_empty() {
+        name.to_owned()
+    } else {
+        username.to_owned()
+    };
+    let avatar_url = value
+        .get("avatar_url")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .map(str::to_owned);
+    Some(Person {
+        name: name.to_owned(),
+        username,
+        avatar_url,
+    })
+}
+
+pub(crate) fn parse_people(value: Option<&Value>, username_keys: &[&str], name_keys: &[&str]) -> Vec<Person> {
+    let items = match value {
+        Some(Value::Array(items)) => items.clone(),
+        Some(single @ Value::Object(_)) => vec![single.clone()],
+        _ => Vec::new(),
+    };
+    let mut people: Vec<Person> = Vec::new();
+    for item in &items {
+        if let Some(person) = parse_person(item, username_keys, name_keys)
+            && !people.iter().any(|known| known.username == person.username)
+        {
+            people.push(person);
+        }
+    }
+    people
+}
+
+pub(crate) fn parse_u64_field(value: &Value, field: &str) -> Option<u64> {
+    match value.get(field) {
+        Some(Value::Number(number)) => number.as_u64(),
+        Some(Value::String(text)) => text.parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+pub(crate) fn string_field(value: &Value, field: &str) -> Option<String> {
+    value.get(field).and_then(Value::as_str).map(str::to_owned)
+}
+
+pub(crate) fn sort_issues(issues: &mut [IssueItem]) {
+    issues.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.number.cmp(&left.number))
+    });
+}
+
+/// Group/sort pull requests: by target branch, non-draft before draft, then
+/// newest creation date first.
+pub(crate) fn sort_pull_requests(pull_requests: &mut [PullRequestItem]) {
+    pull_requests.sort_by(|left, right| {
+        left.target_branch
+            .cmp(&right.target_branch)
+            .then_with(|| left.is_draft.cmp(&right.is_draft))
+            .then_with(|| right.created_at.cmp(&left.created_at))
+            .then_with(|| right.number.cmp(&left.number))
+    });
 }
 
 pub(crate) fn validate_base_url(base_url: &str) -> Result<Url, String> {

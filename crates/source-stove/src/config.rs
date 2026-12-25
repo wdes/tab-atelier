@@ -57,3 +57,12 @@ pub fn imap_poll_interval() -> Duration {
         .unwrap_or(DEFAULT_IMAP_POLL_SECS);
     Duration::from_secs(seconds)
 }
+
+/// Resolve the workflow worker Unix socket path.
+#[must_use]
+pub fn resolve_worker_socket(state_dir: &std::path::Path) -> PathBuf {
+    if let Some(path) = std::env::var_os("SOURCE_STOVE_WORKER_SOCKET") {
+        return PathBuf::from(path);
+    }
+    state_dir.join("workflow-worker.sock")
+}

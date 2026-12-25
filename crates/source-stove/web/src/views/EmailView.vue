@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { api, errorMessage, formatTime } from '../api'
+import { api, errorMessage } from '../api'
+import { formatDateTime } from '../datetime'
+import MdIcon from '../components/MdIcon.vue'
 import type { ImapAccountView } from '../types'
 
 const accounts = ref<ImapAccountView[]>([])
@@ -152,7 +154,7 @@ onMounted(load)
 <template>
   <div>
     <div class="mb-4">
-      <h1 class="h2 mb-1">Email (IMAP)</h1>
+      <h1 class="h2 mb-1"><MdIcon name="email" :size="24" class="me-1" />Email (IMAP)</h1>
       <p class="text-muted mb-0">
         Watch selected mail folders for new repository activity and refresh matching repository
         counts.
@@ -221,7 +223,7 @@ onMounted(load)
             />
           </div>
           <div class="col-12">
-            <button class="btn btn-warning" type="submit">Connect account</button>
+            <button class="btn btn-warning" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Connect account</button>
           </div>
         </form>
       </div>
@@ -249,7 +251,7 @@ onMounted(load)
               <span class="badge text-bg-dark">IMAP</span>
             </div>
             <div class="small text-muted mb-2">
-              Last poll: {{ formatTime(account.last_polled_at) }}
+              Last poll: {{ formatDateTime(account.last_polled_at) }}
             </div>
             <div v-if="account.last_error" class="alert alert-warning py-2 small">
               {{ account.last_error }}
@@ -286,21 +288,21 @@ onMounted(load)
               :disabled="busyId === account.id"
               @click="refreshFolders(account)"
             >
-              Reload folders
+              <MdIcon name="refresh" :size="14" class="me-1" />Reload folders
             </button>
             <button
               class="btn btn-sm btn-warning"
               :disabled="busyId === account.id"
               @click="saveFolders(account)"
             >
-              Save folders
+              <MdIcon name="approved" :size="14" class="me-1" />Save folders
             </button>
             <button
               class="btn btn-sm btn-outline-danger"
               :disabled="busyId === account.id"
               @click="removeAccount(account)"
             >
-              Remove
+              <MdIcon name="close" :size="14" class="me-1" />Remove
             </button>
           </div>
         </div>

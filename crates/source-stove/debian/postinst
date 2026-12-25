@@ -12,7 +12,9 @@ case "$1" in
         # (accounts, data and session key) when it starts.
         if [ -d /run/systemd/system ] && deb-systemd-helper --quiet was-enabled 'source-stove.service'; then
             deb-systemd-helper enable 'source-stove.service' >/dev/null || true
+            deb-systemd-helper enable 'source-stove-worker.service' >/dev/null || true
             deb-systemd-invoke restart 'source-stove.service' >/dev/null || true
+            deb-systemd-invoke restart 'source-stove-worker.service' >/dev/null || true
         fi
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)

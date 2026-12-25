@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::providers::{IssueItem, PullRequestItem};
+
 use crate::util::write_private_atomic;
 
 const fn default_true() -> bool {
@@ -133,6 +135,48 @@ fn default_imap_security() -> String {
     "tls".to_owned()
 }
 
+/// Per-user interface settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserSettings {
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
+}
+
+fn default_timezone() -> String {
+    "UTC".to_owned()
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            timezone: default_timezone(),
+        }
+    }
+}
+
+/// Cached issue listing for one repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CachedIssues {
+    pub fetched_at: u64,
+    pub items: Vec<IssueItem>,
+}
+
+/// Cached pull/merge request listing for one repository.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CachedPullRequests {
+    pub fetched_at: u64,
+    pub items: Vec<PullRequestItem>,
+}
+
+/// Per-repository issue/PR listing cache entries.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepositoryListingCache {
+    #[serde(default)]
+    pub issues: Option<CachedIssues>,
+    #[serde(default)]
+    pub pull_requests: Option<CachedPullRequests>,
+}
+
 /// Everything owned by one user.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserData {
@@ -146,6 +190,10 @@ pub struct UserData {
     pub imap_accounts: Vec<ImapAccount>,
     #[serde(default)]
     pub workflow_runs: Vec<WorkflowRun>,
+    #[serde(default)]
+    pub listing_cache: BTreeMap<String, RepositoryListingCache>,
+    #[serde(default)]
+    pub settings: UserSettings,
 }
 
 /// Lifecycle state of one workflow run.

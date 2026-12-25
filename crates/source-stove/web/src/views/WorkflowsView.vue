@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { api, errorMessage, formatTime } from '../api'
+import { api, errorMessage } from '../api'
+import { formatDateTime } from '../datetime'
+import MdIcon from '../components/MdIcon.vue'
 import { navigate, workflowSelection } from '../router'
 import type { RepositoryView, WorkflowDescriptor, WorkflowRun } from '../types'
 
@@ -202,7 +204,7 @@ onUnmounted(stopPolling)
   <div>
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
       <div>
-        <h1 class="h2 mb-1">Workflows</h1>
+        <h1 class="h2 mb-1"><MdIcon name="workflows" :size="24" class="me-1" />Workflows</h1>
         <p class="text-muted mb-0">
           Run system-defined PHP actions on one repository or a list of repositories.
         </p>
@@ -229,7 +231,10 @@ onUnmounted(stopPolling)
                 <div class="card-body">
                   <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
                     <span class="fw-semibold">{{ action.name }}</span>
-                    <span class="badge text-bg-dark">{{ action.language }}</span>
+                    <span class="badge text-bg-dark">
+                    <MdIcon :name="action.kind === 'workflow' ? 'branch' : 'script'" :size="12" class="me-1" />
+                    {{ action.language }}
+                  </span>
                   </div>
                   <p class="small text-muted mb-2">{{ action.description }}</p>
                   <div class="d-flex flex-wrap gap-1">
@@ -340,6 +345,7 @@ onUnmounted(stopPolling)
               :disabled="starting || !selectedAction || selectedRepos.length === 0"
               @click="runWorkflow"
             >
+              <MdIcon name="play" :size="14" class="me-1" />
               {{
                 starting
                   ? 'Starting...'
@@ -353,7 +359,9 @@ onUnmounted(stopPolling)
       <div class="card repo-card">
         <div class="card-header bg-transparent d-flex justify-content-between align-items-center">
           <span class="fw-semibold">Runs</span>
-          <button class="btn btn-sm btn-outline-secondary" @click="load">Refresh</button>
+          <button class="btn btn-sm btn-outline-secondary" @click="load">
+            <MdIcon name="refresh" :size="14" class="me-1" />Refresh
+          </button>
         </div>
         <div class="card-body">
           <div v-if="runs.length === 0" class="text-muted">No workflow runs yet.</div>
@@ -367,9 +375,9 @@ onUnmounted(stopPolling)
                 </span>
               </div>
               <span class="small text-muted">
-                Started {{ formatTime(run.created_at) }}
+                Started {{ formatDateTime(run.created_at) }}
                 <template v-if="run.finished_at">
-                  | finished {{ formatTime(run.finished_at) }}
+                  | finished {{ formatDateTime(run.finished_at) }}
                 </template>
               </span>
             </div>
