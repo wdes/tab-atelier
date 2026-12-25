@@ -2205,6 +2205,76 @@ fn gitea_disabled_issues_counts_as_zero() {
     assert_eq!(counts.open_prs, 3);
 }
 
+#[test]
+fn github_provider_includes_organization_repositories_without_duplicates() {
+    let mock = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v3/user/repos") {
+            MockResponse::json(json!([{
+                "id": 1,
+                "full_name": "alice/personal",
+                "name": "personal",
+                "html_url": "https://github.test/alice/personal",
+                "default_branch": "main",
+                "archived": false
+            }]))
+        } else if path.starts_with("/api/v3/user/orgs") {
+            MockResponse::json(json!([
+                {"login": "acme-org"},
+                {"login": "restricted-org"}
+            ]))
+        } else if path.starts_with("/api/v3/orgs/acme-org/repos") {
+            MockResponse::json(json!([
+                {
+                    "id": 2,
+                    "full_name": "acme-org/shared",
+                    "name": "shared",
+                    "html_url": "https://github.test/acme-org/shared",
+                    "default_branch": "main",
+                    "archived": false
+                },
+                {
+                    "id": 1,
+                    "full_name": "alice/personal",
+                    "name": "personal",
+                    "html_url": "https://github.test/alice/personal",
+                    "default_branch": "main",
+                    "archived": false
+                }
+            ]))
+        } else if path.starts_with("/api/v3/orgs/restricted-org/repos") {
+            MockResponse {
+                status: 403,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("github", &mock.base_url);
+    let repositories = registry
+        .get("github")
+        .unwrap()
+        .list_repositories(&source, &AuditActor::user("alice"))
+        .unwrap();
+    let paths = repositories
+        .iter()
+        .map(|repository| repository.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, vec!["alice/personal", "acme-org/shared"]);
+    assert!(
+        mock.requests()
+            .iter()
+            .any(|request| request.path.starts_with("/api/v3/orgs/acme-org/repos"))
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Mock HTTP server for provider and API tests
 // ---------------------------------------------------------------------------

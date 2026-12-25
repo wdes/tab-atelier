@@ -2,7 +2,7 @@
 
 //! GitHub provider layer, including GitHub Enterprise hosts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -143,6 +143,7 @@ impl Provider for GitHubProvider {
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
         let mut repositories = Vec::new();
+        let mut seen = BTreeSet::new();
         let mut page = 1_u32;
         loop {
             let mut url = with_segments(&api, &["user", "repos"])?;
@@ -155,13 +156,81 @@ impl Provider for GitHubProvider {
             let items = json_array(&response.body, "GitHub list repositories")?;
             let count = items.len();
             for item in &items {
-                repositories.push(parse_github_repo(item, source)?);
+                let repository = parse_github_repo(item, source)?;
+                if seen.insert(repository.external_id.clone()) {
+                    repositories.push(repository);
+                }
             }
             let has_next = response.header("link").map_or(count == 100, parse_link_next);
             if !has_next || count == 0 || page >= 1000 {
                 break;
             }
             page += 1;
+        }
+
+        let mut organizations = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = with_segments(&api, &["user", "orgs"])?;
+            url.query_pairs_mut()
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let Some(response) =
+                self.http
+                    .get_optional(&url, &borrowed, actor, "GitHub list organizations", &[403, 404])?
+            else {
+                break;
+            };
+            let items = json_array(&response.body, "GitHub list organizations")?;
+            let count = items.len();
+            for item in &items {
+                if let Some(login) = optional_str(item, "login")
+                    && !organizations.contains(&login)
+                {
+                    organizations.push(login);
+                }
+            }
+            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            if !has_next || count == 0 || page >= 100 {
+                break;
+            }
+            page += 1;
+        }
+
+        for organization in organizations {
+            let mut page = 1_u32;
+            loop {
+                let mut url = with_segments(&api, &["orgs", &organization, "repos"])?;
+                url.query_pairs_mut()
+                    .append_pair("type", "all")
+                    .append_pair("per_page", "100")
+                    .append_pair("page", &page.to_string())
+                    .append_pair("sort", "updated");
+                let Some(response) = self.http.get_optional(
+                    &url,
+                    &borrowed,
+                    actor,
+                    "GitHub list organization repositories",
+                    &[403, 404],
+                )?
+                else {
+                    log::warn!("source-stove: could not list GitHub repositories for organization {organization}");
+                    break;
+                };
+                let items = json_array(&response.body, "GitHub list organization repositories")?;
+                let count = items.len();
+                for item in &items {
+                    let repository = parse_github_repo(item, source)?;
+                    if seen.insert(repository.external_id.clone()) {
+                        repositories.push(repository);
+                    }
+                }
+                let has_next = response.header("link").map_or(count == 100, parse_link_next);
+                if !has_next || count == 0 || page >= 1000 {
+                    break;
+                }
+                page += 1;
+            }
         }
         Ok(repositories)
     }
