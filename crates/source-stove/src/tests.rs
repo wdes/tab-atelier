@@ -26,7 +26,7 @@ use crate::audit::{AuditActor, AuditEntry, AuditLog};
 use crate::auth::SessionKey;
 use crate::data::{DataStore, ImapAccount, ImapFolder, RepoCounts, Repository, Source};
 use crate::events::{EmailEvent, EventAction, EventRoute, EventRouter};
-use crate::providers::{EmailHeaders, EmailSignal, ProviderCounts, ProviderRegistry};
+use crate::providers::{EmailHeaders, EmailSignal, ProviderCounts, ProviderRegistry, PullRequestItem};
 use crate::server::{AppState, build_rocket};
 use crate::users::{UserStore, validate_username};
 use crate::util::random_hex;
@@ -5965,6 +5965,32 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
         .unwrap();
     let issue_payload: Value = serde_json::from_str(&issue_request.body).unwrap();
     assert_eq!(issue_payload["labels"], json!(["enhancement"]));
+}
+
+#[test]
+fn pull_request_limit_keeps_newest_across_target_branches() {
+    let item = |number: u64, branch: &str, created_at: &str| PullRequestItem {
+        number,
+        title: format!("PR {number}"),
+        web_url: String::new(),
+        labels: Vec::new(),
+        assignees: Vec::new(),
+        assignees_known: true,
+        approvals: Vec::new(),
+        is_draft: false,
+        target_branch: branch.to_owned(),
+        created_at: created_at.to_owned(),
+        head_sha: String::new(),
+        viewed: false,
+        all_files_reviewed: false,
+    };
+    let mut pull_requests = (0..55)
+        .map(|index| item(index + 1, "QA_5_2", &format!("2026-01-01T00:{index:02}:00Z")))
+        .collect::<Vec<_>>();
+    pull_requests.push(item(100, "master", "2026-12-26T00:00:00Z"));
+    service::limit_pull_requests(&mut pull_requests);
+    assert_eq!(pull_requests.len(), 50);
+    assert!(pull_requests.iter().any(|item| item.target_branch == "master"));
 }
 
 #[test]

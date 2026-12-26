@@ -898,8 +898,7 @@ pub(crate) fn list_repository_pull_requests(
     let mut pull_requests = provider
         .list_pull_requests(&source, &repository, actor)
         .map_err(|error| (502, error.to_string()))?;
-    sort_pull_requests(&mut pull_requests);
-    pull_requests.truncate(LISTING_LIMIT);
+    limit_pull_requests(&mut pull_requests);
     {
         let mut data = state.lock_data();
         let user = data.user_mut(username);
@@ -924,6 +923,20 @@ pub(crate) fn list_repository_pull_requests(
 
 fn pull_request_review_key(repository_id: &str, number: u64, path: &str) -> String {
     format!("{repository_id}:{number}:{path}")
+}
+
+/// Keep the newest pull requests across all target branches before grouping
+/// them for display. Truncating after branch grouping would drop whole
+/// branches whose names sort last (for example `master` after `QA_*`).
+pub(crate) fn limit_pull_requests(pull_requests: &mut Vec<PullRequestItem>) {
+    pull_requests.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.number.cmp(&left.number))
+    });
+    pull_requests.truncate(LISTING_LIMIT);
+    sort_pull_requests(pull_requests);
 }
 
 /// Fetch one pull request with changed files and the user's persisted per-file
