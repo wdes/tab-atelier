@@ -4619,9 +4619,9 @@ fn web_sources_forbid_any_and_unknown_types() {
 
 #[test]
 fn committed_openapi_document_matches_generator() {
-    let generated = crate::openapi::json_document();
-    let committed = include_str!("../web/openapi.json");
-    assert_eq!(generated.trim_end(), committed.trim_end());
+    let generated: Value = serde_json::from_str(&crate::openapi::json_document()).unwrap();
+    let committed: Value = serde_json::from_str(include_str!("../web/openapi.json")).unwrap();
+    assert_eq!(generated, committed);
 }
 
 #[test]

@@ -30,6 +30,7 @@ use crate::util::now_unix;
 
 const LISTING_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 const LISTING_LIMIT: usize = 50;
+const PULL_REQUEST_LISTING_REVISION: u32 = 1;
 
 /// Build a source view from a user's stored state.
 #[must_use]
@@ -884,7 +885,10 @@ pub(crate) fn list_repository_pull_requests(
         data.user(username)
             .and_then(|user| user.listing_cache.get(repository_id))
             .and_then(|cache| cache.pull_requests.as_ref())
-            .filter(|cache| now.saturating_sub(cache.fetched_at) < LISTING_CACHE_TTL_SECS)
+            .filter(|cache| {
+                cache.revision == PULL_REQUEST_LISTING_REVISION
+                    && now.saturating_sub(cache.fetched_at) < LISTING_CACHE_TTL_SECS
+            })
             .map(|cache| cache.items.clone())
     } {
         let data = state.lock_data();
@@ -917,6 +921,7 @@ pub(crate) fn list_repository_pull_requests(
             .pull_requests = Some(CachedPullRequests {
             fetched_at: now,
             items: pull_requests.clone(),
+            revision: PULL_REQUEST_LISTING_REVISION,
         });
         data.save().map_err(|error| (500, error))?;
     }

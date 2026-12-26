@@ -374,6 +374,10 @@ pub struct CachedIssues {
 pub struct CachedPullRequests {
     pub fetched_at: u64,
     pub items: Vec<PullRequestItem>,
+    /// Cache format/selection revision. Bump when listing semantics change so
+    /// previously persisted entries are fetched again instead of served stale.
+    #[serde(default)]
+    pub revision: u32,
 }
 
 /// Per-repository issue/PR listing cache entries.
