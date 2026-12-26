@@ -307,6 +307,73 @@ function stove_split_content_lines(string $content): array
     return [explode("\n", $content), $trailing];
 }
 
+function stove_myers_ops(array $old, array $new): array
+{
+    $n = count($old);
+    $m = count($new);
+    if ($n === 0 && $m === 0) {
+        return [];
+    }
+    $max = $n + $m;
+    $offset = $max;
+    $v = array_fill(0, 2 * $max + 3, 0);
+    $v[$offset + 1] = 0;
+    $trace = [];
+    for ($d = 0; $d <= $max; $d++) {
+        $trace[] = $v;
+        for ($k = -$d; $k <= $d; $k += 2) {
+            $idx = $offset + $k;
+            if ($k === -$d || ($k !== $d && $v[$idx - 1] < $v[$idx + 1])) {
+                $x = $v[$idx + 1];
+            } else {
+                $x = $v[$idx - 1] + 1;
+            }
+            $y = $x - $k;
+            while ($x < $n && $y < $m && $old[$x] === $new[$y]) {
+                $x++;
+                $y++;
+            }
+            $v[$idx] = $x;
+            if ($x >= $n && $y >= $m) {
+                $x = $n;
+                $y = $m;
+                $ops = [];
+                for ($back = $d; $back > 0; $back--) {
+                    $previous = $trace[$back];
+                    $diff = $x - $y;
+                    $diffIdx = $offset + $diff;
+                    if ($diff === -$back || ($diff !== $back && $previous[$diffIdx - 1] < $previous[$diffIdx + 1])) {
+                        $prevK = $diff + 1;
+                    } else {
+                        $prevK = $diff - 1;
+                    }
+                    $prevX = $previous[$offset + $prevK];
+                    $prevY = $prevX - $prevK;
+                    while ($x > $prevX && $y > $prevY) {
+                        $x--;
+                        $y--;
+                        $ops[] = ['equal', $old[$x]];
+                    }
+                    if ($x === $prevX) {
+                        $y--;
+                        $ops[] = ['insert', $new[$y]];
+                    } else {
+                        $x--;
+                        $ops[] = ['delete', $old[$x]];
+                    }
+                }
+                while ($x > 0 && $y > 0) {
+                    $x--;
+                    $y--;
+                    $ops[] = ['equal', $old[$x]];
+                }
+                return array_reverse($ops);
+            }
+        }
+    }
+    return [];
+}
+
 function stove_unified_diff(string $path, string $oldContent, string $newContent): string
 {
     if ($oldContent === $newContent) {
@@ -314,46 +381,59 @@ function stove_unified_diff(string $path, string $oldContent, string $newContent
     }
     [$oldLines] = stove_split_content_lines($oldContent);
     [$newLines] = stove_split_content_lines($newContent);
-    $oldCount = count($oldLines);
-    $newCount = count($newLines);
-    $prefix = 0;
-    $min = min($oldCount, $newCount);
-    while ($prefix < $min && $oldLines[$prefix] === $newLines[$prefix]) {
-        $prefix++;
+    $ops = stove_myers_ops($oldLines, $newLines);
+    $changeIndexes = [];
+    foreach ($ops as $index => $op) {
+        if ($op[0] !== 'equal') {
+            $changeIndexes[] = $index;
+        }
     }
-    $suffix = 0;
-    $maxSuffix = min($oldCount - $prefix, $newCount - $prefix);
-    while ($suffix < $maxSuffix && $oldLines[$oldCount - 1 - $suffix] === $newLines[$newCount - 1 - $suffix]) {
-        $suffix++;
-    }
-    $oldMiddle = array_slice($oldLines, $prefix, $oldCount - $prefix - $suffix);
-    $newMiddle = array_slice($newLines, $prefix, $newCount - $prefix - $suffix);
-    if ($oldMiddle === [] && $newMiddle === []) {
+    if ($changeIndexes === []) {
         return '';
     }
-    $contextBefore = min(3, $prefix);
-    $contextAfter = min(3, $suffix);
-    $hunkStart = $prefix - $contextBefore;
-    $oldHunkCount = $contextBefore + count($oldMiddle) + $contextAfter;
-    $newHunkCount = $contextBefore + count($newMiddle) + $contextAfter;
-    $diff = 'diff --git a/' . $path . ' b/' . $path . "\n";
-    $diff .= '--- a/' . $path . "\n";
-    $diff .= '+++ b/' . $path . "\n";
-    $diff .= '@@ -' . ($oldHunkCount === 0 ? '0,0' : ($hunkStart + 1) . ',' . $oldHunkCount)
-        . ' +' . ($newHunkCount === 0 ? '0,0' : ($hunkStart + 1) . ',' . $newHunkCount) . " @@\n";
-    foreach (array_slice($oldLines, $hunkStart, $contextBefore) as $line) {
-        $diff .= ' ' . $line . "\n";
+    $oldBefore = array_fill(0, count($ops) + 1, 0);
+    $newBefore = array_fill(0, count($ops) + 1, 0);
+    for ($i = 0; $i < count($ops); $i++) {
+        $oldBefore[$i + 1] = $oldBefore[$i] + ($ops[$i][0] === 'insert' ? 0 : 1);
+        $newBefore[$i + 1] = $newBefore[$i] + ($ops[$i][0] === 'delete' ? 0 : 1);
     }
-    foreach ($oldMiddle as $line) {
-        $diff .= '-' . $line . "\n";
+    $hunks = [];
+    $change = 0;
+    while ($change < count($changeIndexes)) {
+        $first = $changeIndexes[$change];
+        $last = $first;
+        while ($change + 1 < count($changeIndexes) && $changeIndexes[$change + 1] - $last <= 7) {
+            $change++;
+            $last = $changeIndexes[$change];
+        }
+        $start = max(0, $first - 3);
+        $end = min(count($ops) - 1, $last + 3);
+        $oldCount = 0;
+        $newCount = 0;
+        $body = '';
+        for ($i = $start; $i <= $end; $i++) {
+            [$kind, $line] = $ops[$i];
+            if ($kind === 'equal') {
+                $oldCount++;
+                $newCount++;
+                $body .= ' ' . $line . "\n";
+            } elseif ($kind === 'delete') {
+                $oldCount++;
+                $body .= '-' . $line . "\n";
+            } else {
+                $newCount++;
+                $body .= '+' . $line . "\n";
+            }
+        }
+        $oldStart = $oldCount > 0 ? $oldBefore[$start] + 1 : $oldBefore[$start];
+        $newStart = $newCount > 0 ? $newBefore[$start] + 1 : $newBefore[$start];
+        $hunks[] = '@@ -' . $oldStart . ',' . $oldCount . ' +' . $newStart . ',' . $newCount . " @@\n" . $body;
+        $change++;
     }
-    foreach ($newMiddle as $line) {
-        $diff .= '+' . $line . "\n";
-    }
-    foreach (array_slice($oldLines, $oldCount - $suffix, $contextAfter) as $line) {
-        $diff .= ' ' . $line . "\n";
-    }
-    return $diff;
+    return 'diff --git a/' . $path . ' b/' . $path . "\n"
+        . '--- a/' . $path . "\n"
+        . '+++ b/' . $path . "\n"
+        . implode('', $hunks);
 }
 
 function stove_main(array $argv): int

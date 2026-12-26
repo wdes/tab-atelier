@@ -28,8 +28,13 @@ async function refreshCounts(repository: RepositoryView): Promise<void> {
   busyId.value = repository.id
   error.value = ''
   try {
-    await api.refreshRepository(repository.id)
-    await load()
+    const updated = await api.refreshRepository(repository.id)
+    if (overview.value) {
+      const index = overview.value.repositories.findIndex((item) => item.id === updated.id)
+      if (index >= 0) {
+        overview.value.repositories[index] = updated
+      }
+    }
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {

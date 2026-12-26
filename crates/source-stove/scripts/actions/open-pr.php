@@ -116,8 +116,9 @@ function stove_request(
     array $source,
     string $method,
     string $path,
-    ?array $payload = null,
-    bool $allow404 = false
+    mixed $payload = null,
+    bool $allow404 = false,
+    array $allowStatuses = []
 ): ?array {
     $url = rtrim($apiBase, '/') . $path;
     $headers = stove_provider_headers($source);
@@ -131,6 +132,9 @@ function stove_request(
         throw new RuntimeException($error);
     }
     if ($status === 404 && $allow404) {
+        return null;
+    }
+    if (in_array($status, $allowStatuses, true)) {
         return null;
     }
     if ($status < 200 || $status >= 300) {
@@ -441,32 +445,22 @@ function stove_default_branch(
     return (string) ($data['default_branch'] ?? '');
 }
 
-function stove_open_github(
+function stove_github_apply_patches(
     string $apiBase,
     array $source,
-    string $repoPath,
-    array $patches,
-    string $branch,
+    string $writeRepoPath,
+    string $readRepoPath,
     string $baseBranch,
-    string $title,
-    string $description,
+    string $branch,
+    array $patches,
     string $message
-): array {
-    $repoApi = '/repos/' . stove_seg_path($repoPath);
-    $reference = stove_request($apiBase, $source, 'GET', $repoApi . '/git/ref/heads/' . rawurlencode($baseBranch));
-    $baseSha = (string) ($reference['object']['sha'] ?? '');
-    if ($baseSha === '') {
-        throw new RuntimeException('could not resolve base branch sha for ' . $baseBranch);
-    }
-    stove_request($apiBase, $source, 'POST', $repoApi . '/git/refs', [
-        'ref' => 'refs/heads/' . $branch,
-        'sha' => $baseSha,
-    ]);
+): void {
+    $writeRepoApi = '/repos/' . stove_seg_path($writeRepoPath);
     foreach ($patches as $patch) {
         $filePath = $patch['new_path'] ?? $patch['old_path'];
-        $contentsPath = $repoApi . '/contents/' . stove_seg_path($filePath);
+        $contentsPath = $writeRepoApi . '/contents/' . stove_seg_path($filePath);
         if ($patch['new_path'] === null) {
-            [$original, $sha] = stove_fetch_json_file($apiBase, $source, $repoPath, $filePath, $baseBranch);
+            [, $sha] = stove_fetch_json_file($apiBase, $source, $readRepoPath, $filePath, $baseBranch);
             if ($sha === null) {
                 throw new RuntimeException('file to delete not found: ' . $filePath);
             }
@@ -486,7 +480,7 @@ function stove_open_github(
             ]);
             continue;
         }
-        [$original, $sha] = stove_fetch_json_file($apiBase, $source, $repoPath, $filePath, $baseBranch);
+        [$original, $sha] = stove_fetch_json_file($apiBase, $source, $readRepoPath, $filePath, $baseBranch);
         if ($original === null || $sha === null) {
             throw new RuntimeException('file to update not found: ' . $filePath);
         }
@@ -498,18 +492,191 @@ function stove_open_github(
             'branch' => $branch,
         ]);
     }
-    $pull = stove_request($apiBase, $source, 'POST', $repoApi . '/pulls', [
+}
+
+function stove_github_pull_request(
+    string $apiBase,
+    array $source,
+    string $repoPath,
+    string $head,
+    string $baseBranch,
+    string $title,
+    string $description
+): array {
+    $pull = stove_request($apiBase, $source, 'POST', '/repos/' . stove_seg_path($repoPath) . '/pulls', [
         'title' => $title,
         'body' => $description,
-        'head' => $branch,
+        'head' => $head,
         'base' => $baseBranch,
     ]);
     return [
         'url' => (string) ($pull['html_url'] ?? ''),
         'number' => isset($pull['number']) ? (int) $pull['number'] : null,
-        'branch' => $branch,
         'provider' => 'github',
     ];
+}
+
+function stove_open_github_fork(
+    string $apiBase,
+    array $source,
+    string $repoPath,
+    array $patches,
+    string $branch,
+    string $baseBranch,
+    string $baseSha,
+    string $title,
+    string $description,
+    string $message
+): array {
+    $user = stove_request($apiBase, $source, 'GET', '/user');
+    $login = (string) ($user['login'] ?? '');
+    if ($login === '') {
+        throw new RuntimeException('could not determine the authenticated GitHub login for the fork fallback');
+    }
+    $repoName = basename($repoPath);
+    $forkPath = $login . '/' . $repoName;
+    $forkApi = '/repos/' . stove_seg_path($forkPath);
+    $fork = stove_request($apiBase, $source, 'GET', $forkApi, null, true);
+    if ($fork === null) {
+        stove_request($apiBase, $source, 'POST', '/repos/' . stove_seg_path($repoPath) . '/forks', (object) []);
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            $fork = stove_request($apiBase, $source, 'GET', $forkApi, null, true);
+            if ($fork !== null) {
+                break;
+            }
+            usleep(500000);
+        }
+        if ($fork === null) {
+            throw new RuntimeException('fork ' . $forkPath . ' did not become available');
+        }
+    }
+    $forkRef = stove_request(
+        $apiBase,
+        $source,
+        'GET',
+        $forkApi . '/git/ref/heads/' . rawurlencode($baseBranch),
+        null,
+        true
+    );
+    $forkBaseSha = (string) ($forkRef['object']['sha'] ?? '');
+    if ($forkBaseSha !== $baseSha) {
+        stove_request(
+            $apiBase,
+            $source,
+            'POST',
+            $forkApi . '/merge-upstream',
+            ['branch' => $baseBranch],
+            false,
+            [409, 422]
+        );
+        $forkRef = stove_request(
+            $apiBase,
+            $source,
+            'GET',
+            $forkApi . '/git/ref/heads/' . rawurlencode($baseBranch),
+            null,
+            true
+        );
+        $forkBaseSha = (string) ($forkRef['object']['sha'] ?? '');
+        if ($forkBaseSha !== $baseSha) {
+            throw new RuntimeException(
+                'fork ' . $forkPath . ' could not be fast-forwarded to ' . $repoPath . '@' . $baseBranch
+            );
+        }
+    }
+    stove_request(
+        $apiBase,
+        $source,
+        'POST',
+        $forkApi . '/git/refs',
+        ['ref' => 'refs/heads/' . $branch, 'sha' => $forkBaseSha],
+        false,
+        [422]
+    );
+    stove_github_apply_patches(
+        $apiBase,
+        $source,
+        $forkPath,
+        $repoPath,
+        $baseBranch,
+        $branch,
+        $patches,
+        $message
+    );
+    $result = stove_github_pull_request(
+        $apiBase,
+        $source,
+        $repoPath,
+        $login . ':' . $branch,
+        $baseBranch,
+        $title,
+        $description
+    );
+    $result['branch'] = $branch;
+    return $result;
+}
+
+function stove_open_github(
+    string $apiBase,
+    array $source,
+    string $repoPath,
+    array $patches,
+    string $branch,
+    string $baseBranch,
+    string $title,
+    string $description,
+    string $message
+): array {
+    $repoApi = '/repos/' . stove_seg_path($repoPath);
+    $reference = stove_request($apiBase, $source, 'GET', $repoApi . '/git/ref/heads/' . rawurlencode($baseBranch));
+    $baseSha = (string) ($reference['object']['sha'] ?? '');
+    if ($baseSha === '') {
+        throw new RuntimeException('could not resolve base branch sha for ' . $baseBranch);
+    }
+    $created = stove_request(
+        $apiBase,
+        $source,
+        'POST',
+        $repoApi . '/git/refs',
+        ['ref' => 'refs/heads/' . $branch, 'sha' => $baseSha],
+        false,
+        [403]
+    );
+    if ($created === null) {
+        return stove_open_github_fork(
+            $apiBase,
+            $source,
+            $repoPath,
+            $patches,
+            $branch,
+            $baseBranch,
+            $baseSha,
+            $title,
+            $description,
+            $message
+        );
+    }
+    stove_github_apply_patches(
+        $apiBase,
+        $source,
+        $repoPath,
+        $repoPath,
+        $baseBranch,
+        $branch,
+        $patches,
+        $message
+    );
+    $result = stove_github_pull_request(
+        $apiBase,
+        $source,
+        $repoPath,
+        $branch,
+        $baseBranch,
+        $title,
+        $description
+    );
+    $result['branch'] = $branch;
+    return $result;
 }
 
 function stove_open_gitea(
