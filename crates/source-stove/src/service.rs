@@ -923,7 +923,8 @@ pub(crate) struct AiConnectorInput {
     pub binary: String,
     pub relay_url: String,
     pub relay_token: String,
-    pub review_prompt: String,
+    pub system_prompt: String,
+    pub allowed_tools: Vec<String>,
     pub timeout_secs: Option<u64>,
 }
 
@@ -971,10 +972,11 @@ pub(crate) fn save_ai_connector(
     if !parsed_url.username().is_empty() || parsed_url.password().is_some() {
         return Err("relay URL must not contain credentials".to_owned());
     }
-    let review_prompt = input.review_prompt.trim().to_owned();
-    if review_prompt.chars().count() > 16_384 {
-        return Err("review prompt is too long".to_owned());
+    let system_prompt = input.system_prompt.trim().to_owned();
+    if system_prompt.chars().count() > 16_384 {
+        return Err("system prompt is too long".to_owned());
     }
+    let allowed_tools = crate::data::normalize_allowed_tools(&input.allowed_tools)?;
     let timeout_secs = input.timeout_secs.unwrap_or(180);
     if !(10..=600).contains(&timeout_secs) {
         return Err("timeout must be between 10 and 600 seconds".to_owned());
@@ -1001,7 +1003,8 @@ pub(crate) fn save_ai_connector(
         binary: binary.to_owned(),
         relay_url: relay_url.to_owned(),
         relay_token,
-        review_prompt,
+        system_prompt,
+        allowed_tools,
         timeout_secs,
         updated_at: now_unix(),
     });

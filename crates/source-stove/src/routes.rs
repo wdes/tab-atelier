@@ -121,7 +121,9 @@ pub struct SaveAiConnectorRequest {
     #[serde(default)]
     relay_token: String,
     #[serde(default)]
-    review_prompt: String,
+    system_prompt: String,
+    #[serde(default)]
+    allowed_tools: Vec<String>,
     #[serde(default)]
     timeout_secs: Option<u64>,
 }
@@ -914,7 +916,8 @@ pub fn save_ai_connector(body: Json<SaveAiConnectorRequest>, user: AuthUser, sta
             binary: request.binary,
             relay_url: request.relay_url,
             relay_token: request.relay_token,
-            review_prompt: request.review_prompt,
+            system_prompt: request.system_prompt,
+            allowed_tools: request.allowed_tools,
             timeout_secs: request.timeout_secs,
         },
     ) {

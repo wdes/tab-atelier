@@ -12,6 +12,12 @@
       "AiConnectorView": {
         "description": "Public AI connector shape; never includes the relay token.",
         "properties": {
+          "allowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "binary": {
             "type": "string"
           },
@@ -30,7 +36,7 @@
           "relay_url": {
             "type": "string"
           },
-          "review_prompt": {
+          "system_prompt": {
             "type": "string"
           },
           "timeout_secs": {
@@ -45,13 +51,14 @@
           }
         },
         "required": [
+          "allowed_tools",
           "binary",
           "id",
           "kind",
           "name",
           "relay_token_set",
           "relay_url",
-          "review_prompt",
+          "system_prompt",
           "timeout_secs",
           "updated_at"
         ],
@@ -3329,11 +3336,19 @@
                         }
                       ]
                     },
+                    "ai_tool_options": {
+                      "description": "Catbus built-in tools offered as checkboxes in the AI connector form.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
+                    "ai_tool_options",
                     "timezone"
                   ],
                   "type": "object"
@@ -3386,11 +3401,19 @@
                         }
                       ]
                     },
+                    "ai_tool_options": {
+                      "description": "Catbus built-in tools offered as checkboxes in the AI connector form.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
+                    "ai_tool_options",
                     "timezone"
                   ],
                   "type": "object"
@@ -3426,11 +3449,19 @@
                         }
                       ]
                     },
+                    "ai_tool_options": {
+                      "description": "Catbus built-in tools offered as checkboxes in the AI connector form.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
+                    "ai_tool_options",
                     "timezone"
                   ],
                   "type": "object"
@@ -3453,6 +3484,13 @@
               "description": "AI connector settings",
               "schema": {
                 "properties": {
+                  "allowed_tools": {
+                    "default": [],
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "binary": {
                     "default": "",
                     "type": "string"
@@ -3473,7 +3511,7 @@
                     "default": "",
                     "type": "string"
                   },
-                  "review_prompt": {
+                  "system_prompt": {
                     "default": "",
                     "type": "string"
                   },
@@ -3510,11 +3548,19 @@
                         }
                       ]
                     },
+                    "ai_tool_options": {
+                      "description": "Catbus built-in tools offered as checkboxes in the AI connector form.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
+                    "ai_tool_options",
                     "timezone"
                   ],
                   "type": "object"

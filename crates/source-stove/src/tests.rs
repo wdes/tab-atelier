@@ -2197,6 +2197,20 @@ fn http_api_user_settings_timezone_validation_and_persistence() {
     let (status, settings) = request_json(&client, &cookie, Method::Get, "/api/settings", None);
     assert_eq!(status, Status::Ok);
     assert_eq!(settings["timezone"], "UTC");
+    assert!(
+        settings["ai_tool_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool == "Read")
+    );
+    assert!(
+        settings["ai_tool_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool == "Bash")
+    );
 
     let (status, _) = request_json(
         &client,
@@ -2232,7 +2246,8 @@ fn http_api_user_settings_timezone_validation_and_persistence() {
             "binary": "catbus-agent",
             "relay_url": "https://relay.example",
             "relay_token": "relay-secret-value",
-            "review_prompt": "Review carefully.",
+            "system_prompt": "You are a careful reviewer.",
+            "allowed_tools": ["Grep", "Read", "Grep"],
             "timeout_secs": 120
         })),
     );
@@ -2241,6 +2256,9 @@ fn http_api_user_settings_timezone_validation_and_persistence() {
     assert_eq!(saved["ai_connector"]["relay_url"], "https://relay.example");
     assert_eq!(saved["ai_connector"]["relay_token_set"], true);
     assert_eq!(saved["ai_connector"]["timeout_secs"], 120);
+    assert_eq!(saved["ai_connector"]["system_prompt"], "You are a careful reviewer.");
+    assert_eq!(saved["ai_connector"]["allowed_tools"], json!(["Read", "Grep"]));
+    assert!(saved["ai_connector"].get("review_prompt").is_none());
     assert!(!saved.to_string().contains("relay-secret-value"));
 
     let (status, kept) = request_json(
@@ -2254,13 +2272,16 @@ fn http_api_user_settings_timezone_validation_and_persistence() {
             "binary": "/usr/local/bin/catbus-agent",
             "relay_url": "https://relay.example",
             "relay_token": "",
-            "review_prompt": "",
+            "system_prompt": "",
+            "allowed_tools": ["Read"],
             "timeout_secs": 180
         })),
     );
     assert_eq!(status, Status::Ok, "{kept}");
     assert_eq!(kept["ai_connector"]["relay_token_set"], true);
     assert_eq!(kept["ai_connector"]["binary"], "/usr/local/bin/catbus-agent");
+    assert_eq!(kept["ai_connector"]["system_prompt"], "");
+    assert_eq!(kept["ai_connector"]["allowed_tools"], json!(["Read"]));
     {
         let data = state.lock_data();
         let stored = data.user("alice").unwrap().settings.ai_connector.as_ref().unwrap();
@@ -2278,7 +2299,26 @@ fn http_api_user_settings_timezone_validation_and_persistence() {
             "binary": "catbus-agent",
             "relay_url": "https://relay.example",
             "relay_token": "token",
-            "review_prompt": "",
+            "system_prompt": "",
+            "allowed_tools": [],
+            "timeout_secs": 180
+        })),
+    );
+    assert_eq!(status, Status::BadRequest);
+
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        "/api/settings/ai-connector",
+        Some(json!({
+            "name": "Bad tool",
+            "kind": "catbus",
+            "binary": "catbus-agent",
+            "relay_url": "https://relay.example",
+            "relay_token": "token",
+            "system_prompt": "",
+            "allowed_tools": ["NotATool"],
             "timeout_secs": 180
         })),
     );
@@ -3760,9 +3800,21 @@ fn catbus_review_action_runs_configured_connector_and_skips_without_one() {
 
     let dir = test_support::ScratchDir::new("catbus-review");
     let fake = dir.path().join("catbus-agent");
+    let capture_dir = dir.path().join("capture");
+    std::fs::create_dir_all(&capture_dir).unwrap();
+    let identity_capture = capture_dir.join("identity.md");
+    let tools_capture = capture_dir.join("tools.json");
+    let prompt_capture = capture_dir.join("prompt.txt");
+    let args_capture = capture_dir.join("args.txt");
     std::fs::write(
         &fake,
-        "#!/bin/sh\ncat >/dev/null\nprintf 'CHECK correctness: ok\\nVERDICT: clean\\n'\n",
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file) cp \"$2\" '{}'; shift ;;\n    --tools-config) cp \"$2\" '{}'; shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf 'CHECK correctness: ok\\nVERDICT: clean\\n'\n",
+            args_capture.display(),
+            identity_capture.display(),
+            tools_capture.display(),
+            prompt_capture.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -3786,7 +3838,8 @@ fn catbus_review_action_runs_configured_connector_and_skips_without_one() {
         binary: fake.to_string_lossy().into_owned(),
         relay_url: "https://relay.example".to_owned(),
         relay_token: "relay-secret".to_owned(),
-        review_prompt: String::new(),
+        system_prompt: "You are a careful reviewer.".to_owned(),
+        allowed_tools: vec!["Read".to_owned(), "Grep".to_owned()],
         timeout_secs: 20,
         updated_at: 1,
     });
@@ -3802,6 +3855,42 @@ fn catbus_review_action_runs_configured_connector_and_skips_without_one() {
     assert_eq!(reviewed.outbound.len(), 1);
     assert_eq!(reviewed.outbound[0].provider, "catbus");
     assert_eq!(reviewed.outbound[0].outcome, "ok");
+    let identity = std::fs::read_to_string(&identity_capture).unwrap();
+    assert!(identity.contains("AllowedTools: Read, Grep"), "{identity}");
+    assert!(identity.contains("You are a careful reviewer."), "{identity}");
+    let tools: Value = serde_json::from_str(&std::fs::read_to_string(&tools_capture).unwrap()).unwrap();
+    assert_eq!(tools, json!({"allow": ["Read", "Grep"]}));
+    let prompt = std::fs::read_to_string(&prompt_capture).unwrap();
+    assert!(prompt.contains("Work through this checklist"), "{prompt}");
+    assert!(prompt.contains("VERDICT: clean"), "{prompt}");
+    assert!(!prompt.contains("You are a careful reviewer."), "{prompt}");
+    let args = std::fs::read_to_string(&args_capture).unwrap();
+    assert!(args.lines().any(|line| line == "open"), "{args}");
+    assert!(!args.lines().any(|line| line == "plan"), "{args}");
+
+    let connector = job.ai_connector.unwrap();
+    let custom_inputs = BTreeMap::from([
+        ("diff".to_owned(), "+added".to_owned()),
+        ("review_prompt".to_owned(), "Custom review instructions.".to_owned()),
+    ]);
+    let mut custom_job = workflow_test_job("catbus-review", custom_inputs);
+    custom_job.ai_connector = Some(connector);
+    let custom_reviewed = crate::workflows::execute_workflow_job(&custom_job);
+    assert_eq!(
+        custom_reviewed.status,
+        crate::data::WorkflowTargetStatus::Success,
+        "{custom_reviewed:?}"
+    );
+    let custom_prompt = std::fs::read_to_string(&prompt_capture).unwrap();
+    assert!(
+        custom_prompt.starts_with("Custom review instructions."),
+        "{custom_prompt}"
+    );
+    assert!(custom_prompt.contains("+added"), "{custom_prompt}");
+    assert!(
+        !custom_prompt.contains("Work through this checklist"),
+        "{custom_prompt}"
+    );
 
     let approval_inputs = BTreeMap::from([
         ("title".to_owned(), "Review the diff".to_owned()),

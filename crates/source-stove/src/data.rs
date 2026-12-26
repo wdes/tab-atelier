@@ -5,7 +5,7 @@
 //! `users.json` is owned by the CLI; this module owns `data.json`, which is
 //! loaded by the server and saved atomically under a lock after each mutation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -175,7 +175,54 @@ fn default_imap_security() -> String {
     "tls".to_owned()
 }
 
-/// Stored AI connector for workflow review actions.
+/// Built-in tools offered by `catbus-agent`, in the order shown in the UI.
+///
+/// Keep in sync with `crates/catbus-agent/src/tools/mod.rs` (`builtin_specs`).
+pub const CATBUS_TOOLS: &[&str] = &[
+    "Read",
+    "FileTree",
+    "Grep",
+    "Plouf",
+    "Write",
+    "Edit",
+    "ListAgents",
+    "Delegate",
+    "Spawn",
+    "Tasks",
+    "PHPUnit",
+    "Git",
+    "SSH",
+    "Composer",
+    "AskUserQuestion",
+    "Bun",
+    "Bash",
+];
+
+/// Validate and canonicalize selected Catbus tool names.
+///
+/// # Errors
+///
+/// Returns an error naming an unknown tool.
+pub fn normalize_allowed_tools(tools: &[String]) -> Result<Vec<String>, String> {
+    let mut requested = BTreeSet::new();
+    for raw in tools {
+        let name = raw.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if !CATBUS_TOOLS.contains(&name) {
+            return Err(format!("unknown Catbus tool `{name}`"));
+        }
+        requested.insert(name.to_owned());
+    }
+    Ok(CATBUS_TOOLS
+        .iter()
+        .filter(|name| requested.contains(**name))
+        .map(|name| (*name).to_owned())
+        .collect())
+}
+
+/// Stored AI connector for workflow AI actions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AiConnector {
     pub id: String,
@@ -187,8 +234,12 @@ pub struct AiConnector {
     pub relay_url: String,
     /// Write-only relay token. Never exposed through a view.
     pub relay_token: String,
+    /// System prompt section written to the Catbus agent identity file.
     #[serde(default)]
-    pub review_prompt: String,
+    pub system_prompt: String,
+    /// Catbus tools the agent may call. Empty means no tools at all.
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
     #[serde(default = "default_ai_timeout_secs")]
     pub timeout_secs: u64,
     pub updated_at: u64,
@@ -211,7 +262,8 @@ pub struct AiConnectorView {
     pub binary: String,
     pub relay_url: String,
     pub relay_token_set: bool,
-    pub review_prompt: String,
+    pub system_prompt: String,
+    pub allowed_tools: Vec<String>,
     pub timeout_secs: u64,
     pub updated_at: u64,
 }
@@ -227,7 +279,8 @@ impl AiConnectorView {
             binary: connector.binary.clone(),
             relay_url: connector.relay_url.clone(),
             relay_token_set: !connector.relay_token.is_empty(),
-            review_prompt: connector.review_prompt.clone(),
+            system_prompt: connector.system_prompt.clone(),
+            allowed_tools: connector.allowed_tools.clone(),
             timeout_secs: connector.timeout_secs,
             updated_at: connector.updated_at,
         }
@@ -257,6 +310,8 @@ impl Default for UserSettings {
 pub struct UserSettingsView {
     pub timezone: String,
     pub ai_connector: Option<AiConnectorView>,
+    /// Catbus built-in tools offered as checkboxes in the AI connector form.
+    pub ai_tool_options: Vec<String>,
 }
 
 impl UserSettingsView {
@@ -266,6 +321,7 @@ impl UserSettingsView {
         Self {
             timezone: settings.timezone.clone(),
             ai_connector: settings.ai_connector.as_ref().map(AiConnectorView::new),
+            ai_tool_options: CATBUS_TOOLS.iter().map(|name| (*name).to_owned()).collect(),
         }
     }
 }

@@ -636,13 +636,14 @@ export interface components {
     schemas: {
         /** @description Public AI connector shape; never includes the relay token. */
         AiConnectorView: {
+            allowed_tools: string[];
             binary: string;
             id: string;
             kind: string;
             name: string;
             relay_token_set: boolean;
             relay_url: string;
-            review_prompt: string;
+            system_prompt: string;
             /** Format: uint64 */
             timeout_secs: number;
             /** Format: uint64 */
@@ -2011,6 +2012,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
+                        /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
+                        ai_tool_options: string[];
                         timezone: string;
                     };
                 };
@@ -2041,6 +2044,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
+                        /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
+                        ai_tool_options: string[];
                         timezone: string;
                     };
                 };
@@ -2058,6 +2063,8 @@ export interface operations {
             content: {
                 /** @description AI connector settings */
                 "application/json": {
+                    /** @default [] */
+                    allowed_tools?: string[];
                     /** @default  */
                     binary?: string;
                     /** @default  */
@@ -2069,7 +2076,7 @@ export interface operations {
                     /** @default  */
                     relay_url?: string;
                     /** @default  */
-                    review_prompt?: string;
+                    system_prompt?: string;
                     /**
                      * Format: uint64
                      * @default null
@@ -2087,6 +2094,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
+                        /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
+                        ai_tool_options: string[];
                         timezone: string;
                     };
                 };
@@ -2110,6 +2119,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
+                        /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
+                        ai_tool_options: string[];
                         timezone: string;
                     };
                 };

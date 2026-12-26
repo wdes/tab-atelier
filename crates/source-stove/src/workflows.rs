@@ -212,6 +212,14 @@ const APPROVAL_OUTPUTS: &[WorkflowOutputDescriptor] = &[
 
 const CATBUS_REVIEW_INPUTS: &[WorkflowInputDescriptor] = &[
     WorkflowInputDescriptor {
+        name: "review_prompt",
+        label: "Review prompt",
+        kind: "textarea",
+        required: false,
+        placeholder: "Leave blank for the built-in diff review checklist",
+        help: "Task instructions for this review action. Leave blank to use the built-in diff review checklist.",
+    },
+    WorkflowInputDescriptor {
         name: "diff",
         label: "Diff to review",
         kind: "textarea",
@@ -1846,16 +1854,23 @@ fn last_nonempty_line(text: &str) -> Option<String> {
 }
 
 fn catbus_identity(connector: &AiConnector) -> String {
-    let prompt = if connector.review_prompt.trim().is_empty() {
-        DEFAULT_CATBUS_REVIEW_PROMPT
+    let tools = connector.allowed_tools.join(", ");
+    let prompt = connector.system_prompt.trim();
+    if tools.is_empty() {
+        format!("---\nAllowedTools:\n---\n{prompt}\n")
     } else {
-        connector.review_prompt.trim()
-    };
-    format!("---\nAllowedTools:\n---\n{prompt}\n")
+        format!("---\nAllowedTools: {tools}\n---\n{prompt}\n")
+    }
 }
 
 fn catbus_prompt(inputs: &BTreeMap<String, String>) -> String {
-    let mut prompt = String::from("Review this unified diff before a pull request is opened.\n");
+    let mut prompt = inputs
+        .get("review_prompt")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or(DEFAULT_CATBUS_REVIEW_PROMPT)
+        .to_owned();
+    prompt.push_str("\n\n");
     if let Some(title) = inputs
         .get("title")
         .map(|value| value.trim())
@@ -1895,12 +1910,15 @@ fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) 
         .map_err(|error| format!("protect catbus temp dir: {error}"))?;
     let result = (|| -> Result<CatbusRun, String> {
         let identity_path = dir.join("identity.md");
-        let tools_path = dir.join("no-tools.json");
+        let tools_path = dir.join("tools.json");
         let sessions_dir = dir.join("sessions");
         fs::create_dir_all(&sessions_dir).map_err(|error| format!("create catbus session dir: {error}"))?;
         write_private_atomic(&identity_path, catbus_identity(connector).as_bytes())
             .map_err(|error| format!("write catbus identity: {error}"))?;
-        write_private_atomic(&tools_path, br#"{"allow":[]}"#)
+        let tools_config = serde_json::json!({ "allow": connector.allowed_tools });
+        let tools_bytes =
+            serde_json::to_vec(&tools_config).map_err(|error| format!("encode catbus tool policy: {error}"))?;
+        write_private_atomic(&tools_path, &tools_bytes)
             .map_err(|error| format!("write catbus tool policy: {error}"))?;
         let mut command = Command::new(&connector.binary);
         command
@@ -1916,7 +1934,7 @@ fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) 
             .arg("--tools-config")
             .arg(&tools_path)
             .arg("--gate")
-            .arg("plan")
+            .arg("open")
             .arg("--session-dir")
             .arg(&sessions_dir)
             .current_dir(&dir)

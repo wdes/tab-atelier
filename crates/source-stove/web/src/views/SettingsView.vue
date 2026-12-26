@@ -18,7 +18,9 @@ const connectorKind = ref('catbus')
 const connectorBinary = ref('catbus-agent')
 const connectorRelayUrl = ref('')
 const connectorRelayToken = ref('')
-const connectorReviewPrompt = ref('')
+const connectorSystemPrompt = ref('')
+const connectorAllowedTools = ref<string[]>([])
+const aiToolOptions = ref<string[]>([])
 const connectorTimeout = ref(180)
 const connectorConfigured = ref(false)
 const connectorTokenSet = ref(false)
@@ -61,7 +63,8 @@ function applyConnector(connector: AiConnectorView | null | undefined): void {
     connectorKind.value = 'catbus'
     connectorBinary.value = 'catbus-agent'
     connectorRelayUrl.value = ''
-    connectorReviewPrompt.value = ''
+    connectorSystemPrompt.value = ''
+    connectorAllowedTools.value = []
     connectorTimeout.value = 180
     return
   }
@@ -72,7 +75,8 @@ function applyConnector(connector: AiConnectorView | null | undefined): void {
   connectorKind.value = connector.kind
   connectorBinary.value = connector.binary
   connectorRelayUrl.value = connector.relay_url
-  connectorReviewPrompt.value = connector.review_prompt
+  connectorSystemPrompt.value = connector.system_prompt
+  connectorAllowedTools.value = [...connector.allowed_tools]
   connectorTimeout.value = connector.timeout_secs
 }
 
@@ -84,6 +88,7 @@ async function load(): Promise<void> {
     const settings = await api.settings()
     timezone.value = settings.timezone
     setTimeZone(settings.timezone)
+    aiToolOptions.value = settings.ai_tool_options
     applyConnector(settings.ai_connector)
   } catch (caught) {
     timezoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
@@ -119,7 +124,8 @@ async function saveConnector(): Promise<void> {
       binary: connectorBinary.value.trim(),
       relay_url: connectorRelayUrl.value.trim(),
       relay_token: connectorRelayToken.value,
-      review_prompt: connectorReviewPrompt.value,
+      system_prompt: connectorSystemPrompt.value,
+      allowed_tools: [...connectorAllowedTools.value],
       timeout_secs: Number(connectorTimeout.value),
     })
     applyConnector(settings.ai_connector)
@@ -215,8 +221,8 @@ onMounted(load)
             </span>
           </div>
           <p class="text-muted small mb-3">
-            The Catbus agent reviews diffs for the <code>catbus-review</code> workflow action.
-            When no connector is configured, that action is skipped with a notice.
+            The Catbus agent runs AI workflow actions, including <code>catbus-review</code>.
+            When no connector is configured, AI actions are skipped with a notice.
           </p>
 
           <FormError :message="aiError" />
@@ -289,16 +295,37 @@ onMounted(load)
                 </div>
               </div>
               <div class="col-12">
-                <label for="ai-review-prompt" class="form-label">Review prompt (optional)</label>
+                <label for="ai-system-prompt" class="form-label">System prompt</label>
                 <textarea
-                  id="ai-review-prompt"
-                  v-model="connectorReviewPrompt"
+                  id="ai-system-prompt"
+                  v-model="connectorSystemPrompt"
                   class="form-control font-monospace"
                   rows="7"
-                  placeholder="Leave blank for the built-in diff review checklist. End with VERDICT: clean or VERDICT: with findings."
+                  placeholder="Optional system prompt section for the Catbus agent identity."
                 ></textarea>
                 <div class="form-text">
-                  Used as the Catbus agent identity for review actions. Tools are disabled for the review.
+                  Replaces the Catbus agent's system prompt. Review instructions are configured on the
+                  workflow action, not on the connector.
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="form-label d-block">Allowed tools</div>
+                <div class="d-flex flex-wrap gap-3">
+                  <div v-for="tool in aiToolOptions" :key="tool" class="form-check">
+                    <input
+                      :id="`ai-tool-${tool}`"
+                      v-model="connectorAllowedTools"
+                      class="form-check-input"
+                      type="checkbox"
+                      :value="tool"
+                    />
+                    <label class="form-check-label font-monospace" :for="`ai-tool-${tool}`">
+                      {{ tool }}
+                    </label>
+                  </div>
+                </div>
+                <div class="form-text">
+                  Only checked tools are offered to the Catbus agent. Leave all unchecked to disable tools.
                 </div>
               </div>
             </div>
