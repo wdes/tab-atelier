@@ -238,7 +238,7 @@ fn provider_email_headers_extract_instance_kind_and_number() {
     let registry = ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
 
     let github = EmailHeaders::parse(
-        b"X-GitHub-Reason: pull\r\nMessage-Id: <acme/widget/pull/20738@github.com>\r\nX-GitHub-Event: pull_request\r\n",
+        b"X-GitHub-Reason: pull\r\nMessage-Id: <acme/widget/pull/20738\x40github.com>\r\nX-GitHub-Event: pull_request\r\n",
     );
     let github = registry.match_email(&github).unwrap();
     assert_eq!(github.provider, "github");
@@ -258,7 +258,7 @@ fn provider_email_headers_extract_instance_kind_and_number() {
     assert_eq!(gitea.number, Some(1522));
 
     let gitlab_issue = EmailHeaders::parse(
-        b"X-GitLab-Project: widget\r\nX-GitLab-Project-Id: 12\r\nX-GitLab-Project-Path: team/widget\r\nList-Id: team/widget <12.widget.team.git.example.test>\r\nList-Unsubscribe: <https://git.example.test/-/namespace/21/sent_notifications/token/unsubscribe>\r\nX-GitLab-Issue-ID: 252\r\nX-GitLab-Issue-IID: 11\r\nX-GitLab-Issue-State: opened\r\nX-Origin-Message-Id: <issue_252@git.example.test>\r\n",
+        b"X-GitLab-Project: widget\r\nX-GitLab-Project-Id: 12\r\nX-GitLab-Project-Path: team/widget\r\nList-Id: team/widget <12.widget.team.git.example.test>\r\nList-Unsubscribe: <https://git.example.test/-/namespace/21/sent_notifications/token/unsubscribe>\r\nX-GitLab-Issue-ID: 252\r\nX-GitLab-Issue-IID: 11\r\nX-GitLab-Issue-State: opened\r\nX-Origin-Message-Id: <issue_252\x40git.example.test>\r\n",
     );
     let gitlab_issue = registry.match_email(&gitlab_issue).unwrap();
     assert_eq!(gitlab_issue.provider, "gitlab");
@@ -268,7 +268,7 @@ fn provider_email_headers_extract_instance_kind_and_number() {
     assert_eq!(gitlab_issue.number, Some(11));
 
     let gitlab_mr = EmailHeaders::parse(
-        b"X-GitLab-Project-Path: team/widget\r\nX-GitLab-MergeRequest-ID: 1246\r\nX-GitLab-MergeRequest-IID: 366\r\nX-GitLab-MergeRequest-State: opened\r\nX-Origin-Message-Id: <digest@git.example.test>\r\nList-Id: team/widget <12.widget.team.git.example.test>\r\n",
+        b"X-GitLab-Project-Path: team/widget\r\nX-GitLab-MergeRequest-ID: 1246\r\nX-GitLab-MergeRequest-IID: 366\r\nX-GitLab-MergeRequest-State: opened\r\nX-Origin-Message-Id: <digest\x40git.example.test>\r\nList-Id: team/widget <12.widget.team.git.example.test>\r\n",
     );
     let gitlab_mr = registry.match_email(&gitlab_mr).unwrap();
     assert_eq!(gitlab_mr.provider, "gitlab");

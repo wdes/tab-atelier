@@ -612,7 +612,7 @@ mod tests {
         let html = markdown_to_sanitized_html(
             ":white_check_mark: done\n\n```diff\n@@ -1 +1 @@\n-old\n+new <tag>\n```\n\n```suggestion\nlet value = 1;\n```\n\n```patch\n--- a/file\n+++ b/file\n+added\n```\n",
         );
-        assert!(html.contains('✅'));
+        assert!(html.contains("\u{2705}"));
         assert!(html.contains("class=\"comment-diff\""));
         assert!(html.contains("class=\"delta\""));
         assert!(html.contains("class=\"delta-hunk\""));
