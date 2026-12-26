@@ -106,12 +106,13 @@ jobs:
                   # check), bzip2 (the grcov tarball) and the X11/fontconfig dev
                   # headers. Still missing, and installed here:
                   #   nodejs        the Kiosk asset tests run under node
+                  #   npm           the source-stove packaging step builds its Vite UI
                   #   pkg-config    wayland/x11/fontconfig probes at build time
                   #   libvulkan-dev libwayland-dev libxkbcommon*-dev
                   #                 winit/eframe backends
                   #   libxcb-xkb-dev
                   apt-get install -y --no-install-recommends \
-                      nodejs \
+                      nodejs npm \
                       pkg-config \
                       libvulkan-dev \
                       libwayland-dev \
@@ -248,7 +249,7 @@ jobs:
                   SOURCE_STOVE_DEB_VERSION="$(scripts/deb-version.sh --manifest crates/source-stove/Cargo.toml --revision 0ci)"
                   MAINTAINER="$(grep -m1 '^authors = ' Cargo.toml | cut -d'"' -f2)"
                   echo "building source-stove $SOURCE_STOVE_DEB_VERSION"
-                  cargo deb -p source-stove --locked --deb-version "$SOURCE_STOVE_DEB_VERSION" --maintainer "$MAINTAINER" --dbgsym --compress-debug-symbols=zlib
+                  scripts/package-source-stove.sh --locked --deb-version "$SOURCE_STOVE_DEB_VERSION" --maintainer "$MAINTAINER" --dbgsym --compress-debug-symbols=zlib
                   ls -la target/debian/
                   # The artifact this job uploads must be installable on every
                   # Debian we support, not just on this runner. The runner is

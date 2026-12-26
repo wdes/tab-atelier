@@ -53,7 +53,8 @@ expect_used = "deny"
 unsafe_code = "forbid"
 
 # One .deb per binary. Source Stove is a standalone server with its own systemd
-# unit and web UI assets, like tab-atelier-kiosk and tab-atelier-proxy.
+# unit and web UI assets, like tab-atelier-kiosk and tab-atelier-proxy. The
+# assets are generated at packaging time by scripts/package-source-stove.sh.
 [package.metadata.deb]
 name = "source-stove"
 copyright = "2026, source-stove contributors"
@@ -66,8 +67,8 @@ section = "utils"
 priority = "optional"
 # Rustls reads the system trust store when it verifies provider and IMAP TLS
 # connections, so ca-certificates is a runtime dependency. The web UI's
-# Bootstrap/CSS/JS bundle is committed under assets/ and built by Vite, so no
-# libjs-bootstrap5 package is needed.
+# Bootstrap/CSS/JS bundle is generated into assets/ by Vite at packaging time, so
+# no libjs-bootstrap5 package is needed.
 depends = "$auto, ca-certificates, adduser, init-system-helpers, phpr-cli | php-cli"
 assets = [
     ["target/release/source-stove", "/usr/bin/", "755"],

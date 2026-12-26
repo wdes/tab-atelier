@@ -51,12 +51,11 @@ providers and an IMAP mail watcher.
 export PATH="$HOME/.cargo/bin:$PATH"
 scripts/cargo.sh build -p source-stove
 
-# front end assets (already committed under assets/ after changes)
-cd crates/source-stove/web
-bun install
-bun run build
+# front end assets (generated, never committed; needed for a local run)
+scripts/source-stove-web-build.sh
 
 # regenerate OpenAPI types and the typed typed API facade
+cd crates/source-stove/web
 bun run openapi:generate
 ```
 
@@ -124,8 +123,9 @@ Built-in workflows:
   resumes the workflow; refusing marks the target `refused` and stops it.
 - **AI review with Catbus agent** (`catbus-review`, kind `ai`): sends the diff
   to the per-user AI connector configured in **Settings** (Catbus agent binary,
-  relay URL and token, review prompt, timeout). It runs `catbus-agent` headless
-  with tools disabled and returns `review`, `verdict`, `clean` and `note`
+  relay URL and token, system prompt, allowed tools, timeout). The review prompt
+  belongs to the workflow action and can be overridden per run. It runs
+  `catbus-agent` headless and returns `review`, `verdict`, `clean` and `note`
   outputs. When no connector is configured, or the diff is empty, the action is
   skipped with a clear note so user approval still works.
 - **Update GitHub Actions to latest** (`update-gh-actions`): reads

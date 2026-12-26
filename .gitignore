@@ -23,6 +23,10 @@ crates/tab-atelier-proxy/assets/vendor/bootstrap.min.css
 crates/tab-atelier-proxy/web/node_modules/
 crates/source-stove/web/node_modules/
 
+# source-stove's Vite front end is built at packaging time by
+# scripts/source-stove-web-build.sh; generated bundles never belong in the repo.
+crates/source-stove/assets/
+
 # Python bytecode. Derived from the scripts in scripts/ and regenerated on import.
 # Four of them were committed by an `git add -A` in a commit about SPDX headers, which
 # made every `python3 scripts/…` run dirty the tree — and a routine cleanup of that

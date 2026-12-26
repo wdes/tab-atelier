@@ -163,7 +163,10 @@ jobs:
               #          time; verified as a set against a real package.
               run: |
                   apt-get update
+                  # nodejs + npm build the source-stove Vite front end at
+                  # packaging time (its assets are generated, not committed).
                   apt-get install -y --no-install-recommends \
+                      nodejs npm \
                       pkg-config \
                       libvulkan-dev libwayland-dev libxkbcommon-dev \
                       libxkbcommon-x11-dev libxcb-xkb-dev \
@@ -221,7 +224,7 @@ jobs:
                   cargo deb -p tab-atelier-proxy --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   cargo deb -p tab-atelier-kiosk --locked --deb-version "${{ steps.ver.outputs.version }}" "${DBGSYM[@]}"
                   MAINTAINER="$(grep -m1 '^authors = ' Cargo.toml | cut -d'"' -f2)"
-                  cargo deb -p source-stove --locked --deb-version "${{ steps.ver.outputs.source_stove_version }}" --maintainer "$MAINTAINER" "${DBGSYM[@]}"
+                  scripts/package-source-stove.sh --locked --deb-version "${{ steps.ver.outputs.source_stove_version }}" --maintainer "$MAINTAINER" "${DBGSYM[@]}"
                   ls -la target/debian/
                   # Refuse to publish a package that needs a glibc newer than
                   # the Debian we ship to. This is the check that would have

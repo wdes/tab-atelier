@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -448,33 +447,28 @@ fn imap_connector_lists_folders_baselines_and_fetches_new_headers() {
 }
 
 #[test]
-fn committed_vite_assets_are_complete_and_served() {
-    let web_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let index = std::fs::read_to_string(web_root.join("index.html")).unwrap();
-    assert!(index.contains("/vite/"));
-    let mut referenced = 0;
-    for quote_part in index.split('"') {
-        if let Some(relative) = quote_part.strip_prefix("/vite/") {
-            referenced += 1;
-            let asset = web_root.join("vite").join(relative);
-            assert!(asset.is_file(), "missing built asset {}", asset.display());
-            let bytes = std::fs::read(&asset).unwrap();
-            assert!(!bytes.is_empty());
-            assert!(bytes.iter().all(|byte| *byte < 128), "non-ASCII asset");
-        }
-    }
-    assert!(referenced >= 2);
-
+fn web_root_assets_are_served_with_spa_fallback() {
     let dir = test_support::ScratchDir::new("assets");
+    let web_root = dir.path().join("web");
+    std::fs::create_dir_all(web_root.join("vite")).unwrap();
+    std::fs::write(
+        web_root.join("index.html"),
+        "<!doctype html><script type=\"module\" src=\"/vite/app.js\"></script>",
+    )
+    .unwrap();
+    std::fs::write(web_root.join("vite/app.js"), "console.log('ok');\n").unwrap();
     let state = Arc::new(AppState::new(dir.path().join("state"), web_root).unwrap());
     let rocket = build_rocket(state, "127.0.0.1:0".parse().unwrap());
     let client = Client::tracked(rocket).unwrap();
     let response = client.get("/").dispatch();
     assert_eq!(response.status(), Status::Ok);
     let body = response.into_string().unwrap();
-    assert!(body.contains("/vite/"));
+    assert!(body.contains("/vite/app.js"));
     let response = client.get("/sources").dispatch();
     assert_eq!(response.status(), Status::Ok);
+    let response = client.get("/vite/app.js").dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    assert!(response.into_string().unwrap().contains("console.log"));
     let response = client.get("/vite/missing.js").dispatch();
     assert_eq!(response.status(), Status::NotFound);
 }
