@@ -292,35 +292,7 @@ function fileTitle(file: PullRequestFileView): string {
           </div>
         </div>
       </div>
-      <div v-if="detail" class="d-flex flex-wrap align-items-center gap-2">
-        <div class="dropdown">
-          <button
-            id="pr-actions-toggle"
-            class="btn btn-primary dropdown-toggle"
-            type="button"
-            data-bs-toggle="dropdown"
-            aria-expanded="false"
-          >
-            <MdIcon name="actions" :size="16" class="me-1" />Actions
-          </button>
-          <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="pr-actions-toggle">
-            <li>
-              <button type="button" class="dropdown-item" @click="openReviewModal('approve')">
-                Approve
-              </button>
-            </li>
-            <li>
-              <button type="button" class="dropdown-item" @click="openReviewModal('comment')">
-                Comment
-              </button>
-            </li>
-            <li>
-              <button type="button" class="dropdown-item" @click="openReviewModal('reject')">
-                Reject
-              </button>
-            </li>
-          </ul>
-        </div>
+      <div v-if="detail" class="d-flex flex-wrap align-items-center gap-2 ms-auto">
         <a
           class="btn btn-outline-dark"
           :href="detail.web_url"
@@ -329,6 +301,13 @@ function fileTitle(file: PullRequestFileView): string {
         >
           <MdIcon name="openNew" :size="16" class="me-1" />Open on provider
         </a>
+        <button
+          type="button"
+          class="btn btn-primary"
+          @click="openReviewModal('comment')"
+        >
+          Leave a review
+        </button>
       </div>
     </div>
 
