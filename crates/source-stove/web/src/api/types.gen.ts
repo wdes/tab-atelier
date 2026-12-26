@@ -370,6 +370,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/pull-requests/{number}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch pull request image file */
+        get: operations["repositories.pullRequestImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/pull-requests/{number}/review": {
         parameters: {
             query?: never;
@@ -1911,9 +1928,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         author?: components["schemas"]["Person"] | null;
+                        base_sha: string;
                         created_at?: string | null;
                         draft: boolean;
                         files: components["schemas"]["PullRequestFileView"][];
+                        head_sha: string;
                         /** Format: uint64 */
                         number: number;
                         repository: components["schemas"]["RepositoryView"];
@@ -1929,6 +1948,42 @@ export interface operations {
                         web_url: string;
                     };
                 };
+            };
+        };
+    };
+    "repositories.pullRequestImage": {
+        parameters: {
+            query?: {
+                /** @description Repository file path */
+                path?: string;
+                /** @description Commit SHA or ref of the file version */
+                git_ref?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Raw image file bytes */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Missing or invalid credential. */
+            401: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content?: never;
             };
         };
     };

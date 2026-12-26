@@ -3581,8 +3581,8 @@ fn gitea_pull_request_detail_reads_raw_diff_without_inline_patch() {
                 "title": "Gitea PR",
                 "state": "open",
                 "user": {"login": "alice", "full_name": "Alice"},
-                "head": {"ref": "feature/gitea"},
-                "base": {"ref": "main"},
+                "head": {"ref": "feature/gitea", "sha": "gitea-head-sha"},
+                "base": {"ref": "main", "sha": "gitea-base-sha"},
                 "created_at": "2026-01-01T10:00:00Z",
                 "updated_at": "2026-01-02T10:00:00Z",
                 "html_url": "https://gitea.test/org/tool/pulls/5"
@@ -3656,6 +3656,256 @@ fn gitea_pull_request_detail_reads_raw_diff_without_inline_patch() {
     assert!(!detail.files[0].content_hash.is_empty());
     assert_eq!(detail.files[1].path, "img.png");
     assert!(detail.files[1].binary);
+    assert_eq!(detail.base_sha, "gitea-base-sha");
+    assert_eq!(detail.head_sha, "gitea-head-sha");
+}
+
+#[test]
+fn providers_fetch_repository_file_bytes_at_ref() {
+    let github = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v3/repos/acme/widget/contents/assets/logo.svg?ref=base-sha"
+        {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: "<svg>github</svg>".to_owned(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v1/repos/org/tool/raw/assets/logo.svg?ref=base-sha" {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: "gitea-bytes".to_owned(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab = MockServer::start(|request| {
+        if request.method == "GET"
+            && request.path.starts_with("/api/v4/projects/42/repository/files/")
+            && request.path.ends_with("/raw?ref=base-sha")
+        {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: "gitlab-bytes".to_owned(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let make_repo = |id: &str, provider: &str, path: &str, external_id: &str, source_id: &str| Repository {
+        id: id.to_owned(),
+        source_id: source_id.to_owned(),
+        provider: provider.to_owned(),
+        external_id: external_id.to_owned(),
+        path: path.to_owned(),
+        name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+        description: None,
+        web_url: format!("https://{provider}.test/{path}"),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+
+    let github_source = source_for("github", &github.base_url);
+    let github_repo = make_repo("repo-github", "github", "acme/widget", "101", &github_source.id);
+    let bytes = registry
+        .get("github")
+        .unwrap()
+        .fetch_file_bytes(&github_source, &github_repo, "assets/logo.svg", "base-sha", &actor)
+        .unwrap();
+    assert_eq!(bytes, b"<svg>github</svg>".to_vec());
+    let github_requests = github.requests();
+    assert_eq!(
+        github_requests[0].path,
+        "/api/v3/repos/acme/widget/contents/assets/logo.svg?ref=base-sha"
+    );
+    assert_eq!(
+        github_requests[0].headers.get("accept").map(String::as_str),
+        Some("application/vnd.github.raw+json")
+    );
+
+    let gitea_source = source_for("gitea", &gitea.base_url);
+    let gitea_repo = make_repo("repo-gitea", "gitea", "org/tool", "9", &gitea_source.id);
+    let bytes = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_file_bytes(&gitea_source, &gitea_repo, "assets/logo.svg", "base-sha", &actor)
+        .unwrap();
+    assert_eq!(bytes, b"gitea-bytes".to_vec());
+    let gitea_requests = gitea.requests();
+    assert_eq!(
+        gitea_requests[0].path,
+        "/api/v1/repos/org/tool/raw/assets/logo.svg?ref=base-sha"
+    );
+    assert_eq!(gitea_requests[0].headers.get("accept").map(String::as_str), Some("*/*"));
+
+    let gitlab_source = source_for("gitlab", &gitlab.base_url);
+    let gitlab_repo = make_repo("repo-gitlab", "gitlab", "group/project", "42", &gitlab_source.id);
+    let bytes = registry
+        .get("gitlab")
+        .unwrap()
+        .fetch_file_bytes(&gitlab_source, &gitlab_repo, "assets/logo.svg", "base-sha", &actor)
+        .unwrap();
+    assert_eq!(bytes, b"gitlab-bytes".to_vec());
+    let gitlab_requests = gitlab.requests();
+    assert_eq!(
+        gitlab_requests[0].path,
+        "/api/v4/projects/42/repository/files/assets%2Flogo.svg/raw?ref=base-sha"
+    );
+    assert_eq!(
+        gitlab_requests[0].headers.get("accept").map(String::as_str),
+        Some("*/*")
+    );
+}
+
+#[test]
+fn pull_request_image_endpoint_proxies_bytes_with_safe_headers() {
+    let mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v3/repos/acme/widget/contents/assets/logo.svg?ref=head-sha"
+        {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_owned(),
+            }
+        } else if request.method == "GET"
+            && request.path == "/api/v3/repos/acme/widget/contents/assets/icon.png?ref=head-sha"
+        {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: "PNG-BYTES".to_owned(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let (_dir, state) = test_support::test_app("pr-image");
+    let source = source_for("github", &mock.base_url);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            favorite: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+            has_issues: None,
+            has_pull_requests: None,
+        });
+        data.save().unwrap();
+    }
+    let mut users = UserStore::load(&state.users_path).unwrap();
+    users.add("alice", "password123").unwrap();
+    users.save().unwrap();
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let image_path = "/api/repositories/repo-widget/pull-requests/20/image?path=assets%2Flogo.svg&git_ref=head-sha";
+    let unauthorized = client.get(image_path).dispatch();
+    assert_eq!(unauthorized.status(), Status::Unauthorized);
+
+    let response = client
+        .post("/api/auth/login")
+        .header(ContentType::JSON)
+        .body(json!({"username": "alice", "password": "password123"}).to_string())
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    let cookie = response
+        .headers()
+        .get_one("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let response = client
+        .get(image_path)
+        .header(Header::new("cookie", cookie.clone()))
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    assert_eq!(response.headers().get_one("content-type"), Some("image/svg+xml"));
+    assert_eq!(response.headers().get_one("x-content-type-options"), Some("nosniff"));
+    assert_eq!(response.headers().get_one("cache-control"), Some("private, max-age=60"));
+    let csp = response
+        .headers()
+        .get_one("content-security-policy")
+        .unwrap_or_default();
+    assert!(csp.contains("default-src 'none'"));
+    assert!(csp.contains("sandbox"));
+    assert_eq!(
+        response.into_string().unwrap(),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
+    );
+
+    let response = client
+        .get("/api/repositories/repo-widget/pull-requests/20/image?path=assets%2Ficon.png&git_ref=head-sha")
+        .header(Header::new("cookie", cookie.clone()))
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    assert_eq!(response.headers().get_one("content-type"), Some("image/png"));
+    assert_eq!(response.into_bytes().unwrap(), b"PNG-BYTES");
+
+    let response = client
+        .get("/api/repositories/repo-widget/pull-requests/20/image?path=src%2Fa.php&git_ref=head-sha")
+        .header(Header::new("cookie", cookie.clone()))
+        .dispatch();
+    assert_eq!(response.status(), Status::BadRequest);
+
+    let response = client
+        .get("/api/repositories/repo-widget/pull-requests/20/image?path=..%2Fsecret.svg&git_ref=head-sha")
+        .header(Header::new("cookie", cookie))
+        .dispatch();
+    assert_eq!(response.status(), Status::BadRequest);
 }
 
 #[test]
@@ -3690,8 +3940,8 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
                 "state": "open",
                 "draft": false,
                 "user": {"login": "alice", "name": "Alice"},
-                "head": {"ref": "feature/widget"},
-                "base": {"ref": "main"},
+                "head": {"ref": "feature/widget", "sha": "github-head-sha"},
+                "base": {"ref": "main", "sha": "github-base-sha"},
                 "created_at": "2026-01-01T10:00:00Z",
                 "updated_at": "2026-01-02T10:00:00Z",
                 "html_url": "https://github.test/acme/widget/pull/20"
@@ -3767,6 +4017,8 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
     let detail = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert_eq!(detail.title, "Improve widget");
     assert_eq!(detail.author.as_ref().unwrap().name, "Alice");
+    assert_eq!(detail.base_sha, "github-base-sha");
+    assert_eq!(detail.head_sha, "github-head-sha");
     assert_eq!(detail.files.len(), 2);
     assert!(detail.files[0].diff.contains("+new"));
     assert!(detail.files[0].diff.contains("diff --git a/src/a.php b/src/a.php"));

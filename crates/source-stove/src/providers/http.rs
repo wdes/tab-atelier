@@ -34,6 +34,12 @@ impl HttpResponse {
     }
 }
 
+struct RawHttpResponse {
+    status: u16,
+    headers: ureq::http::HeaderMap,
+    body: Vec<u8>,
+}
+
 fn new_agent() -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -182,6 +188,33 @@ impl OutboundHttp {
             )
     }
 
+    /// Perform a GET request and return raw bytes for binary files.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider error for transport or non-2xx responses.
+    pub fn get_bytes(
+        &self,
+        url: &Url,
+        headers: &[(&str, &str)],
+        actor: &AuditActor,
+        context: &str,
+    ) -> Result<Vec<u8>, ProviderError> {
+        let raw = self.send("GET", url, headers, None, actor, context)?;
+        let route = format!("GET {}", url.path());
+        if raw.status >= 400 {
+            let body = String::from_utf8_lossy(&raw.body);
+            let message = provider_error_detail(self.provider, &body).map_or_else(
+                || format!("{context}: upstream returned HTTP {}", raw.status),
+                |detail| format!("{context}: upstream returned HTTP {}: {detail}", raw.status),
+            );
+            self.record(actor, route, Some(raw.status), "error", Some(message.clone()));
+            return Err(ProviderError(message));
+        }
+        self.record(actor, route, Some(raw.status), "ok", None);
+        Ok(raw.body)
+    }
+
     /// Perform a GET request and treat listed statuses as absent responses.
     ///
     /// # Errors
@@ -251,6 +284,55 @@ impl OutboundHttp {
         optional_statuses: &[u16],
         accepted_statuses: &[u16],
     ) -> Result<Option<HttpResponse>, ProviderError> {
+        let raw = self.send(method, url, headers, payload, actor, context)?;
+        let route = format!("{method} {}", url.path());
+        let status = raw.status;
+        let body = match String::from_utf8(raw.body) {
+            Ok(body) => body,
+            Err(error) => {
+                let message = format!("{context}: read response: {error}");
+                self.record(actor, route, Some(status), "error", Some(message.clone()));
+                return Err(ProviderError(message));
+            }
+        };
+        if optional_statuses.contains(&status) {
+            self.record(actor, route, Some(status), "ok", None);
+            return Ok(None);
+        }
+        if status >= 400 && accepted_statuses.contains(&status) {
+            self.record(actor, route, Some(status), "ok", None);
+            return Ok(Some(HttpResponse {
+                status,
+                headers: raw.headers,
+                body,
+            }));
+        }
+        if status >= 400 {
+            let message = provider_error_detail(self.provider, &body).map_or_else(
+                || format!("{context}: upstream returned HTTP {status}"),
+                |detail| format!("{context}: upstream returned HTTP {status}: {detail}"),
+            );
+            self.record(actor, route, Some(status), "error", Some(message.clone()));
+            return Err(ProviderError(message));
+        }
+        self.record(actor, route, Some(status), "ok", None);
+        Ok(Some(HttpResponse {
+            status,
+            headers: raw.headers,
+            body,
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send(
+        &self,
+        method: &str,
+        url: &Url,
+        headers: &[(&str, &str)],
+        payload: Option<&Value>,
+        actor: &AuditActor,
+        context: &str,
+    ) -> Result<RawHttpResponse, ProviderError> {
         let route = format!("{method} {}", url.path());
         let mut builder = ureq::http::Request::builder().method(method).uri(url.as_str());
         for (name, value) in headers {
@@ -288,12 +370,7 @@ impl OutboundHttp {
         };
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = match response
-            .body_mut()
-            .with_config()
-            .limit(8 * 1024 * 1024)
-            .read_to_string()
-        {
+        let body = match response.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec() {
             Ok(body) => body,
             Err(error) => {
                 let message = format!("{context}: read response: {error}");
@@ -301,24 +378,7 @@ impl OutboundHttp {
                 return Err(ProviderError(message));
             }
         };
-        if optional_statuses.contains(&status) {
-            self.record(actor, route, Some(status), "ok", None);
-            return Ok(None);
-        }
-        if status >= 400 && accepted_statuses.contains(&status) {
-            self.record(actor, route, Some(status), "ok", None);
-            return Ok(Some(HttpResponse { status, headers, body }));
-        }
-        if status >= 400 {
-            let message = provider_error_detail(self.provider, &body).map_or_else(
-                || format!("{context}: upstream returned HTTP {status}"),
-                |detail| format!("{context}: upstream returned HTTP {status}: {detail}"),
-            );
-            self.record(actor, route, Some(status), "error", Some(message.clone()));
-            return Err(ProviderError(message));
-        }
-        self.record(actor, route, Some(status), "ok", None);
-        Ok(Some(HttpResponse { status, headers, body }))
+        Ok(RawHttpResponse { status, headers, body })
     }
 }
 

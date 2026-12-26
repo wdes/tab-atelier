@@ -133,6 +133,16 @@ pub fn routes() -> Vec<Route> {
         )
         .operation_id("repositories.pullRequest")
         .ok::<PullRequestDetailView>("Pull request with changed files"),
+        Route::get(
+            "/api/repositories/{id}/pull-requests/{number}/image",
+            "Repositories",
+            "Fetch pull request image file",
+        )
+        .operation_id("repositories.pullRequestImage")
+        .query_str("path", "Repository file path")
+        .query_str("git_ref", "Commit SHA or ref of the file version")
+        .binary(200, "Raw image file bytes")
+        .unauthorized(),
         Route::put(
             "/api/repositories/{id}/pull-requests/{number}/review",
             "Repositories",

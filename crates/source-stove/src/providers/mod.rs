@@ -128,6 +128,10 @@ pub struct PullRequestDetail {
     pub updated_at: Option<String>,
     pub web_url: String,
     #[serde(default)]
+    pub base_sha: String,
+    #[serde(default)]
+    pub head_sha: String,
+    #[serde(default)]
     pub files: Vec<PullRequestFile>,
 }
 
@@ -335,6 +339,25 @@ pub trait Provider: Send + Sync {
     ) -> Result<PullRequestDetail, ProviderError> {
         Err(ProviderError(
             "this provider does not support pull request diffs".to_owned(),
+        ))
+    }
+
+    /// Fetch one repository file's raw bytes at a commit or ref.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_file_bytes(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        path: &str,
+        git_ref: &str,
+        actor: &AuditActor,
+    ) -> Result<Vec<u8>, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support reading repository files".to_owned(),
         ))
     }
 
@@ -651,6 +674,39 @@ pub(crate) fn json_array(body: &str, context: &str) -> Result<Vec<Value>, Provid
         .as_array()
         .cloned()
         .ok_or_else(|| ProviderError(format!("{context}: expected a JSON array")))
+}
+
+/// Content type for a repository file whose extension is a previewable image.
+#[must_use]
+pub(crate) fn image_content_type_for_path(path: &str) -> Option<&'static str> {
+    let (_, extension) = path.rsplit_once('.')?;
+    let extension = extension.to_ascii_lowercase();
+    match extension.as_str() {
+        "svg" => Some("image/svg+xml"),
+        "png" | "apng" => Some("image/png"),
+        "jpg" | "jpeg" | "jpe" | "jfif" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "ico" | "cur" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        "jxl" | "jpxl" => Some("image/jxl"),
+        "jpx" => Some("image/jpx"),
+        "jp2" | "j2k" | "j2c" => Some("image/jp2"),
+        "tif" | "tiff" => Some("image/tiff"),
+        "heic" => Some("image/heic"),
+        "heif" => Some("image/heif"),
+        "psd" => Some("image/vnd.adobe.photoshop"),
+        "xbm" => Some("image/x-xbitmap"),
+        "pbm" => Some("image/x-portable-bitmap"),
+        "pgm" => Some("image/x-portable-graymap"),
+        "ppm" => Some("image/x-portable-pixmap"),
+        "xpm" => Some("image/x-xpixmap"),
+        "qoi" => Some("image/qoi"),
+        "exr" => Some("image/x-exr"),
+        "tga" => Some("image/x-tga"),
+        _ => None,
+    }
 }
 
 /// Build a unified file diff and its review state hash from provider fields.

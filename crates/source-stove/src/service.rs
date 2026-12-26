@@ -17,7 +17,7 @@ use crate::data::{
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
-use crate::providers::{IssueItem, PullRequestItem, sort_issues, sort_pull_requests};
+use crate::providers::{IssueItem, PullRequestItem, image_content_type_for_path, sort_issues, sort_pull_requests};
 use crate::server::AppState;
 use crate::util::now_unix;
 
@@ -874,10 +874,69 @@ pub(crate) fn get_pull_request_detail(
         created_at: detail.created_at,
         updated_at: detail.updated_at,
         web_url: detail.web_url,
+        base_sha: detail.base_sha,
+        head_sha: detail.head_sha,
         files,
         reviewed_count,
         total_count,
     })
+}
+
+/// Fetch raw bytes for one image file at a commit or ref in a repository.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// provider failures.
+pub(crate) fn get_pull_request_image(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    path: &str,
+    git_ref: &str,
+    actor: &AuditActor,
+) -> Result<(String, Vec<u8>), (u16, String)> {
+    if number == 0 {
+        return Err((400, "pull request number must be positive".to_owned()));
+    }
+    if !valid_repository_file_path(path) {
+        return Err((400, "invalid repository file path".to_owned()));
+    }
+    if !valid_git_ref(git_ref) {
+        return Err((400, "invalid git ref".to_owned()));
+    }
+    let content_type =
+        image_content_type_for_path(path).ok_or_else(|| (400, "only image files can be previewed".to_owned()))?;
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let bytes = provider
+        .fetch_file_bytes(&source, &repository, path, git_ref, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    Ok((content_type.to_owned(), bytes))
+}
+
+fn valid_repository_file_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 4096
+        && !path.starts_with('/')
+        && !path.ends_with('/')
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+fn valid_git_ref(git_ref: &str) -> bool {
+    !git_ref.is_empty()
+        && git_ref.len() <= 256
+        && !git_ref
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
 }
 
 /// Persist or clear the reviewed flag for one pull request file.

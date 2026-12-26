@@ -1128,6 +1128,46 @@ pub async fn pull_request_review_action(
     }
 }
 
+#[get("/api/repositories/<id>/pull-requests/<number>/image?<path>&<git_ref>")]
+pub async fn pull_request_image(
+    id: &str,
+    number: u64,
+    path: &str,
+    git_ref: &str,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let path = path.to_owned();
+    let git_ref = git_ref.to_owned();
+    match blocking(move || {
+        service::get_pull_request_image(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &path,
+            &git_ref,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok((content_type, bytes))) => Reply::bytes(200, bytes.into())
+            .with_header("content-type", content_type)
+            .with_header("cache-control", "private, max-age=60".to_owned())
+            .with_header(
+                "content-security-policy",
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_owned(),
+            ),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/openapi.json")]
 pub fn openapi_document() -> (rocket::http::ContentType, String) {
     (rocket::http::ContentType::JSON, crate::openapi::json_document())
@@ -1314,6 +1354,7 @@ pub fn all() -> Vec<rocket::Route> {
         repository_pull_request_detail,
         pull_request_file_review,
         pull_request_review_action,
+        pull_request_image,
         openapi_document,
         icons,
         list_workflows,

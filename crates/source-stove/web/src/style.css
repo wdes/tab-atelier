@@ -755,6 +755,48 @@ table.table {
   text-decoration: underline;
 }
 
+.image-diff-sides {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.image-diff-side {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.image-diff-link {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.image-diff-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 36rem;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border: 1px solid var(--stove-border-strong);
+  border-radius: 0.375rem;
+  background-color: #f8f9fa;
+  background-image:
+    linear-gradient(45deg, #e2e6ea 25%, transparent 25%),
+    linear-gradient(-45deg, #e2e6ea 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e2e6ea 75%),
+    linear-gradient(-45deg, transparent 75%, #e2e6ea 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+
 .review-modal-backdrop {
   position: fixed;
   inset: 0;

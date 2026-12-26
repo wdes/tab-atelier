@@ -420,6 +420,15 @@ impl Provider for GitLabProvider {
         };
         let draft = meta.get("draft").and_then(Value::as_bool).unwrap_or(false)
             || meta.get("work_in_progress").and_then(Value::as_bool).unwrap_or(false);
+        let base_sha = meta
+            .get("diff_refs")
+            .and_then(|diff_refs| string_field(diff_refs, "base_sha"))
+            .unwrap_or_default();
+        let head_sha = meta
+            .get("diff_refs")
+            .and_then(|diff_refs| string_field(diff_refs, "head_sha"))
+            .or_else(|| string_field(&meta, "sha"))
+            .unwrap_or_default();
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
@@ -433,8 +442,30 @@ impl Provider for GitLabProvider {
             created_at: string_field(&meta, "created_at"),
             updated_at: string_field(&meta, "updated_at"),
             web_url: string_field(&meta, "web_url").unwrap_or_default(),
+            base_sha,
+            head_sha,
             files,
         })
+    }
+
+    fn fetch_file_bytes(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        path: &str,
+        git_ref: &str,
+        actor: &AuditActor,
+    ) -> Result<Vec<u8>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let mut headers = Self::headers(source);
+        headers[1] = ("Accept", "*/*".to_owned());
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut url = Self::project_api_url(&api, repository, &["repository", "files", path, "raw"])?;
+        url.query_pairs_mut().append_pair("ref", git_ref);
+        self.http.get_bytes(&url, &borrowed, actor, "GitLab repository file")
     }
 
     fn submit_pull_request_review(

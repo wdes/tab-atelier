@@ -390,6 +390,8 @@ pub struct PullRequestDetailView {
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
     pub web_url: String,
+    pub base_sha: String,
+    pub head_sha: String,
     pub files: Vec<PullRequestFileView>,
     pub reviewed_count: usize,
     pub total_count: usize,

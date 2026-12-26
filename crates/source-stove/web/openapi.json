@@ -2926,6 +2926,9 @@
                         }
                       ]
                     },
+                    "base_sha": {
+                      "type": "string"
+                    },
                     "created_at": {
                       "type": [
                         "string",
@@ -2940,6 +2943,9 @@
                         "$ref": "#/components/schemas/PullRequestFileView"
                       },
                       "type": "array"
+                    },
+                    "head_sha": {
+                      "type": "string"
                     },
                     "number": {
                       "format": "uint64",
@@ -2982,8 +2988,10 @@
                     }
                   },
                   "required": [
+                    "base_sha",
                     "draft",
                     "files",
+                    "head_sha",
                     "number",
                     "repository",
                     "reviewed_count",
@@ -3002,6 +3010,69 @@
           }
         },
         "summary": "Pull request detail",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/image": {
+      "get": {
+        "operationId": "repositories.pullRequestImage",
+        "parameters": [
+          {
+            "description": "Repository file path",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Commit SHA or ref of the file version",
+            "in": "query",
+            "name": "git_ref",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Raw image file bytes"
+          },
+          "401": {
+            "description": "Missing or invalid credential."
+          }
+        },
+        "summary": "Fetch pull request image file",
         "tags": [
           "Repositories"
         ]

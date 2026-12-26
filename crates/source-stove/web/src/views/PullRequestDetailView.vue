@@ -32,6 +32,54 @@ const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
 
+type ImageViewMode = 'preview' | 'source'
+
+interface ImageSide {
+  key: string
+  label: string
+  path: string
+  sha: string
+  url: string
+}
+
+const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
+  'svg',
+  'png',
+  'apng',
+  'jpg',
+  'jpeg',
+  'jpe',
+  'jfif',
+  'gif',
+  'webp',
+  'bmp',
+  'ico',
+  'cur',
+  'avif',
+  'jxl',
+  'jpxl',
+  'jpx',
+  'jp2',
+  'j2k',
+  'j2c',
+  'tif',
+  'tiff',
+  'heic',
+  'heif',
+  'psd',
+  'xbm',
+  'pbm',
+  'pgm',
+  'ppm',
+  'xpm',
+  'qoi',
+  'exr',
+  'tga',
+])
+
+const imageViewModes = ref<Record<string, ImageViewMode>>({})
+const imageErrors = ref<Record<string, boolean>>({})
+
 const reviewedCount = computed(
   () => detail.value?.files.filter((file) => file.reviewed).length ?? 0,
 )
@@ -44,6 +92,64 @@ const reviewSubmitDisabled = computed(
 
 function isLargeDiff(file: PullRequestFileView): boolean {
   return file.additions + file.deletions > LARGE_DIFF_LINE_THRESHOLD
+}
+
+function fileExtension(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+function isImageFile(file: PullRequestFileView): boolean {
+  return IMAGE_EXTENSIONS.has(fileExtension(file.path))
+}
+
+function isSvgFile(file: PullRequestFileView): boolean {
+  return fileExtension(file.path) === 'svg'
+}
+
+function imageMode(file: PullRequestFileView): ImageViewMode {
+  return imageViewModes.value[file.path] ?? 'preview'
+}
+
+function setImageView(file: PullRequestFileView, mode: ImageViewMode): void {
+  imageViewModes.value = { ...imageViewModes.value, [file.path]: mode }
+}
+
+function pullRequestImageUrl(path: string, gitRef: string): string {
+  const query = new URLSearchParams({ path, git_ref: gitRef })
+  return `/api/repositories/${encodeURIComponent(props.repositoryId)}/pull-requests/${props.number}/image?${query.toString()}`
+}
+
+function imageSides(file: PullRequestFileView): ImageSide[] {
+  const sides: ImageSide[] = []
+  const baseSha = detail.value?.base_sha ?? ''
+  const headSha = detail.value?.head_sha ?? ''
+  const deleted = file.status === 'deleted' || file.status === 'removed'
+  if (file.status !== 'added') {
+    const oldPath = file.old_path ?? file.path
+    sides.push({
+      key: `old:${oldPath}:${baseSha}`,
+      label: 'Before',
+      path: oldPath,
+      sha: baseSha,
+      url: baseSha === '' ? '' : pullRequestImageUrl(oldPath, baseSha),
+    })
+  }
+  if (!deleted) {
+    sides.push({
+      key: `new:${file.path}:${headSha}`,
+      label: 'After',
+      path: file.path,
+      sha: headSha,
+      url: headSha === '' ? '' : pullRequestImageUrl(file.path, headSha),
+    })
+  }
+  return sides
+}
+
+function markImageError(key: string): void {
+  imageErrors.value = { ...imageErrors.value, [key]: true }
 }
 
 function disconnectLargeDiffObserver(): void {
@@ -106,6 +212,8 @@ async function observeLargeDiffs(): Promise<void> {
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
+  imageViewModes.value = {}
+  imageErrors.value = {}
   disconnectLargeDiffObserver()
   try {
     const result = await api.repositoryPullRequest(props.repositoryId, props.number)
@@ -396,7 +504,68 @@ function fileTitle(file: PullRequestFileView): string {
             <div v-if="file.changed_since_review" class="alert alert-warning small py-2">
               This file changed since it was approved; tick the box again to approve the new diff.
             </div>
-            <p v-if="file.binary" class="text-muted small mb-0">
+            <div v-if="isImageFile(file)" class="image-diff">
+              <div v-if="isSvgFile(file)" class="d-flex align-items-center gap-2 mb-2">
+                <div class="btn-group btn-group-sm" role="group" aria-label="SVG view">
+                  <button
+                    type="button"
+                    class="btn"
+                    :class="imageMode(file) === 'preview' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="imageMode(file) === 'preview'"
+                    @click="setImageView(file, 'preview')"
+                  >
+                    Preview
+                  </button>
+                  <button
+                    type="button"
+                    class="btn"
+                    :class="imageMode(file) === 'source' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="imageMode(file) === 'source'"
+                    @click="setImageView(file, 'source')"
+                  >
+                    Source
+                  </button>
+                </div>
+              </div>
+              <div v-if="isSvgFile(file) && imageMode(file) === 'source'">
+                <p v-if="file.binary" class="text-muted small mb-0">
+                  No text source was provided for this SVG.
+                </p>
+                <DiffBlock v-else :diff="file.diff" :path="file.path" />
+              </div>
+              <div v-else class="image-diff-sides">
+                <figure v-for="side in imageSides(file)" :key="side.key" class="image-diff-side mb-0">
+                  <figcaption class="small text-muted mb-1">
+                    {{ side.label }} <code>{{ side.path }}</code>
+                  </figcaption>
+                  <p v-if="!side.sha" class="text-muted small mb-0">
+                    No commit reference is available for this side.
+                  </p>
+                  <template v-else>
+                    <a
+                      v-if="!imageErrors[side.key]"
+                      :href="side.url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="image-diff-link"
+                      :aria-label="`Open ${side.label} image`"
+                    >
+                      <img
+                        :src="side.url"
+                        :alt="`${side.label} image for ${side.path}`"
+                        class="image-diff-preview"
+                        loading="lazy"
+                        @error="markImageError(side.key)"
+                      />
+                    </a>
+                    <p v-else class="text-danger small mb-0">
+                      Could not load this image from the provider.
+                    </p>
+                  </template>
+                </figure>
+              </div>
+            </div>
+            <p v-else-if="file.binary" class="text-muted small mb-0">
               No text diff was provided for this file (binary, rename-only or too large).
             </p>
             <DiffBlock v-else :diff="file.diff" :path="file.path" />

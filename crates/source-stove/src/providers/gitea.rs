@@ -532,8 +532,38 @@ impl Provider for GiteaProvider {
             created_at: string_field(&meta, "created_at"),
             updated_at: string_field(&meta, "updated_at"),
             web_url: string_field(&meta, "html_url").unwrap_or_default(),
+            base_sha: meta
+                .get("base")
+                .and_then(|value| string_field(value, "sha"))
+                .unwrap_or_default(),
+            head_sha: meta
+                .get("head")
+                .and_then(|value| string_field(value, "sha"))
+                .unwrap_or_default(),
             files,
         })
+    }
+
+    fn fetch_file_bytes(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        path: &str,
+        git_ref: &str,
+        actor: &AuditActor,
+    ) -> Result<Vec<u8>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let mut headers = Self::headers(source);
+        headers[1] = ("Accept", "*/*".to_owned());
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut tail = vec!["raw"];
+        tail.extend(path.split('/'));
+        let mut url = Self::repo_api_url(&api, repository, &tail)?;
+        url.query_pairs_mut().append_pair("ref", git_ref);
+        self.http.get_bytes(&url, &borrowed, actor, "Gitea repository file")
     }
 
     fn submit_pull_request_review(
