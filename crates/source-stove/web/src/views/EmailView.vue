@@ -3,10 +3,16 @@
 import { onMounted, reactive, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
+import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import type { ImapAccountView } from '../types'
 
+const securityOptions = [
+  { value: 'tls', label: 'TLS' },
+  { value: 'starttls', label: 'STARTTLS' },
+  { value: 'plain', label: 'Plain (local only)' },
+]
 const accounts = ref<ImapAccountView[]>([])
 const loading = ref(true)
 const error = ref('')
@@ -217,11 +223,13 @@ onMounted(load)
           </div>
           <div class="col-md-2">
             <label for="imap-security" class="form-label">Security</label>
-            <select id="imap-security" v-model="form.security" class="form-select">
-              <option value="tls">TLS</option>
-              <option value="starttls">STARTTLS</option>
-              <option value="plain">Plain (local only)</option>
-            </select>
+            <AutocompleteSelect
+              id="imap-security"
+              v-model="form.security"
+              :options="securityOptions"
+              placeholder="TLS"
+              aria-label="IMAP security"
+            />
           </div>
           <div class="col-md-6">
             <label for="imap-username" class="form-label">Username</label>

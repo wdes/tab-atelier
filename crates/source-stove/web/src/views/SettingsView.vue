@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
+import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { formatDateTime, getTimeZone, setTimeZone } from '../datetime'
@@ -52,6 +53,9 @@ const zones = [
   'Europe/Rome',
   'Pacific/Auckland',
 ]
+
+const timezoneOptions = zones.map((zone) => ({ value: zone, label: zone }))
+const connectorKindOptions = [{ value: 'catbus', label: 'Catbus agent' }]
 
 function applyConnector(connector: AiConnectorView | null | undefined): void {
   connectorRelayToken.value = ''
@@ -178,17 +182,14 @@ onMounted(load)
           </div>
           <form @submit.prevent="saveTimezone">
             <label for="settings-timezone" class="form-label">Timezone</label>
-            <input
+            <AutocompleteSelect
               id="settings-timezone"
               v-model="timezone"
-              class="form-control"
-              list="timezone-options"
+              :options="timezoneOptions"
               placeholder="UTC"
-              required
+              aria-label="Timezone"
+              allow-custom-value
             />
-            <datalist id="timezone-options">
-              <option v-for="zone in zones" :key="zone" :value="zone"></option>
-            </datalist>
             <div class="form-text">
               Use an IANA timezone name, for example <code>Europe/Paris</code> or
               <code>America/New_York</code>. The browser timezone is never used when
@@ -238,9 +239,13 @@ onMounted(load)
               </div>
               <div class="col-md-6">
                 <label for="ai-kind" class="form-label">Connector type</label>
-                <select id="ai-kind" v-model="connectorKind" class="form-select">
-                  <option value="catbus">Catbus agent</option>
-                </select>
+                <AutocompleteSelect
+                  id="ai-kind"
+                  v-model="connectorKind"
+                  :options="connectorKindOptions"
+                  placeholder="Catbus agent"
+                  aria-label="Connector type"
+                />
               </div>
               <div class="col-md-6">
                 <label for="ai-binary" class="form-label">Catbus agent binary</label>

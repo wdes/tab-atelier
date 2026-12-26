@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { reactive, onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
+import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import type { ProjectView, RepositoryView } from '../types'
@@ -126,6 +127,15 @@ function assigned(project: ProjectView): RepositoryView[] {
   return repositories.value.filter((repository) => repository.project_id === project.id)
 }
 
+function repositoryOptions(project: ProjectView): { value: string; label: string }[] {
+  return repositories.value
+    .filter((repository) => repository.project_id !== project.id)
+    .map((repository) => ({
+      value: repository.id,
+      label: `${repository.path} (${repository.provider_name})`,
+    }))
+}
+
 onMounted(load)
 </script>
 
@@ -234,20 +244,13 @@ onMounted(load)
               </li>
             </ul>
             <form class="d-flex gap-2" @submit.prevent="assign(project)">
-              <select
+              <AutocompleteSelect
                 v-model="assignDraft[project.id]"
-                class="form-select form-select-sm"
+                :options="repositoryOptions(project)"
+                placeholder="Choose a repository..."
                 aria-label="Repository to assign"
-              >
-                <option value="">Choose a repository...</option>
-                <option
-                  v-for="repository in repositories.filter((item) => item.project_id !== project.id)"
-                  :key="repository.id"
-                  :value="repository.id"
-                >
-                  {{ repository.path }} ({{ repository.provider_name }})
-                </option>
-              </select>
+                input-class="form-control-sm"
+              />
               <button class="btn btn-sm btn-warning" type="submit" :disabled="!assignDraft[project.id]">
                 <MdIcon name="plus" :size="14" class="me-1" />Add
               </button>

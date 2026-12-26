@@ -3,6 +3,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
+import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import type { ProviderDescriptor, SourceView } from '../types'
@@ -28,6 +29,10 @@ const form = reactive({
 
 const selectedProvider = computed(
   () => providers.value.find((provider) => provider.id === form.provider) ?? null,
+)
+
+const providerOptions = computed(() =>
+  providers.value.map((provider) => ({ value: provider.id, label: provider.name })),
 )
 
 async function load(): Promise<void> {
@@ -223,17 +228,14 @@ onMounted(load)
           <FormError :message="formError" class="col-12" />
           <div class="col-md-4">
             <label for="source-provider" class="form-label">Provider</label>
-            <select
+            <AutocompleteSelect
               id="source-provider"
               v-model="form.provider"
-              class="form-select"
-              @change="applyProviderDefaults()"
-              required
-            >
-              <option v-for="provider in providers" :key="provider.id" :value="provider.id">
-                {{ provider.name }}
-              </option>
-            </select>
+              :options="providerOptions"
+              placeholder="Choose a provider"
+              aria-label="Provider"
+              @update:modelValue="applyProviderDefaults"
+            />
           </div>
           <div class="col-md-4">
             <label for="source-label" class="form-label">Label</label>
