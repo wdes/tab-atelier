@@ -4641,6 +4641,24 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
                 "updated_at": "2026-01-02T10:00:00Z",
                 "html_url": "https://github.test/acme/widget/pull/20"
             }))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls?") {
+            let head_sha = if changed_for_mock.load(Ordering::Relaxed) {
+                "github-head-sha-2"
+            } else {
+                "github-head-sha"
+            };
+            MockResponse::json(json!([{
+                "number": 20,
+                "title": "Improve widget",
+                "html_url": "https://github.test/acme/widget/pull/20",
+                "draft": false,
+                "head": {"ref": "feature/widget", "sha": head_sha},
+                "base": {"ref": "main"},
+                "created_at": "2026-01-01T10:00:00Z",
+                "assignees": []
+            }]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/reviews") {
+            MockResponse::json(json!([]))
         } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/files") {
             let hunk_text = if changed_for_mock.load(Ordering::Relaxed) {
                 "@@ -1 +1 @@\n-old\n+new changed\n"
@@ -4709,6 +4727,12 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
         data.save().unwrap();
     }
     let actor = AuditActor::user("alice");
+    let listed_before = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor)
+        .unwrap()
+        .1;
+    let item_before = listed_before.iter().find(|item| item.number == 20).unwrap();
+    assert!(!item_before.viewed);
+    assert!(!item_before.all_files_reviewed);
     let detail = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert_eq!(detail.title, "Improve widget");
     assert_eq!(detail.author.as_ref().unwrap().name, "Alice");
@@ -4722,11 +4746,23 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
     let first_hash = detail.files[0].content_hash.clone();
     let binary_hash = detail.files[1].content_hash.clone();
 
+    let listed_viewed = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor)
+        .unwrap()
+        .1;
+    let item_viewed = listed_viewed.iter().find(|item| item.number == 20).unwrap();
+    assert!(item_viewed.viewed);
+    assert!(!item_viewed.all_files_reviewed);
+
     let reviewed =
         service::set_pull_request_file_review(&state, "alice", "repo-widget", 20, "src/a.php", &first_hash, true)
             .unwrap();
     assert!(reviewed.reviewed);
     service::set_pull_request_file_review(&state, "alice", "repo-widget", 20, "img.png", &binary_hash, true).unwrap();
+    let listed_all = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor)
+        .unwrap()
+        .1;
+    let item_all = listed_all.iter().find(|item| item.number == 20).unwrap();
+    assert!(item_all.all_files_reviewed);
     let after_review = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert_eq!(after_review.reviewed_count, 2);
     assert!(after_review.files[0].reviewed);
@@ -4734,6 +4770,16 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
 
     changed.store(true, Ordering::Relaxed);
     changed_binary.store(true, Ordering::Relaxed);
+    {
+        let mut data = state.lock_data();
+        data.user_mut("alice").listing_cache.remove("repo-widget");
+    }
+    let listed_changed = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor)
+        .unwrap()
+        .1;
+    let item_changed = listed_changed.iter().find(|item| item.number == 20).unwrap();
+    assert_eq!(item_changed.head_sha, "github-head-sha-2");
+    assert!(!item_changed.all_files_reviewed);
     let after_change = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert_eq!(after_change.reviewed_count, 0);
     assert!(!after_change.files[0].reviewed);
@@ -4756,6 +4802,11 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
     let after_uncheck = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert!(!after_uncheck.files[0].reviewed);
     assert!(!after_uncheck.files[0].changed_since_review);
+    let listed_unchecked = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor)
+        .unwrap()
+        .1;
+    let item_unchecked = listed_unchecked.iter().find(|item| item.number == 20).unwrap();
+    assert!(!item_unchecked.all_files_reviewed);
 }
 
 fn request_json(client: &Client, cookie: &str, method: Method, path: &str, body: Option<Value>) -> (Status, Value) {

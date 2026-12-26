@@ -801,6 +801,12 @@ impl Provider for GitHubProvider {
                         .unwrap_or_default()
                         .to_owned(),
                     created_at: string_field(item, "created_at").unwrap_or_default(),
+                    head_sha: item
+                        .get("head")
+                        .and_then(|head| string_field(head, "sha"))
+                        .unwrap_or_default(),
+                    viewed: false,
+                    all_files_reviewed: false,
                 });
             }
             let has_next = response.header("link").map_or(count == 100, parse_link_next);

@@ -724,6 +724,10 @@ table.table {
   box-shadow: 0 0.5rem 1.4rem var(--stove-shadow);
 }
 
+.repo-card.pr-card-all-reviewed {
+  border-bottom: 3px solid var(--stove-success);
+}
+
 .repo-card .project-link {
   color: var(--stove-accent);
 }

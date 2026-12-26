@@ -509,6 +509,12 @@ impl Provider for GiteaProvider {
                         .or_else(|| string_field(item, "base_branch"))
                         .unwrap_or_default(),
                     created_at: string_field(item, "created_at").unwrap_or_default(),
+                    head_sha: item
+                        .get("head")
+                        .and_then(|head| string_field(head, "sha"))
+                        .unwrap_or_default(),
+                    viewed: false,
+                    all_files_reviewed: false,
                 });
             }
             if count < 50 || count == 0 || page >= 100 {

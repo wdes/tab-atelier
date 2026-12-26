@@ -368,6 +368,17 @@ pub struct PullRequestFileReview {
     pub updated_at: u64,
 }
 
+/// Last known file set for one pull/merge request, used to determine whether
+/// every file has been reviewed without fetching the detail again.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PullRequestReviewSnapshot {
+    #[serde(default)]
+    pub head_sha: String,
+    /// Current file content hashes keyed by path.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+}
+
 /// One pull request file with its current review state.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct PullRequestFileView {
@@ -483,6 +494,12 @@ pub struct UserData {
     /// Reviewed pull request files keyed by `repository_id:number:path`.
     #[serde(default)]
     pub pull_request_reviews: BTreeMap<String, PullRequestFileReview>,
+    /// Pull requests viewed at least once, keyed by `repository_id:number`.
+    #[serde(default)]
+    pub viewed_pull_requests: BTreeSet<String>,
+    /// Last known changed-file sets for pull requests that were opened.
+    #[serde(default)]
+    pub pull_request_review_snapshots: BTreeMap<String, PullRequestReviewSnapshot>,
     #[serde(default)]
     pub settings: UserSettings,
 }

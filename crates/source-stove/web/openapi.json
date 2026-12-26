@@ -514,6 +514,11 @@
       "PullRequestItem": {
         "description": "One open pull/merge request with labels, assignees, approvals and draft info.",
         "properties": {
+          "all_files_reviewed": {
+            "default": false,
+            "description": "Whether every file in the PR is currently approved for the user.",
+            "type": "boolean"
+          },
           "approvals": {
             "default": [],
             "items": {
@@ -534,6 +539,11 @@
           },
           "created_at": {
             "default": "",
+            "type": "string"
+          },
+          "head_sha": {
+            "default": "",
+            "description": "Head commit SHA reported by the listing endpoint, used to detect a new PR revision without refetching file details.",
             "type": "string"
           },
           "is_draft": {
@@ -558,6 +568,11 @@
           },
           "title": {
             "type": "string"
+          },
+          "viewed": {
+            "default": false,
+            "description": "Whether the user has opened this pull request at least once.",
+            "type": "boolean"
           },
           "web_url": {
             "type": "string"

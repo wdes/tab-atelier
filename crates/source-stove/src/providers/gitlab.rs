@@ -482,6 +482,13 @@ impl Provider for GitLabProvider {
                     is_draft,
                     target_branch: string_field(item, "target_branch").unwrap_or_default(),
                     created_at: string_field(item, "created_at").unwrap_or_default(),
+                    head_sha: item
+                        .get("diff_refs")
+                        .and_then(|diff_refs| string_field(diff_refs, "head_sha"))
+                        .or_else(|| string_field(item, "sha"))
+                        .unwrap_or_default(),
+                    viewed: false,
+                    all_files_reviewed: false,
                 });
             }
             let next = response

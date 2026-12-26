@@ -910,6 +910,11 @@ export interface components {
         };
         /** @description One open pull/merge request with labels, assignees, approvals and draft info. */
         PullRequestItem: {
+            /**
+             * @description Whether every file in the PR is currently approved for the user.
+             * @default false
+             */
+            all_files_reviewed: boolean;
             /** @default [] */
             approvals: components["schemas"]["Person"][];
             /** @default [] */
@@ -918,6 +923,11 @@ export interface components {
             assignees_known: boolean;
             /** @default  */
             created_at: string;
+            /**
+             * @description Head commit SHA reported by the listing endpoint, used to detect a new PR revision without refetching file details.
+             * @default
+             */
+            head_sha: string;
             /** @default false */
             is_draft: boolean;
             /** @default [] */
@@ -927,6 +937,11 @@ export interface components {
             /** @default  */
             target_branch: string;
             title: string;
+            /**
+             * @description Whether the user has opened this pull request at least once.
+             * @default false
+             */
+            viewed: boolean;
             web_url: string;
         };
         /** @description One inline review thread on a pull/merge request file. */

@@ -74,6 +74,7 @@ pub struct IssueItem {
 }
 
 /// One open pull/merge request with labels, assignees, approvals and draft info.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct PullRequestItem {
     pub number: u64,
@@ -93,6 +94,16 @@ pub struct PullRequestItem {
     pub target_branch: String,
     #[serde(default)]
     pub created_at: String,
+    /// Head commit SHA reported by the listing endpoint, used to detect a new
+    /// PR revision without refetching file details.
+    #[serde(default)]
+    pub head_sha: String,
+    /// Whether the user has opened this pull request at least once.
+    #[serde(default)]
+    pub viewed: bool,
+    /// Whether every file in the PR is currently approved for the user.
+    #[serde(default)]
+    pub all_files_reviewed: bool,
 }
 
 /// One changed file inside a pull/merge request with a reviewable unified diff.

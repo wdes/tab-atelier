@@ -461,9 +461,6 @@ onMounted(() => {
     if (update.repositoryId !== props.repositoryId || update.eventKind !== 'pull_request') {
       return
     }
-    if (update.number !== null && update.number !== props.number) {
-      return
-    }
     pendingUpdate.value = update
   })
   void load()

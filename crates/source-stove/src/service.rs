@@ -11,10 +11,10 @@ use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, ImapAccount, ImapAccountView, ImapFolder,
     ProjectView, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview, PullRequestFileView,
-    PullRequestLabelsResponse, PullRequestReviewActionResponse, PullRequestReviewResponse, RepoCounts, Repository,
-    RepositoryView, Source, SourceView, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkflowApproval,
-    WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
-    WorkflowTargetStatus,
+    PullRequestLabelsResponse, PullRequestReviewActionResponse, PullRequestReviewResponse, PullRequestReviewSnapshot,
+    RepoCounts, Repository, RepositoryView, Source, SourceView, TokenScopeInfo, UserData, UserSettings,
+    UserSettingsView, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus,
+    WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -802,7 +802,7 @@ pub(crate) fn list_repository_issues(
 /// # Errors
 ///
 /// Returns `(status, message)` for missing repositories or provider failures.
-fn pull_request_assignees_key(repository_id: &str, number: u64) -> String {
+fn pull_request_key(repository_id: &str, number: u64) -> String {
     format!("{repository_id}:{number}")
 }
 
@@ -813,7 +813,7 @@ fn apply_cached_assignees(user: &UserData, repository_id: &str, items: &mut [Pul
         }
         if let Some(cached) = user
             .pull_request_assignees
-            .get(&pull_request_assignees_key(repository_id, item.number))
+            .get(&pull_request_key(repository_id, item.number))
         {
             item.assignees.clone_from(cached);
             item.assignees_known = true;
@@ -821,8 +821,25 @@ fn apply_cached_assignees(user: &UserData, repository_id: &str, items: &mut [Pul
     }
 }
 
+fn apply_user_pull_request_state(user: &UserData, repository_id: &str, items: &mut [PullRequestItem]) {
+    apply_cached_assignees(user, repository_id, items);
+    for item in items {
+        let key = pull_request_key(repository_id, item.number);
+        item.viewed = user.viewed_pull_requests.contains(&key);
+        item.all_files_reviewed = user.pull_request_review_snapshots.get(&key).is_some_and(|snapshot| {
+            !snapshot.files.is_empty()
+                && (snapshot.head_sha.is_empty() || item.head_sha.is_empty() || snapshot.head_sha == item.head_sha)
+                && snapshot.files.iter().all(|(path, hash)| {
+                    user.pull_request_reviews
+                        .get(&pull_request_review_key(repository_id, item.number, path))
+                        .is_some_and(|review| review.hash == *hash)
+                })
+        });
+    }
+}
+
 fn cache_assignees_in_user(user: &mut UserData, repository_id: &str, number: u64, assignees: &[Person]) -> bool {
-    let key = pull_request_assignees_key(repository_id, number);
+    let key = pull_request_key(repository_id, number);
     let stored_same = user.pull_request_assignees.get(&key).map(Vec::as_slice) == Some(assignees);
     if !stored_same {
         user.pull_request_assignees.insert(key, assignees.to_vec());
@@ -870,7 +887,7 @@ pub(crate) fn list_repository_pull_requests(
     } {
         let data = state.lock_data();
         if let Some(user) = data.user(username) {
-            apply_cached_assignees(user, repository_id, &mut cached);
+            apply_user_pull_request_state(user, repository_id, &mut cached);
         }
         return Ok((view, cached));
     }
@@ -886,13 +903,11 @@ pub(crate) fn list_repository_pull_requests(
     {
         let mut data = state.lock_data();
         let user = data.user_mut(username);
-        apply_cached_assignees(user, repository_id, &mut pull_requests);
+        apply_user_pull_request_state(user, repository_id, &mut pull_requests);
         for item in &pull_requests {
             if item.assignees_known {
-                user.pull_request_assignees.insert(
-                    pull_request_assignees_key(repository_id, item.number),
-                    item.assignees.clone(),
-                );
+                user.pull_request_assignees
+                    .insert(pull_request_key(repository_id, item.number), item.assignees.clone());
             }
         }
         user.listing_cache
@@ -995,6 +1010,7 @@ fn ensure_repository_labels(
 /// # Errors
 ///
 /// Returns `(status, message)` for missing repositories, providers or storage.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn get_pull_request_detail(
     state: &AppState,
     username: &str,
@@ -1041,13 +1057,29 @@ pub(crate) fn get_pull_request_detail(
         actor,
     );
     let detail_assignees = detail.assignees.clone();
+    let snapshot = PullRequestReviewSnapshot {
+        head_sha: detail.head_sha.clone(),
+        files: detail
+            .files
+            .iter()
+            .map(|file| (file.path.clone(), file.content_hash.clone()))
+            .collect(),
+    };
+    let review_key = pull_request_key(repository_id, number);
     let mut data = state.lock_data();
     let cache_changed;
     let mut files = Vec::with_capacity(detail.files.len());
     let mut reviewed_count = 0_usize;
     {
         let user = data.user_mut(username);
-        cache_changed = cache_assignees_in_user(user, repository_id, number, &detail_assignees);
+        let mut changed = cache_assignees_in_user(user, repository_id, number, &detail_assignees);
+        let viewed_changed = user.viewed_pull_requests.insert(review_key.clone());
+        let snapshot_changed = user.pull_request_review_snapshots.get(&review_key) != Some(&snapshot);
+        if snapshot_changed {
+            user.pull_request_review_snapshots.insert(review_key, snapshot);
+        }
+        changed |= viewed_changed || snapshot_changed;
+        cache_changed = changed;
         for file in detail.files {
             let stored = user
                 .pull_request_reviews

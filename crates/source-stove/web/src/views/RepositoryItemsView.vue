@@ -373,7 +373,9 @@ function initials(person: Person): string {
               v-for="pullRequest in group.items"
               :key="pullRequest.number"
               class="card repo-card"
+              :class="{ 'pr-card-all-reviewed': pullRequest.all_files_reviewed }"
               :data-pr-number="pullRequest.number"
+              :title="pullRequest.all_files_reviewed ? 'All files approved' : undefined"
             >
               <div class="card-body">
                 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
@@ -396,6 +398,7 @@ function initials(person: Person): string {
                       <MdIcon name="openNew" :size="13" />
                     </a>
                     <span class="text-muted small ms-2">#{{ pullRequest.number }}</span>
+                    <span v-if="pullRequest.viewed" class="small text-muted ms-1">viewed</span>
                     <span v-if="pullRequest.is_draft" class="badge text-bg-secondary ms-2">
                       <MdIcon name="draft" :size="12" class="me-1" />Draft
                     </span>
