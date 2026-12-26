@@ -39,6 +39,7 @@ pub fn content_type(path: &Path) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -124,6 +125,7 @@ mod tests {
         assert!(content_type(Path::new("app.js")).starts_with("text/javascript"));
         assert!(content_type(Path::new("app.css")).starts_with("text/css"));
         assert_eq!(content_type(Path::new("data.json")), "application/json");
+        assert_eq!(content_type(Path::new("site.webmanifest")), "application/manifest+json");
         assert_eq!(content_type(Path::new("logo.png")), "image/png");
         assert_eq!(content_type(Path::new("weird.bin")), "application/octet-stream");
     }

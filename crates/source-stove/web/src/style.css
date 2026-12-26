@@ -646,6 +646,14 @@ table.table {
   margin-inline: auto;
 }
 
+.login-icon {
+  display: block;
+  width: 7rem;
+  height: 7rem;
+  margin-inline: auto;
+  image-rendering: pixelated;
+}
+
 .brand-mark {
   display: inline-flex;
   align-items: center;

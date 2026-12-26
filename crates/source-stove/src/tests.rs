@@ -457,6 +457,10 @@ fn web_root_assets_are_served_with_spa_fallback() {
     )
     .unwrap();
     std::fs::write(web_root.join("vite/app.js"), "console.log('ok');\n").unwrap();
+    std::fs::write(web_root.join("site.webmanifest"), "{}\n").unwrap();
+    std::fs::write(web_root.join("favicon.ico"), b"ico").unwrap();
+    std::fs::create_dir_all(web_root.join("icons")).unwrap();
+    std::fs::write(web_root.join("icons/source-stove-favicon.svg"), "<svg/>").unwrap();
     let state = Arc::new(AppState::new(dir.path().join("state"), web_root).unwrap());
     let rocket = build_rocket(state, "127.0.0.1:0".parse().unwrap());
     let client = Client::tracked(rocket).unwrap();
@@ -471,6 +475,18 @@ fn web_root_assets_are_served_with_spa_fallback() {
     assert!(response.into_string().unwrap().contains("console.log"));
     let response = client.get("/vite/missing.js").dispatch();
     assert_eq!(response.status(), Status::NotFound);
+    let response = client.get("/site.webmanifest").dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    assert_eq!(
+        response.headers().get_one("content-type"),
+        Some("application/manifest+json")
+    );
+    let response = client.get("/favicon.ico").dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    assert_eq!(response.headers().get_one("content-type"), Some("image/x-icon"));
+    let response = client.get("/icons/source-stove-favicon.svg").dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    assert_eq!(response.headers().get_one("content-type"), Some("image/svg+xml"));
 }
 
 fn php_available() -> bool {

@@ -3,7 +3,6 @@
 import { ref } from 'vue'
 import { api, errorMessage } from '../api'
 import FormError from '../components/FormError.vue'
-import MdIcon from '../components/MdIcon.vue'
 
 const emit = defineEmits<{ signedIn: [username: string] }>()
 
@@ -30,8 +29,14 @@ async function submit(): Promise<void> {
 <template>
   <div class="page-narrow py-5">
     <div class="text-center mb-4">
-      <span class="brand-mark mb-2"><MdIcon name="workflows" :size="18" /></span>
-      <h1 class="h3 mt-2">Source Stove</h1>
+      <img
+        src="/icons/source-stove-icon-128.svg"
+        alt="Source Stove"
+        class="login-icon mb-3"
+        width="128"
+        height="128"
+      />
+      <h1 class="h3">Source Stove</h1>
       <p class="text-muted">Sign in with the account created by the CLI.</p>
     </div>
     <div class="card repo-card">

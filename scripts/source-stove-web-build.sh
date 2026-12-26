@@ -27,6 +27,12 @@ fi
 cd "$repo_root" || exit 2
 
 index="$assets_dir/index.html"
+for required in favicon.ico site.webmanifest icons/source-stove-favicon.svg icons/source-stove-icon-128.svg icons/apple-touch-icon.png icons/android-chrome-192x192.png icons/android-chrome-512x512.png; do
+    if [ ! -s "$assets_dir/$required" ]; then
+        echo "source-stove-web-build: missing built asset $assets_dir/$required" >&2
+        exit 1
+    fi
+done
 if [ ! -f "$index" ] || ! grep -q '/vite/' "$index"; then
     echo "source-stove-web-build: $index did not reference built /vite/ assets" >&2
     exit 1
