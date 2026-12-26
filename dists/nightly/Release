@@ -1,0 +1,24 @@
+Architectures: amd64
+Codename: nightly
+Components: main
+Date: Sat, 26 Dec 2026 20:25:29 +0000
+Description: tab-atelier nightly channel
+Label: tab-atelier
+Origin: tab-atelier
+Suite: nightly
+MD5Sum:
+ 3069b13b882a8283ebbe5e5eda601693              189 Release
+ 9b96ebd97ffc193660f13a12a828c2f2            73211 main/binary-amd64/Packages
+ d896d2e8c89002edf3a1b0b8cd98ecb1            15615 main/binary-amd64/Packages.gz
+SHA1:
+ 74121f3cb487d251b77d9c70afc56721d9a32a4c              189 Release
+ 78775b89d687ece7cbf7f9935c3561259e0cc575            73211 main/binary-amd64/Packages
+ c2d9d145f721a55c79642328ea9a0562b3b634f9            15615 main/binary-amd64/Packages.gz
+SHA256:
+ 2f75a09e092fdf1b4173cfc7c802675a0631c35df5f4e30b0fecfc3ef71231b8              189 Release
+ 82c631dbc7ad101bea3abf1d6c7810a1bb317a1dde1057a0a8d03357a5d065ba            73211 main/binary-amd64/Packages
+ 2ee14eda09e62f02f7a01b11e0f58e7977d4cfba8681ca6862dca467eec0b0fa            15615 main/binary-amd64/Packages.gz
+SHA512:
+ 72ceff95b266eb4035c3b92a3e10c052356e49d6135e5dae71eda7144bf55c587fd0ee46ddd644ecb187e9ed1c63d5aa6f4983f9d15909878482474dde9fa90a              189 Release
+ a41dd489edcd633c8b4f97004dbaf06a6ec51621a582843a7d90d8c54131bbf38ba2028ddb387e8f037192e4c0174264c4ea6b813415c4c02186d33b379817f1            73211 main/binary-amd64/Packages
+ 805742d0bc98f20e34da6a4093168e3627117855d3e7d473372079d5dbd828b0912b841dfe7936843bc43c978be54a0743d14458a1f38e4bd59bcfb69d67ea4e            15615 main/binary-amd64/Packages.gz

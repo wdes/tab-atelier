@@ -1,0 +1,62 @@
+<!DOCTYPE html><meta charset=utf-8><title>tab-atelier Arch repo</title>
+<style>body{font-family:system-ui;max-width:48em;margin:3em auto;padding:0 1em}
+code{background:#f4f4f4;padding:.1em .3em;border-radius:3px}
+pre{background:#f4f4f4;padding:.6em .8em;border-radius:4px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.note{background:#fff8d6;border-left:3px solid #d9a900;padding:.6em .9em;margin:1em 0;font-size:.95em}</style>
+<h1>tab-atelier Arch Linux repo</h1>
+<p>A signed-optional pacman repository (rolling; newest build wins). Add it to <code>/etc/pacman.conf</code>:</p>
+<pre>[tab-atelier]
+SigLevel = Optional TrustAll
+Server = https://deb.tab-atelier.wdes.eu/arch</pre>
+<p>Then install (the two packages conflict — pick one):</p>
+<pre>sudo pacman -Sy tab-atelier            # desktop GUI
+sudo pacman -Sy tab-atelier-headless   # display-less daemon</pre>
+<div class="note">Prefer building from source? The AUR-style <code>PKGBUILD</code> lives in <a href="https://github.com/wdes/tab-atelier/tree/main/packaging/arch">packaging/arch/</a>.</div>
+<h2>Packages</h2><ul>
+<li><a href="tab-atelier-headless-0.7.0.r1441.gfa0d14a-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1441.gfa0d14a-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-0.7.0.r1441.gfa0d14a-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1441.gfa0d14a-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="catbus-agent-0.7.0.r1441.gfa0d14a-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1441.gfa0d14a-1-x86_64.pkg.tar.zst</a> &mdash; 3.9M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1432.g7efc699-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1432.g7efc699-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1380.gb687dd3-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1380.gb687dd3-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1377.g7b4da75-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1377.g7b4da75-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1376.g59ac81b-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1376.g59ac81b-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1375.g8e00162-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1375.g8e00162-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1374.g88c6c60-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1374.g88c6c60-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1373.g8e830da-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1373.g8e830da-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1372.ga2f1bc0-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1372.ga2f1bc0-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-headless-0.7.0.r1371.gb3233df-1-x86_64.pkg.tar.zst">tab-atelier-headless-0.7.0.r1371.gb3233df-1-x86_64.pkg.tar.zst</a> &mdash; 12M</li>
+<li><a href="tab-atelier-0.7.0.r1432.g7efc699-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1432.g7efc699-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1380.gb687dd3-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1380.gb687dd3-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1377.g7b4da75-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1377.g7b4da75-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1376.g59ac81b-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1376.g59ac81b-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1375.g8e00162-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1375.g8e00162-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1374.g88c6c60-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1374.g88c6c60-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1373.g8e830da-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1373.g8e830da-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1372.ga2f1bc0-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1372.ga2f1bc0-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="tab-atelier-0.7.0.r1371.gb3233df-1-x86_64.pkg.tar.zst">tab-atelier-0.7.0.r1371.gb3233df-1-x86_64.pkg.tar.zst</a> &mdash; 18M</li>
+<li><a href="catbus-agent-0.7.0.r1432.g7efc699-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1432.g7efc699-1-x86_64.pkg.tar.zst</a> &mdash; 3.9M</li>
+<li><a href="catbus-agent-0.7.0.r1380.gb687dd3-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1380.gb687dd3-1-x86_64.pkg.tar.zst</a> &mdash; 3.9M</li>
+<li><a href="catbus-agent-0.7.0.r1377.g7b4da75-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1377.g7b4da75-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1376.g59ac81b-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1376.g59ac81b-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1375.g8e00162-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1375.g8e00162-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1374.g88c6c60-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1374.g88c6c60-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1373.g8e830da-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1373.g8e830da-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1372.ga2f1bc0-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1372.ga2f1bc0-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1371.gb3233df-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1371.gb3233df-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1370.g8f458ce-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1370.g8f458ce-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1369.gdd5594a-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1369.gdd5594a-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1368.gf06cd0b-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1368.gf06cd0b-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1367.g46f4981-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1367.g46f4981-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1366.g4a421a5-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1366.g4a421a5-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1365.gefd7df1-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1365.gefd7df1-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1364.g68d732a-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1364.g68d732a-1-x86_64.pkg.tar.zst</a> &mdash; 3.9M</li>
+<li><a href="catbus-agent-0.7.0.r1362.gfe288ff-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1362.gfe288ff-1-x86_64.pkg.tar.zst</a> &mdash; 3.9M</li>
+<li><a href="catbus-agent-0.7.0.r1361.g1bb2c8f-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1361.g1bb2c8f-1-x86_64.pkg.tar.zst</a> &mdash; 3.9M</li>
+<li><a href="catbus-agent-0.7.0.r1357.g68a19b6-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1357.g68a19b6-1-x86_64.pkg.tar.zst</a> &mdash; 3.9M</li>
+<li><a href="catbus-agent-0.7.0.r1351.g99c5ca4-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1351.g99c5ca4-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1349.g4f93ed3-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1349.g4f93ed3-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1348.g476f0a7-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1348.g476f0a7-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1347.g51c7c8d-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1347.g51c7c8d-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+<li><a href="catbus-agent-0.7.0.r1346.g99facf6-1-x86_64.pkg.tar.zst">catbus-agent-0.7.0.r1346.g99facf6-1-x86_64.pkg.tar.zst</a> &mdash; 4.0M</li>
+</ul>
+<p><a href="../">&larr; back to the apt repo</a></p>
