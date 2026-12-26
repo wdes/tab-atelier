@@ -62,6 +62,24 @@ function languageFor(path: string): string {
   return languages[extension] ?? 'plaintext'
 }
 
+function maxLineDigits(diff: string): number {
+  let digits = 2
+  const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm
+  for (const match of diff.matchAll(hunkHeader)) {
+    const oldStart = Number(match[1] ?? 0)
+    const oldCount = match[2] !== undefined ? Number(match[2]) : 1
+    const newStart = Number(match[3] ?? 0)
+    const newCount = match[4] !== undefined ? Number(match[4]) : 1
+    const end = Math.max(oldStart + oldCount - 1, newStart + newCount - 1)
+    digits = Math.max(digits, String(Math.max(0, end)).length)
+  }
+  return digits
+}
+
+const gutterStyle = computed(() => ({
+  '--stove-diff-digits': String(maxLineDigits(props.diff)),
+}))
+
 const prepared = computed(() => {
   try {
     const fallback = props.path?.split('/').pop() ?? 'file'
@@ -79,7 +97,7 @@ const prepared = computed(() => {
 </script>
 
 <template>
-  <div class="workflow-diff">
+  <div class="workflow-diff" :style="gutterStyle">
     <DiffView
       v-if="prepared"
       :data="prepared"

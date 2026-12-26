@@ -710,7 +710,7 @@ table.table {
 
 /* Unified diff line-number gutter: full-width background, readable two-column numbers. */
 .diff-tailwindcss-wrapper .unified-diff-table-num-col {
-  width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
+  width: calc(var(--stove-diff-digits, 4) * 2ch + 32px) !important;
   background-color: var(--diff-plain-lineNumber--);
 }
 
@@ -720,9 +720,9 @@ table.table {
 
 .diff-tailwindcss-wrapper .unified-diff-table .diff-line-num,
 .diff-tailwindcss-wrapper .unified-diff-table .diff-line-hunk-action {
-  width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
-  min-width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
-  max-width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
+  width: calc(var(--stove-diff-digits, 4) * 2ch + 32px) !important;
+  min-width: calc(var(--stove-diff-digits, 4) * 2ch + 32px) !important;
+  max-width: calc(var(--stove-diff-digits, 4) * 2ch + 32px) !important;
   padding-left: 8px !important;
   padding-right: 8px !important;
   box-shadow: inset -1px 0 0 var(--diff-border--);
