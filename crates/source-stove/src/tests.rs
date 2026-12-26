@@ -257,6 +257,16 @@ fn provider_email_headers_extract_instance_kind_and_number() {
     assert_eq!(gitea.kind, Some(crate::providers::EmailEventKind::PullRequest));
     assert_eq!(gitea.number, Some(1522));
 
+    let gitea_comment = EmailHeaders::parse(
+        b"X-Gitea-Repository-Path: acme/widget\r\nX-Gitea-Repository-Link: https://git.example.test/acme/widget\r\nX-Gitea-Issue-ID: 1521\r\nX-Gitea-Issue-Link: https://git.example.test/acme/widget/pulls/1521\r\nX-Gitea-Reason: pull\r\nMessage-ID: <acme/widget/pulls/1521/comment/16198\x40git.example.test>\r\nList-ID: acme/widget <widget.acme.git.example.test>\r\n",
+    );
+    let gitea_comment = registry.match_email(&gitea_comment).unwrap();
+    assert_eq!(gitea_comment.provider, "gitea");
+    assert_eq!(gitea_comment.repo_path, "acme/widget");
+    assert_eq!(gitea_comment.instance, "git.example.test");
+    assert_eq!(gitea_comment.kind, Some(crate::providers::EmailEventKind::PullRequest));
+    assert_eq!(gitea_comment.number, Some(1521));
+
     let gitlab_issue = EmailHeaders::parse(
         b"X-GitLab-Project: widget\r\nX-GitLab-Project-Id: 12\r\nX-GitLab-Project-Path: team/widget\r\nList-Id: team/widget <12.widget.team.git.example.test>\r\nList-Unsubscribe: <https://git.example.test/-/namespace/21/sent_notifications/token/unsubscribe>\r\nX-GitLab-Issue-ID: 252\r\nX-GitLab-Issue-IID: 11\r\nX-GitLab-Issue-State: opened\r\nX-Origin-Message-Id: <issue_252\x40git.example.test>\r\n",
     );

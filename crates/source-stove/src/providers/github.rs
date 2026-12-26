@@ -1087,9 +1087,16 @@ impl Provider for GitHubProvider {
     }
 
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
+        let has_github_header = headers.iter().any(|(name, _)| name.starts_with("x-github-"));
+        if headers
+            .iter()
+            .any(|(name, _)| name.starts_with("x-gitea-") || name.starts_with("x-gitlab-"))
+            && !has_github_header
+        {
+            return None;
+        }
         let message_id = headers.get("message-id");
         let message_parts = message_id.and_then(parse_github_message_id);
-        let has_github_header = headers.iter().any(|(name, _)| name.starts_with("x-github-"));
         let has_github_message = message_parts.as_ref().is_some_and(|parts| parts.kind.is_some());
         let has_github_list = headers
             .get("list-id")
@@ -1158,7 +1165,7 @@ fn parse_github_message_id(value: &str) -> Option<GitHubMessageParts> {
     let mut number = None;
     for index in 2..segments.len() {
         let token = segments[index].to_ascii_lowercase();
-        if token == "pull" || token == "pulls" {
+        if token == "pull" {
             kind = Some(EmailEventKind::PullRequest);
             number = segments.get(index + 1).and_then(|value| value.parse::<u64>().ok());
             break;
