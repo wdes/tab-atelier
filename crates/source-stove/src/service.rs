@@ -2172,7 +2172,22 @@ pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers
     let mut remove_resume = None;
     {
         let run = &mut user.workflow_runs[run_index];
-        run.progress.remove(&job.repository.id);
+        if let Some(progress) = run.progress.get_mut(&job.repository.id) {
+            progress.percent = 100;
+            "finished".clone_into(&mut progress.step);
+            progress.updated_at = now;
+        } else {
+            run.progress.insert(
+                job.repository.id.clone(),
+                WorkflowRunProgress {
+                    message: result.summary.clone(),
+                    step: "finished".to_owned(),
+                    percent: 100,
+                    updated_at: now,
+                    lines: Vec::new(),
+                },
+            );
+        }
         if result.status == WorkflowTargetStatus::Waiting {
             let (Some(pending), Some(resume)) = (result.approval.clone(), result.resume.clone()) else {
                 log::error!("source-stove: waiting workflow result missing approval state");
@@ -2290,15 +2305,23 @@ pub(crate) fn handle_job_progress(state: &AppState, update: crate::workers::JobP
     let Some(run) = user.workflow_runs.iter_mut().find(|run| run.id == update.job.run_id) else {
         return;
     };
-    run.progress.insert(
-        update.job.repository.id,
-        WorkflowRunProgress {
-            message: update.progress.message,
-            step: update.progress.step,
-            percent: update.progress.percent.min(100),
-            updated_at: now_unix(),
-        },
-    );
+    let at = now_unix();
+    let entry = run.progress.entry(update.job.repository.id).or_default();
+    if !update.progress.message.trim().is_empty() {
+        entry.lines.push(crate::data::WorkflowLogLine {
+            at,
+            kind: update.progress.step.clone(),
+            message: update.progress.message.clone(),
+        });
+        if entry.lines.len() > 400 {
+            let excess = entry.lines.len() - 400;
+            entry.lines.drain(0..excess);
+        }
+        entry.message = update.progress.message;
+    }
+    entry.step = update.progress.step;
+    entry.percent = update.progress.percent.min(100);
+    entry.updated_at = at;
     if let Err(error) = data.save() {
         log::warn!("source-stove: save workflow progress: {error}");
     }
@@ -2590,14 +2613,32 @@ pub(crate) fn start_pull_request_internal_review(
     inputs.insert("title".to_owned(), detail.title);
     inputs.insert("description".to_owned(), detail.description);
     inputs.insert("diff".to_owned(), diff);
-    start_workflow_run(
+    let mut run = start_workflow_run(
         state,
         username,
         "internal-pr-review",
         &[repository_id.to_owned()],
         &inputs,
     )
-    .map_err(|error| (400, error))
+    .map_err(|error| (400, error))?;
+    // The worker already received the full job payload. Keep only small
+    // identifying fields on the persisted run so live progress saves stay light.
+    run.inputs.remove("diff");
+    run.inputs.remove("description");
+    run.inputs.remove("review_prompt");
+    {
+        let mut data = state.lock_data();
+        if let Some(stored) = data
+            .user_mut(username)
+            .workflow_runs
+            .iter_mut()
+            .find(|stored| stored.id == run.id)
+        {
+            stored.inputs.clone_from(&run.inputs);
+        }
+        let _ = data.save();
+    }
+    Ok(run)
 }
 
 /// List internal reviews for one pull request, newest first.

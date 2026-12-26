@@ -414,6 +414,7 @@ async function loadInternalReviews(): Promise<void> {
   try {
     const response = await api.pullRequestInternalReviews(props.repositoryId, props.number)
     internalReviews.value = response.reviews
+    scrollInternalReviewLogs()
   } catch {
     // Keep the last known reviews when polling fails transiently.
   }
@@ -456,6 +457,46 @@ function internalReviewElapsed(review: InternalReviewView): string {
     return `${seconds}s`
   }
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+}
+
+const INTERNAL_LOG_TAGS: Record<string, string> = {
+  request: 'REQ',
+  response: 'HTTP',
+  sse: 'SSE',
+  tool: 'TOOL',
+  tool_result: 'TOOL',
+  retry: 'RETRY',
+  answer: 'DONE',
+  error: 'ERR',
+  heartbeat: '..',
+  log: 'LOG',
+  preparing: 'RUN',
+  reviewing: 'RUN',
+  coverage: 'RUN',
+  finishing: 'RUN',
+  finished: 'DONE',
+}
+
+function internalReviewLog(review: InternalReviewView): string {
+  const lines = review.progress?.lines ?? []
+  if (lines.length > 0) {
+    return lines
+      .map((line) => {
+        const time = new Date(line.at * 1000).toLocaleTimeString('en-GB', { hour12: false })
+        const tag = INTERNAL_LOG_TAGS[line.kind] ?? line.kind.toUpperCase()
+        return `${time} [${tag}] ${line.message}`
+      })
+      .join('\n')
+  }
+  return review.progress?.message ?? ''
+}
+
+function scrollInternalReviewLogs(): void {
+  void nextTick(() => {
+    document.querySelectorAll<HTMLTextAreaElement>('.internal-review-log').forEach((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+  })
 }
 
 function internalReviewStatusClass(status: string): string {
@@ -964,19 +1005,27 @@ function reviewStateClass(state: string | null | undefined): string {
                 </span>
               </div>
               <div v-if="review.status === 'running' || review.status === 'waiting'">
-                <div class="progress mb-1" style="height: 0.45rem" role="progressbar">
-                  <div
-                    class="progress-bar progress-bar-striped progress-bar-animated"
-                    :style="{ width: `${review.progress?.percent ?? 3}%` }"
-                  ></div>
-                </div>
-                <div class="d-flex align-items-center gap-2 small text-muted">
+                <div class="d-flex align-items-center gap-2 small text-muted mb-1">
                   <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
                   <span class="flex-grow-1">
                     {{ review.progress?.message ?? review.summary }}
                   </span>
                   <span>{{ internalReviewElapsed(review) }}</span>
                 </div>
+                <div class="progress mb-2" style="height: 0.6rem" role="progressbar">
+                  <div
+                    class="progress-bar progress-bar-striped progress-bar-animated"
+                    :style="{ width: `${review.progress?.percent ?? 3}%` }"
+                  ></div>
+                </div>
+                <textarea
+                  class="internal-review-log"
+                  readonly
+                  rows="14"
+                  spellcheck="false"
+                  aria-label="Catbus agent activity log"
+                  :value="internalReviewLog(review)"
+                ></textarea>
               </div>
               <template v-else>
                 <div
@@ -986,6 +1035,21 @@ function reviewStateClass(state: string | null | undefined): string {
                 ></div>
                 <p v-else-if="review.note" class="small text-muted mb-0">{{ review.note }}</p>
                 <p v-else class="small text-muted mb-0">{{ review.summary }}</p>
+                <details
+                  v-if="(review.progress?.lines?.length ?? 0) > 0"
+                  class="mt-2"
+                  :open="review.target_status === 'failed' || review.target_status === 'refused'"
+                >
+                  <summary class="small text-muted">Catbus agent log</summary>
+                  <textarea
+                    class="internal-review-log mt-1"
+                    readonly
+                    rows="10"
+                    spellcheck="false"
+                    aria-label="Catbus agent activity log"
+                    :value="internalReviewLog(review)"
+                  ></textarea>
+                </details>
               </template>
             </article>
           </div>

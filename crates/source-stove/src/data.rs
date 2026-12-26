@@ -653,6 +653,16 @@ pub struct WorkflowTargetResult {
     pub approval: Option<WorkflowApproval>,
 }
 
+/// One line in the live Catbus/worker activity log for a workflow target.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct WorkflowLogLine {
+    #[serde(default)]
+    pub at: u64,
+    #[serde(default)]
+    pub kind: String,
+    pub message: String,
+}
+
 /// Latest progress update reported by a workflow worker for one target.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowRunProgress {
@@ -663,6 +673,9 @@ pub struct WorkflowRunProgress {
     pub percent: u8,
     #[serde(default)]
     pub updated_at: u64,
+    /// Chronological activity log lines (capped) for the launcher-style log box.
+    #[serde(default)]
+    pub lines: Vec<WorkflowLogLine>,
 }
 
 /// One execution of a system workflow over one or many repositories.

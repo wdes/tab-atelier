@@ -745,6 +745,29 @@ table.table {
   overflow: auto;
 }
 
+.internal-review-log {
+  width: 100%;
+  min-height: 14rem;
+  max-height: 24rem;
+  padding: 0.75rem;
+  border: 1px solid #30363d;
+  border-radius: 0.375rem;
+  background: #0d1117;
+  color: #c9d1d9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
+
+.internal-review-log:focus {
+  outline: none;
+  border-color: #388bfd;
+  box-shadow: 0 0 0 0.15rem rgb(56 139 253 / 25%);
+}
+
 .repo-card .project-link {
   color: var(--stove-accent);
 }

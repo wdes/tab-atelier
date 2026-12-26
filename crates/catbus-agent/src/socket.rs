@@ -457,6 +457,9 @@ pub async fn answer_once(
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         if tokio::time::Instant::now() >= deadline {
+            crate::events::emit(&crate::events::AgentEvent::Error {
+                message: format!("prompt did not finish within {limit:?}"),
+            });
             return Err(SocketError::Io(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
                 format!("the prompt did not finish within {limit:?}"),

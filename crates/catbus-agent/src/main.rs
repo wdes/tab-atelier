@@ -28,6 +28,7 @@ mod applink;
 mod cache;
 mod cost;
 mod dryrun;
+mod events;
 mod guard;
 mod identity;
 mod logging;
@@ -401,6 +402,7 @@ fn fetch_prices_in_background(agent: &Arc<agent::Agent>) {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
+    events::enable_from_env();
     // Destination and level floor are decided together, because the floor depends on the
     // destination — a log sharing the terminal with the TUI has to be quiet. See `logging`.
     logging::init(args.no_tui);

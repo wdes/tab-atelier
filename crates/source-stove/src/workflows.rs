@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -2030,6 +2030,7 @@ fn execute_internal_pr_review(
         message: format!("Preparing {} review chunk(s)", chunks.len()),
         percent: 3,
     });
+    let review_timeout = connector.timeout_secs.clamp(600, 3600);
     let mut answers = Vec::new();
     let mut findings = Vec::new();
     let mut any_request_changes = false;
@@ -2055,6 +2056,9 @@ fn execute_internal_pr_review(
             message: format!("Reviewing chunk {chunk_number}/{} ({files_preview})", chunks.len()),
             percent,
         });
+        let next_percent = u8::try_from(5 + ((index + 1) * 85 / chunks.len())).unwrap_or(100);
+        let chunk_end = next_percent.saturating_sub(1).max(percent);
+        let mut live_percent = percent;
         let mut answer = String::new();
         let mut missing = Vec::new();
         for attempt in 0..2 {
@@ -2067,9 +2071,33 @@ fn execute_internal_pr_review(
                 chunk_number,
                 chunks.len(),
             );
-            let run = match run_catbus_agent_prompt(connector, &prompt) {
+            let run_result = {
+                let mut emit_event = |kind: &str, message: &str| {
+                    let bump = match kind {
+                        "sse" | "tool" => 2,
+                        "error" => 0,
+                        _ => 1,
+                    };
+                    live_percent = live_percent.saturating_add(bump).min(chunk_end);
+                    progress(&WorkflowProgress {
+                        step: kind.to_owned(),
+                        message: message.to_owned(),
+                        percent: live_percent,
+                    });
+                };
+                run_catbus_agent_prompt(connector, &prompt, review_timeout, &mut emit_event)
+            };
+            let run = match run_result {
                 Ok(run) => run,
-                Err(error) => return catbus_failed(&error, "", started_at),
+                Err(error) => {
+                    let message = format!("AI review failed: {error}");
+                    progress(&WorkflowProgress {
+                        step: "error".to_owned(),
+                        message,
+                        percent: live_percent,
+                    });
+                    return catbus_failed(&error, "", started_at);
+                }
             };
             last_exit_code = run.status_code;
             stderr_all.push_str(&run.stderr);
@@ -2082,23 +2110,32 @@ fn execute_internal_pr_review(
                 error: None,
             });
             if run.timed_out {
-                return catbus_failed(
-                    &format!(
-                        "catbus-agent timed out after {} seconds",
-                        connector.timeout_secs.clamp(10, 600)
-                    ),
-                    &run.stderr,
-                    started_at,
-                );
+                let detail = format!("catbus-agent timed out after {review_timeout} seconds");
+                progress(&WorkflowProgress {
+                    step: "error".to_owned(),
+                    message: format!("AI review failed: {detail}"),
+                    percent: live_percent,
+                });
+                return catbus_failed(&detail, &run.stderr, started_at);
             }
             if run.status_code != Some(0) {
                 let detail = last_nonempty_line(&run.stderr)
                     .or_else(|| last_nonempty_line(&run.stdout))
                     .unwrap_or_else(|| format!("catbus-agent exited with status {:?}", run.status_code));
+                progress(&WorkflowProgress {
+                    step: "error".to_owned(),
+                    message: format!("AI review failed: {detail}"),
+                    percent: live_percent,
+                });
                 return catbus_failed(&detail, &run.stderr, started_at);
             }
             run.stdout.trim().clone_into(&mut answer);
             if answer.is_empty() {
+                progress(&WorkflowProgress {
+                    step: "error".to_owned(),
+                    message: "AI review failed: catbus-agent returned an empty review".to_owned(),
+                    percent: live_percent,
+                });
                 return catbus_failed("catbus-agent returned an empty review", &run.stderr, started_at);
             }
             let missing_now = review::missing_coverage(&answer, &chunk.files);
@@ -2109,7 +2146,7 @@ fn execute_internal_pr_review(
             progress(&WorkflowProgress {
                 step: "coverage".to_owned(),
                 message: format!("Retrying chunk {chunk_number}/{} for uncovered files", chunks.len()),
-                percent,
+                percent: chunk_end,
             });
         }
         if chunks.len() > 1 {
@@ -2130,7 +2167,7 @@ fn execute_internal_pr_review(
         progress(&WorkflowProgress {
             step: "reviewing".to_owned(),
             message: format!("Reviewed chunk {chunk_number}/{}", chunks.len()),
-            percent: u8::try_from(5 + ((index + 1) * 85 / chunks.len())).unwrap_or(100),
+            percent: next_percent,
         });
     }
     let blocking = findings
@@ -2267,11 +2304,21 @@ struct CatbusRun {
 }
 
 fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) -> Result<CatbusRun, String> {
-    run_catbus_agent_prompt(connector, &catbus_prompt(inputs))
+    run_catbus_agent_prompt(
+        connector,
+        &catbus_prompt(inputs),
+        connector.timeout_secs.clamp(10, 600),
+        &mut |_, _| {},
+    )
 }
 
-fn run_catbus_agent_prompt(connector: &AiConnector, prompt_text: &str) -> Result<CatbusRun, String> {
-    let timeout_secs = connector.timeout_secs.clamp(10, 600);
+fn run_catbus_agent_prompt(
+    connector: &AiConnector,
+    prompt_text: &str,
+    timeout_secs: u64,
+    on_event: &mut dyn FnMut(&str, &str),
+) -> Result<CatbusRun, String> {
+    let timeout_secs = timeout_secs.clamp(10, 3600);
     let dir = std::env::temp_dir().join(format!("source-stove-catbus-{}", random_hex(16)?));
     fs::create_dir_all(&dir).map_err(|error| format!("create catbus temp dir: {error}"))?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
@@ -2308,11 +2355,17 @@ fn run_catbus_agent_prompt(connector: &AiConnector, prompt_text: &str) -> Result
             .current_dir(&dir)
             .env("CATBUS_RELAY_URL", &connector.relay_url)
             .env("CATBUS_RELAY_TOKEN", &connector.relay_token)
+            .env("CATBUS_EVENT_STREAM", "1")
             .env("NO_COLOR", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        run_command_with_timeout(command, prompt_text.as_bytes(), Duration::from_secs(timeout_secs + 5))
+        run_command_with_timeout(
+            command,
+            prompt_text.as_bytes(),
+            Duration::from_secs(timeout_secs + 5),
+            on_event,
+        )
     })();
     let _ = fs::remove_dir_all(&dir);
     result
@@ -2324,7 +2377,119 @@ fn read_pipe(mut pipe: impl Read) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn run_command_with_timeout(mut command: Command, stdin_data: &[u8], timeout: Duration) -> Result<CatbusRun, String> {
+fn event_text(value: &Value, key: &str) -> String {
+    match value.get(key) {
+        Some(Value::String(text)) => truncate_chars(text, 500),
+        Some(other) => truncate_chars(&other.to_string(), 500),
+        None => String::new(),
+    }
+}
+
+fn event_u64(value: &Value, key: &str) -> u64 {
+    value.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn format_catbus_event(payload: &str) -> Option<(String, String)> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let event = value.get("event").and_then(Value::as_str)?;
+    let entry = match event {
+        "request" => (
+            "request",
+            format!(
+                "Sending request: {} | attempt {}",
+                event_text(&value, "label"),
+                event_u64(&value, "attempt")
+            ),
+        ),
+        "response" => (
+            "response",
+            format!(
+                "HTTP {} | {} | attempt {}",
+                event_u64(&value, "status"),
+                event_text(&value, "content_type"),
+                event_u64(&value, "attempt")
+            ),
+        ),
+        "sse_message_start" => (
+            "sse",
+            format!(
+                "message_start | model {} | input {} tokens",
+                event_text(&value, "model"),
+                event_u64(&value, "input_tokens")
+            ),
+        ),
+        "sse_block_start" => {
+            let block = event_text(&value, "block");
+            let tool = event_text(&value, "tool");
+            let detail = if tool.is_empty() {
+                block
+            } else {
+                format!("{block} {tool}")
+            };
+            ("sse", format!("content_block_start | {detail}"))
+        }
+        "sse_delta" => (
+            "sse",
+            format!(
+                "content_block_delta | {} | \"{}\"",
+                event_text(&value, "block"),
+                event_text(&value, "preview")
+            ),
+        ),
+        "sse_block_stop" => ("sse", "content_block_stop".to_owned()),
+        "sse_message_delta" => (
+            "sse",
+            format!(
+                "message_delta | stop_reason {} | output {} tokens",
+                event_text(&value, "stop_reason"),
+                event_u64(&value, "output_tokens")
+            ),
+        ),
+        "sse_message_stop" => ("sse", "message_stop | reply complete".to_owned()),
+        "tool" => ("tool", format!("Using tool {}", event_text(&value, "label"))),
+        "tool_result" => (
+            "tool_result",
+            format!(
+                "Tool {} | {} | {} bytes",
+                if value.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                    "ok"
+                } else {
+                    "failed"
+                },
+                event_text(&value, "label"),
+                event_u64(&value, "bytes")
+            ),
+        ),
+        "retry" => (
+            "retry",
+            format!(
+                "HTTP {} | retrying in {} ms | next attempt {}",
+                event_u64(&value, "status"),
+                event_u64(&value, "wait_ms"),
+                event_u64(&value, "next_attempt")
+            ),
+        ),
+        "answer" => (
+            "answer",
+            format!(
+                "Reply complete | {} answer chars | {} reasoning chars | {} streamed bytes",
+                event_u64(&value, "answer_chars"),
+                event_u64(&value, "reasoning_chars"),
+                event_u64(&value, "streamed_bytes")
+            ),
+        ),
+        "error" => ("error", format!("Error | {}", event_text(&value, "message"))),
+        other => ("event", format!("{other} | {payload}")),
+    };
+    Some((entry.0.to_owned(), entry.1))
+}
+
+fn run_command_with_timeout(
+    mut command: Command,
+    stdin_data: &[u8],
+    timeout: Duration,
+    on_event: &mut dyn FnMut(&str, &str),
+) -> Result<CatbusRun, String> {
     let mut child = command
         .spawn()
         .map_err(|error| format!("failed to start catbus-agent: {error}"))?;
@@ -2339,10 +2504,30 @@ fn run_command_with_timeout(mut command: Command, stdin_data: &[u8], timeout: Du
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let out_reader = thread::spawn(move || stdout_pipe.map_or_else(String::new, |mut pipe| read_pipe(&mut pipe)));
-    let err_reader = thread::spawn(move || stderr_pipe.map_or_else(String::new, |mut pipe| read_pipe(&mut pipe)));
+    let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
+    let err_reader = thread::spawn(move || {
+        stderr_pipe.map_or_else(String::new, |pipe| {
+            let mut captured = String::new();
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                if !line.starts_with("@@CATBUS_EVENT ") {
+                    captured.push_str(&line);
+                    captured.push('\n');
+                }
+                let _ = line_tx.send(line);
+            }
+            captured
+        })
+    });
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
+    let mut last_activity = Instant::now();
+    let mut last_heartbeat = Instant::now();
     let status = loop {
+        while let Ok(line) = line_rx.try_recv() {
+            if emit_catbus_stderr_line(&line, on_event) {
+                last_activity = Instant::now();
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {}
@@ -2360,17 +2545,62 @@ fn run_command_with_timeout(mut command: Command, stdin_data: &[u8], timeout: Du
             let _ = child.kill();
             break child.wait().ok();
         }
+        if last_activity.elapsed() >= Duration::from_secs(15) && last_heartbeat.elapsed() >= Duration::from_secs(15) {
+            on_event(
+                "heartbeat",
+                &format!(
+                    "Still waiting for Catbus ({})",
+                    format_duration(last_activity.elapsed())
+                ),
+            );
+            last_heartbeat = Instant::now();
+        }
         thread::sleep(Duration::from_millis(100));
     };
+    while let Ok(line) = line_rx.try_recv() {
+        emit_catbus_stderr_line(&line, on_event);
+    }
+    if timed_out {
+        on_event(
+            "error",
+            &format!("catbus-agent did not finish within {}s", timeout.as_secs()),
+        );
+    }
     let _ = writer.join();
     let stdout = out_reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
+    while let Ok(line) = line_rx.try_recv() {
+        emit_catbus_stderr_line(&line, on_event);
+    }
     Ok(CatbusRun {
         status_code: status.and_then(|exit| exit.code()),
         timed_out,
         stdout,
         stderr,
     })
+}
+
+fn emit_catbus_stderr_line(line: &str, on_event: &mut dyn FnMut(&str, &str)) -> bool {
+    if let Some(payload) = line.strip_prefix("@@CATBUS_EVENT ") {
+        if let Some((kind, message)) = format_catbus_event(payload) {
+            on_event(&kind, &message);
+        }
+        return true;
+    }
+    if !line.trim().is_empty() {
+        on_event("log", &truncate_chars(line.trim(), 400));
+        return true;
+    }
+    false
+}
+
+fn format_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{}m {}s", seconds / 60, seconds % 60)
+    }
 }
 
 fn summarize_process_text(stdout: &str, stderr: &str, exit_code: Option<i32>) -> String {

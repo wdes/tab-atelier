@@ -213,6 +213,7 @@ struct ActiveSession {
 struct BuiltRequest {
     payload: Vec<u8>,
     summary: crate::dryrun::RequestSummary,
+    request_label: String,
 }
 
 pub struct Agent {
@@ -1404,7 +1405,8 @@ impl Agent {
                 // Show the tool name (and a short input summary for Bash)
                 // in the status so the spinner reflects what's running.
                 let label = tool_status_label(name, input);
-                *self.status.lock().expect("status mutex") = Some(label);
+                *self.status.lock().expect("status mutex") = Some(label.clone());
+                crate::events::emit(&crate::events::AgentEvent::Tool { label: label.clone() });
 
                 // Auto mode grades a write-capable action before running it.
                 //
@@ -1461,6 +1463,12 @@ impl Agent {
                 if let Some(record) = vetted {
                     content = format!("{content}\n\n[{record}]");
                 }
+                let bytes = content.len();
+                crate::events::emit(&crate::events::AgentEvent::ToolResult {
+                    label: label.clone(),
+                    ok: !is_error,
+                    bytes,
+                });
                 results.push(Block::ToolResult {
                     tool_use_id: (*id).to_string(),
                     content,
@@ -1646,7 +1654,18 @@ impl Agent {
         // handles.
         let payload = serde_json::to_vec(&encoded).map_err(|e| AgentError::Api(format!("encode: {e}")))?;
         let summary = crate::dryrun::RequestSummary::from_body(&encoded, payload.len(), pruned);
-        Ok(BuiltRequest { payload, summary })
+        let request_label = format!(
+            "POST {} | {} KB | {} tools | {} messages",
+            self.relay.messages_url(),
+            payload.len().div_ceil(1024),
+            summary.tools,
+            summary.messages
+        );
+        Ok(BuiltRequest {
+            payload,
+            summary,
+            request_label,
+        })
     }
 
     /// One Messages call, routed through the relay.
@@ -1659,6 +1678,7 @@ impl Agent {
     async fn call_relay(&self, relay: &Relay) -> Result<MessagesResp, AgentError> {
         let built = self.build_relay_request().await?;
         let payload = built.payload;
+        let request_label = built.request_label;
         let payload_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
         // Published after every mutation of `encoded` (state turn and breakpoints
         // both add bytes), or the figure would be short. Cleared by the guard on
@@ -1702,6 +1722,7 @@ impl Agent {
                 // than re-serialising, and reqwest needs owned bytes per attempt.
                 attempt.body(payload.clone())
             },
+            &request_label,
             &self.reasoning,
             &self.answer,
             &self.live,
@@ -1859,8 +1880,10 @@ fn rebuild_history(project_dir: &std::path::Path, id: &str) -> Vec<ApiMessage> {
 /// has said about the request's cost. Both are taken here rather than by the caller because this
 /// is the only place that feeds the assembler, and an assembler whose findings were dropped on the
 /// floor would leave the row on the request's own size for the whole generation.
+#[allow(clippy::too_many_lines)]
 async fn send_streaming<F>(
     mut build: F,
+    request_label: &str,
     live: &std::sync::Mutex<String>,
     answer: &std::sync::Mutex<String>,
     report: &std::sync::Mutex<LiveReport>,
@@ -1870,8 +1893,31 @@ where
 {
     let mut attempt = 1;
     loop {
-        let mut resp = build().send().await.map_err(|e| AgentError::Http(e.to_string()))?;
+        crate::events::emit(&crate::events::AgentEvent::Request {
+            label: request_label.to_owned(),
+            attempt,
+        });
+        let mut resp = match build().send().await {
+            Ok(resp) => resp,
+            Err(error) => {
+                crate::events::emit(&crate::events::AgentEvent::Error {
+                    message: format!("request failed: {error}"),
+                });
+                return Err(AgentError::Http(error.to_string()));
+            }
+        };
         let status = resp.status();
+        let content_type = resp
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("unknown")
+            .to_owned();
+        crate::events::emit(&crate::events::AgentEvent::Response {
+            status: status.as_u16(),
+            content_type,
+            attempt,
+        });
         // Read the hint before consuming the body.
         let retry_after = resp
             .headers()
@@ -1885,6 +1931,11 @@ where
             let text = resp.text().await.map_err(|e| AgentError::Http(e.to_string()))?;
             if retry::is_retryable(status.as_u16()) && attempt < retry::MAX_ATTEMPTS {
                 let wait = retry::delay_for(attempt + 1, retry_after);
+                crate::events::emit(&crate::events::AgentEvent::Retry {
+                    status: status.as_u16(),
+                    wait_ms: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    next_attempt: attempt + 1,
+                });
                 log::warn!(
                     "provider returned {status}; waiting {wait:?} before attempt {} of {}",
                     attempt + 1,
@@ -1894,7 +1945,11 @@ where
                 attempt += 1;
                 continue;
             }
-            return Err(AgentError::Api(api_error(status, &text)));
+            let message = api_error(status, &text);
+            crate::events::emit(&crate::events::AgentEvent::Error {
+                message: format!("HTTP {status} | {message}"),
+            });
+            return Err(AgentError::Api(message));
         }
 
         // A provider that does not stream answers a `stream: true` request with
@@ -1907,6 +1962,11 @@ where
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ctype| ctype.contains("event-stream"));
         if !streaming {
+            crate::events::emit(&crate::events::AgentEvent::Response {
+                status: status.as_u16(),
+                content_type: "application/json (non-streaming)".to_owned(),
+                attempt,
+            });
             let text = resp.text().await.map_err(|e| AgentError::Http(e.to_string()))?;
             return serde_json::from_str::<MessagesResp>(&text).map_err(|e| {
                 AgentError::Api(format!(
@@ -1960,9 +2020,19 @@ where
                 // answer has been seen, and re-asking would restart it. A
                 // transport error was never retried on this wire even when the
                 // reply was buffered, so nothing here is a regression.
-                Err(e) => return Err(AgentError::Http(e.to_string())),
+                Err(e) => {
+                    crate::events::emit(&crate::events::AgentEvent::Error {
+                        message: format!("stream read failed: {e}"),
+                    });
+                    return Err(AgentError::Http(e.to_string()));
+                }
             }
         }
+        crate::events::emit(&crate::events::AgentEvent::Answer {
+            answer_chars: asm.answer().chars().count(),
+            reasoning_chars: asm.reasoning().chars().count(),
+            streamed_bytes: asm.output_bytes(),
+        });
         return asm.finish().map_err(AgentError::Api);
     }
 }

@@ -76,6 +76,10 @@ pub struct Assembler {
     started: bool,
     /// Whether `message_stop` has been seen.
     done: bool,
+    /// Throttling state for streaming delta trace lines.
+    trace_bytes: u64,
+    trace_last: Option<std::time::Instant>,
+    trace_preview: String,
 }
 
 /// A content block that is still being built.
@@ -212,18 +216,44 @@ impl Assembler {
     /// One decoded event.
     fn event(&mut self, event: &Value) -> Result<(), String> {
         match event.get("type").and_then(Value::as_str) {
-            Some("message_start") => self.message_start(event),
+            Some("message_start") => {
+                self.message_start(event);
+                crate::events::emit(&crate::events::AgentEvent::SseMessageStart {
+                    model: if self.model.is_empty() {
+                        "?".to_owned()
+                    } else {
+                        self.model.clone()
+                    },
+                    input_tokens: self.usage.input_tokens,
+                });
+            }
             Some("content_block_start") => self.block_start(event),
             Some("content_block_delta") => self.block_delta(event),
-            Some("content_block_stop") => self.block_stop(event),
-            Some("message_delta") => self.message_delta(event),
-            Some("message_stop") => self.done = true,
+            Some("content_block_stop") => {
+                self.block_stop(event);
+                crate::events::emit(&crate::events::AgentEvent::SseBlockStop);
+            }
+            Some("message_delta") => {
+                self.message_delta(event);
+                crate::events::emit(&crate::events::AgentEvent::SseMessageDelta {
+                    stop_reason: self.stop_reason.clone().unwrap_or_else(|| "?".to_owned()),
+                    output_tokens: self.usage.output_tokens,
+                });
+            }
+            Some("message_stop") => {
+                self.done = true;
+                crate::events::emit(&crate::events::AgentEvent::SseMessageStop);
+            }
             Some("error") => {
-                return Err(event
+                let message = event
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or("the provider reported an error mid-stream")
-                    .to_owned());
+                    .to_owned();
+                crate::events::emit(&crate::events::AgentEvent::Error {
+                    message: format!("SSE error | {message}"),
+                });
+                return Err(message);
             }
             // `ping` — the keep-alive — lands here too, with any frame this build
             // does not know. Ignoring both is the same decision and deserves one
@@ -261,20 +291,39 @@ impl Assembler {
                 .to_owned()
         };
         let partial = match kind {
-            Some("text") => Partial::Text(text("text")),
-            Some("thinking") => Partial::Thinking {
-                text: text("thinking"),
-                signature: block
-                    .and_then(|b| b.get("signature"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            },
-            Some("tool_use") => Partial::Tool {
-                id: text("id"),
-                name: text("name"),
-                json: String::new(),
-                opened: block.and_then(|b| b.get("input")).cloned(),
-            },
+            Some("text") => {
+                crate::events::emit(&crate::events::AgentEvent::SseBlockStart {
+                    block: "text".to_owned(),
+                    tool: None,
+                });
+                Partial::Text(text("text"))
+            }
+            Some("thinking") => {
+                crate::events::emit(&crate::events::AgentEvent::SseBlockStart {
+                    block: "thinking".to_owned(),
+                    tool: None,
+                });
+                Partial::Thinking {
+                    text: text("thinking"),
+                    signature: block
+                        .and_then(|b| b.get("signature"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                }
+            }
+            Some("tool_use") => {
+                let name = text("name");
+                crate::events::emit(&crate::events::AgentEvent::SseBlockStart {
+                    block: "tool_use".to_owned(),
+                    tool: Some(name.clone()),
+                });
+                Partial::Tool {
+                    id: text("id"),
+                    name,
+                    json: String::new(),
+                    opened: block.and_then(|b| b.get("input")).cloned(),
+                }
+            }
             // A block kind this build cannot represent. Skipping it loses that
             // block, which is worse than it sounds — the history has to be what
             // the model sent — so it is named rather than passed over in
@@ -313,6 +362,7 @@ impl Assembler {
                 // display off the reasoning. Mirrored even for a delta whose block is missing, so
                 // the phase still turns over on a frame this build could not place.
                 self.answer.push_str(&piece);
+                self.trace_delta("text", &piece);
             }
             Some("thinking_delta") => {
                 let piece = field("thinking");
@@ -324,6 +374,7 @@ impl Assembler {
                 // either, so a provider that sends one — DeepSeek does — cannot
                 // make what is on screen flicker.
                 self.reasoning.push_str(&piece);
+                self.trace_delta("thinking", &piece);
             }
             Some("signature_delta") => {
                 if let Some(Partial::Thinking { signature, .. }) = self.at(index) {
@@ -339,6 +390,37 @@ impl Assembler {
             }
             _ => {}
         }
+    }
+
+    /// Emit a throttled preview of streaming text so supervising logs show
+    /// progress without one line per token.
+    fn trace_delta(&mut self, kind: &str, piece: &str) {
+        if !crate::events::enabled() {
+            return;
+        }
+        self.trace_preview.push_str(piece);
+        self.trace_bytes = self.trace_bytes.saturating_add(piece.len() as u64);
+        let now = std::time::Instant::now();
+        let due = self
+            .trace_last
+            .is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_millis(900));
+        if !due && self.trace_bytes < 1024 {
+            return;
+        }
+        self.trace_last = Some(now);
+        self.trace_bytes = 0;
+        let compact = self.trace_preview.split_whitespace().collect::<Vec<_>>().join(" ");
+        let preview = if compact.chars().count() > 100 {
+            let start = compact.chars().count() - 100;
+            compact.chars().skip(start).collect::<String>()
+        } else {
+            compact
+        };
+        self.trace_preview.clear();
+        crate::events::emit(&crate::events::AgentEvent::SseDelta {
+            block: kind.to_owned(),
+            preview,
+        });
     }
 
     /// Closes a block, which is where a tool call's arguments become usable.

@@ -1275,6 +1275,17 @@ export interface components {
             placeholder: string;
             required: boolean;
         };
+        /** @description One line in the live Catbus/worker activity log for a workflow target. */
+        WorkflowLogLine: {
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            at: number;
+            /** @default  */
+            kind: string;
+            message: string;
+        };
         /** @description Maps a composite workflow output to a template resolved after all steps ran. */
         WorkflowOutputBinding: {
             name: string;
@@ -1318,6 +1329,11 @@ export interface components {
         };
         /** @description Latest progress update reported by a workflow worker for one target. */
         WorkflowRunProgress: {
+            /**
+             * @description Chronological activity log lines (capped) for the launcher-style log box.
+             * @default []
+             */
+            lines: components["schemas"]["WorkflowLogLine"][];
             message: string;
             /**
              * Format: uint8

@@ -4870,7 +4870,7 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file|--tools-config) shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf '%s\\n' '- important | src/a.php:1 | handle the empty case' 'COVERAGE' '- src/a.php | findings' 'VERDICT: request changes'\n",
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file|--tools-config) shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"request\",\"label\":\"POST https://relay.example/v1/messages\",\"attempt\":1}}' >&2\nprintf '%s\\n' '- important | src/a.php:1 | handle the empty case' 'COVERAGE' '- src/a.php | findings' 'VERDICT: request changes'\n",
             prompt_capture.display()
         ),
     )
@@ -4912,6 +4912,12 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     assert!(result.outputs["review"].as_str().unwrap().contains("COVERAGE"));
     assert!(progress.len() >= 3, "{progress:?}");
     assert!(progress.iter().any(|update| update.message.contains("Reviewing chunk")));
+    assert!(
+        progress
+            .iter()
+            .any(|update| update.step == "request" && update.message.contains("Sending request"))
+    );
+    assert!(!result.stderr.contains("@@CATBUS_EVENT"));
     assert_eq!(progress.last().unwrap().percent, 99);
     let prompt = std::fs::read_to_string(&prompt_capture).unwrap();
     assert!(prompt.starts_with("Find correctness bugs only."));
@@ -6132,11 +6138,8 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
         service::start_pull_request_internal_review(&state, "alice", "repo-widget", 20, &prompt_id, &actor).unwrap();
     assert_eq!(run.workflow_id, "internal-pr-review");
     assert_eq!(run.inputs.get("prompt_name").map(String::as_str), Some("Focus"));
-    assert!(
-        run.inputs
-            .get("diff")
-            .is_some_and(|diff| diff.contains("diff --git a/src/a.php"))
-    );
+    assert_eq!(run.inputs.get("pull_request_number").map(String::as_str), Some("20"));
+    assert!(!run.inputs.contains_key("diff"));
     let reviews = service::list_pull_request_internal_reviews(&state, "alice", "repo-widget", 20);
     assert_eq!(reviews.len(), 1);
     assert_eq!(reviews[0].prompt_name, "Focus");

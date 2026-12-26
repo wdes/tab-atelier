@@ -1314,6 +1314,28 @@
         ],
         "type": "object"
       },
+      "WorkflowLogLine": {
+        "description": "One line in the live Catbus/worker activity log for a workflow target.",
+        "properties": {
+          "at": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "kind": {
+            "default": "",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
       "WorkflowOutputBinding": {
         "description": "Maps a composite workflow output to a template resolved after all steps ran.",
         "properties": {
@@ -1431,6 +1453,14 @@
       "WorkflowRunProgress": {
         "description": "Latest progress update reported by a workflow worker for one target.",
         "properties": {
+          "lines": {
+            "default": [],
+            "description": "Chronological activity log lines (capped) for the launcher-style log box.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowLogLine"
+            },
+            "type": "array"
+          },
           "message": {
             "type": "string"
           },
