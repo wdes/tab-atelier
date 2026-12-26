@@ -83,14 +83,20 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
 
 const imageViewModes = ref<Record<string, ImageViewMode>>({})
 const imageErrors = ref<Record<string, boolean>>({})
+const imageAttempts = ref<Record<string, number>>({})
 
 const reviewedCount = computed(
   () => detail.value?.files.filter((file) => file.reviewed).length ?? 0,
 )
 
+const reviewRestrictedToComments = computed(
+  () => detail.value?.repository.provider === 'gitea' && detail.value.state !== 'open',
+)
+
 const reviewSubmitDisabled = computed(
   () =>
     reviewBusy.value !== '' ||
+    (reviewRestrictedToComments.value && reviewAction.value !== 'comment') ||
     (reviewAction.value !== 'approve' && reviewComment.value.trim() === ''),
 )
 
@@ -129,6 +135,18 @@ function imageSides(file: PullRequestFileView): ImageSide[] {
   const sides: ImageSide[] = []
   const baseSha = detail.value?.base_sha ?? ''
   const headSha = detail.value?.head_sha ?? ''
+  if (file.status === 'unchanged') {
+    const sha = headSha === '' ? baseSha : headSha
+    return [
+      {
+        key: `current:${file.path}:${sha}`,
+        label: 'Current',
+        path: file.path,
+        sha,
+        url: sha === '' ? '' : pullRequestImageUrl(file.path, sha),
+      },
+    ]
+  }
   const deleted = file.status === 'deleted' || file.status === 'removed'
   if (file.status !== 'added') {
     const oldPath = file.old_path ?? file.path
@@ -154,6 +172,27 @@ function imageSides(file: PullRequestFileView): ImageSide[] {
 
 function markImageError(key: string): void {
   imageErrors.value = { ...imageErrors.value, [key]: true }
+}
+
+function retryImage(key: string): void {
+  const nextErrors = { ...imageErrors.value }
+  delete nextErrors[key]
+  imageErrors.value = nextErrors
+  imageAttempts.value = { ...imageAttempts.value, [key]: (imageAttempts.value[key] ?? 0) + 1 }
+}
+
+function clearImageErrors(file: PullRequestFileView): void {
+  const nextErrors = { ...imageErrors.value }
+  let changed = false
+  for (const side of imageSides(file)) {
+    if (nextErrors[side.key]) {
+      delete nextErrors[side.key]
+      changed = true
+    }
+  }
+  if (changed) {
+    imageErrors.value = nextErrors
+  }
 }
 
 function disconnectLargeDiffObserver(): void {
@@ -218,6 +257,7 @@ async function load(): Promise<void> {
   error.value = ''
   imageViewModes.value = {}
   imageErrors.value = {}
+  imageAttempts.value = {}
   disconnectLargeDiffObserver()
   try {
     const result = await api.repositoryPullRequest(props.repositoryId, props.number)
@@ -291,10 +331,19 @@ onBeforeUnmount(() => {
 })
 
 function toggleExpanded(file: PullRequestFileView): void {
-  expanded.value = { ...expanded.value, [file.path]: !expanded.value[file.path] }
+  const nextOpen = !expanded.value[file.path]
+  if (nextOpen) {
+    clearImageErrors(file)
+  }
+  expanded.value = { ...expanded.value, [file.path]: nextOpen }
 }
 
 function onFileNameClick(file: PullRequestFileView, event: MouseEvent): void {
+  if (file.changed_since_review) {
+    event.preventDefault()
+    toggleExpanded(file)
+    return
+  }
   if (!file.reviewed) {
     // Let the native label-for activation tick the checkbox once.
     return
@@ -340,7 +389,7 @@ async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<
 }
 
 async function openReviewModal(action: 'approve' | 'comment' | 'reject'): Promise<void> {
-  reviewAction.value = action
+  reviewAction.value = reviewRestrictedToComments.value && action !== 'comment' ? 'comment' : action
   reviewComment.value = ''
   reviewModalError.value = ''
   reviewModalOpen.value = true
@@ -374,6 +423,10 @@ async function submitReviewAction(): Promise<void> {
   const comment = reviewComment.value.trim()
   reviewModalError.value = ''
   reviewNotice.value = ''
+  if (reviewRestrictedToComments.value && action !== 'comment') {
+    reviewModalError.value = 'Gitea only accepts comment reviews on a closed or merged pull request.'
+    return
+  }
   if (action !== 'approve' && !comment) {
     reviewModalError.value = `A comment is required to ${action} this pull request.`
     return
@@ -435,7 +488,16 @@ function fileTitle(file: PullRequestFileView): string {
           <div v-if="detail" class="small text-muted d-flex flex-wrap align-items-center gap-2">
             <span class="repo-path">{{ detail.repository.path }}</span>
             <span class="badge text-bg-dark">{{ detail.repository.provider_name }}</span>
-            <span class="badge" :class="detail.state === 'open' ? 'text-bg-success' : 'text-bg-secondary'">
+            <span
+              class="badge"
+              :class="
+                detail.state === 'open'
+                  ? 'text-bg-success'
+                  : detail.state === 'merged'
+                    ? 'text-bg-merged'
+                    : 'text-bg-secondary'
+              "
+            >
               {{ detail.state }}
             </span>
             <span v-if="detail.draft" class="badge text-bg-secondary">Draft</span>
@@ -521,9 +583,14 @@ function fileTitle(file: PullRequestFileView): string {
           <span v-if="file.reviewed" class="badge text-bg-success">
             <MdIcon name="approved" :size="12" class="me-1" />Approved
           </span>
-          <span v-if="file.changed_since_review" class="badge text-bg-warning">
+          <button
+            v-if="file.changed_since_review"
+            type="button"
+            class="badge text-bg-warning border-0"
+            @click="toggleExpanded(file)"
+          >
             Changed since approval
-          </span>
+          </button>
         </div>
           <div v-if="expanded[file.path]" class="card-body">
             <div v-if="file.changed_since_review" class="alert alert-warning small py-2">
@@ -576,16 +643,21 @@ function fileTitle(file: PullRequestFileView): string {
                       :aria-label="`Open ${side.label} image`"
                     >
                       <img
+                        :key="`${side.key}:${imageAttempts[side.key] ?? 0}`"
                         :src="side.url"
                         :alt="`${side.label} image for ${side.path}`"
                         class="image-diff-preview"
-                        loading="lazy"
                         @error="markImageError(side.key)"
                       />
                     </a>
-                    <p v-else class="text-danger small mb-0">
-                      Could not load this image from the provider.
-                    </p>
+                    <div v-else class="d-flex flex-wrap align-items-center gap-2">
+                      <p class="text-danger small mb-0">
+                        Could not load this image from the provider.
+                      </p>
+                      <button type="button" class="btn btn-outline-secondary btn-sm" @click="retryImage(side.key)">
+                        Retry
+                      </button>
+                    </div>
                   </template>
                 </figure>
               </div>
@@ -596,6 +668,11 @@ function fileTitle(file: PullRequestFileView): string {
             <DiffBlock v-else :diff="file.diff" :path="file.path" />
           </div>
         </article>
+      </div>
+      <div class="d-flex justify-content-end mt-3">
+        <button type="button" class="btn btn-primary" @click="openReviewModal('comment')">
+          Leave review
+        </button>
       </div>
     </template>
 
@@ -634,6 +711,9 @@ function fileTitle(file: PullRequestFileView): string {
               :disabled="reviewBusy !== ''"
             ></textarea>
             <div class="mt-3">
+              <div v-if="reviewRestrictedToComments" class="alert alert-warning py-2 small">
+                Gitea only accepts comment reviews on a closed or merged pull request.
+              </div>
               <div class="form-check mb-2">
                 <input
                   id="review-modal-action-comment"
@@ -657,7 +737,7 @@ function fileTitle(file: PullRequestFileView): string {
                   class="form-check-input"
                   type="radio"
                   value="approve"
-                  :disabled="reviewBusy !== ''"
+                  :disabled="reviewBusy !== '' || reviewRestrictedToComments"
                 />
                 <label class="form-check-label" for="review-modal-action-approve">
                   <span class="fw-semibold">Approve</span>
@@ -673,7 +753,7 @@ function fileTitle(file: PullRequestFileView): string {
                   class="form-check-input"
                   type="radio"
                   value="reject"
-                  :disabled="reviewBusy !== ''"
+                  :disabled="reviewBusy !== '' || reviewRestrictedToComments"
                 />
                 <label class="form-check-label" for="review-modal-action-reject">
                   <span class="fw-semibold">Reject</span>

@@ -320,7 +320,22 @@ fn realtime_websocket_requires_authentication() {
     let (_dir, state) = test_support::test_app("realtime-auth");
     let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
     let client = Client::tracked(rocket).unwrap();
-    let response = client.get("/api/ws").dispatch();
+    let response = client
+        .get("/api/ws")
+        .header(Header::new("connection", "Upgrade"))
+        .header(Header::new("upgrade", "websocket"))
+        .header(Header::new("sec-websocket-version", "13"))
+        .header(Header::new("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="))
+        .dispatch();
+    assert_eq!(response.status(), Status::Unauthorized);
+    let response = client
+        .get("/api/ws")
+        .header(Header::new("connection", "Upgrade"))
+        .header(Header::new("upgrade", "websocket"))
+        .header(Header::new("sec-websocket-version", "13"))
+        .header(Header::new("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="))
+        .header(Header::new("cookie", "source_stove_session=forged-session"))
+        .dispatch();
     assert_eq!(response.status(), Status::Unauthorized);
 }
 
@@ -3892,6 +3907,25 @@ fn providers_fetch_repository_file_bytes_at_ref() {
             }
         }
     });
+    let gitea_fallback = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v1/repos/org/tool/raw/assets/logo.ico?ref=base-sha" {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: String::new(),
+            }
+        } else if request.method == "GET"
+            && request.path == "/api/v1/repos/org/tool/contents/assets/logo.ico?ref=base-sha"
+        {
+            MockResponse::json(json!({"content": "SUNPLUJZVEVT\n", "encoding": "base64"}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
     let gitlab = MockServer::start(|request| {
         if request.method == "GET"
             && request.path.starts_with("/api/v4/projects/42/repository/files/")
@@ -3967,6 +4001,25 @@ fn providers_fetch_repository_file_bytes_at_ref() {
         "/api/v1/repos/org/tool/raw/assets/logo.svg?ref=base-sha"
     );
     assert_eq!(gitea_requests[0].headers.get("accept").map(String::as_str), Some("*/*"));
+    let gitea_fallback_source = source_for("gitea", &gitea_fallback.base_url);
+    let bytes = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_file_bytes(
+            &gitea_fallback_source,
+            &gitea_repo,
+            "assets/logo.ico",
+            "base-sha",
+            &actor,
+        )
+        .unwrap();
+    assert_eq!(bytes, b"ICO-BYTES".to_vec());
+    let fallback_requests = gitea_fallback.requests();
+    assert_eq!(fallback_requests.len(), 2);
+    assert_eq!(
+        fallback_requests[1].path,
+        "/api/v1/repos/org/tool/contents/assets/logo.ico?ref=base-sha"
+    );
 
     let gitlab_source = source_for("gitlab", &gitlab.base_url);
     let gitlab_repo = make_repo("repo-gitlab", "gitlab", "group/project", "42", &gitlab_source.id);
@@ -4074,13 +4127,13 @@ fn pull_request_image_endpoint_proxies_bytes_with_safe_headers() {
     assert_eq!(response.status(), Status::Ok);
     assert_eq!(response.headers().get_one("content-type"), Some("image/svg+xml"));
     assert_eq!(response.headers().get_one("x-content-type-options"), Some("nosniff"));
-    assert_eq!(response.headers().get_one("cache-control"), Some("private, max-age=60"));
+    assert_eq!(response.headers().get_one("cache-control"), Some("private, no-store"));
     let csp = response
         .headers()
         .get_one("content-security-policy")
         .unwrap_or_default();
     assert!(csp.contains("default-src 'none'"));
-    assert!(csp.contains("sandbox"));
+    assert!(!csp.contains("sandbox"));
     assert_eq!(
         response.into_string().unwrap(),
         "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
@@ -4890,6 +4943,33 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
     let payload: Value = serde_json::from_str(&request.body).unwrap();
     assert_eq!(payload["event"], "APPROVED");
     assert_eq!(payload["body"], "");
+
+    let gitea_closed_mock = MockServer::start(|request| {
+        if request.method == "POST" && request.path == "/api/v1/repos/acme/widget/pulls/7/reviews" {
+            MockResponse {
+                status: 422,
+                headers: Vec::new(),
+                body: json!({"message": "can't submit review for a closed or merged PR"}).to_string(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_closed_source = source_for("gitea", &gitea_closed_mock.base_url);
+    let error = registry
+        .get("gitea")
+        .unwrap()
+        .submit_pull_request_review(&gitea_closed_source, &repository, 7, "reject", "no", &actor)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        error,
+        "Gitea only accepts comment reviews on a closed or merged pull request"
+    );
 
     let gitlab_mock = MockServer::start(|request| {
         if request.method == "POST"

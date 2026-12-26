@@ -563,7 +563,11 @@ impl Provider for GiteaProvider {
         tail.extend(path.split('/'));
         let mut url = Self::repo_api_url(&api, repository, &tail)?;
         url.query_pairs_mut().append_pair("ref", git_ref);
-        self.http.get_bytes(&url, &borrowed, actor, "Gitea repository file")
+        let bytes = self.http.get_bytes(&url, &borrowed, actor, "Gitea repository file")?;
+        if !bytes.is_empty() {
+            return Ok(bytes);
+        }
+        self.fetch_file_contents_fallback(&api, repository, path, git_ref, &borrowed, actor)
     }
 
     fn submit_pull_request_review(
@@ -590,14 +594,23 @@ impl Provider for GiteaProvider {
             _ => return Err(ProviderError(format!("invalid review action `{action}`"))),
         };
         let payload = serde_json::json!({ "body": body, "event": event });
-        self.http.post_json_accepted(
+        let result = self.http.post_json_accepted(
             &url,
             &borrowed,
             &payload,
             actor,
             "Gitea submit pull request review",
             &[],
-        )?;
+        );
+        if let Err(error) = result {
+            let message = error.to_string();
+            if message.contains("can't submit review for a closed or merged PR") {
+                return Err(ProviderError(
+                    "Gitea only accepts comment reviews on a closed or merged pull request".to_owned(),
+                ));
+            }
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -640,6 +653,36 @@ impl Provider for GiteaProvider {
             kind,
             number,
         })
+    }
+}
+
+impl GiteaProvider {
+    fn fetch_file_contents_fallback(
+        &self,
+        api: &Url,
+        repository: &Repository,
+        path: &str,
+        git_ref: &str,
+        headers: &[(&str, &str)],
+        actor: &AuditActor,
+    ) -> Result<Vec<u8>, ProviderError> {
+        use base64::Engine as _;
+
+        let mut tail = vec!["contents"];
+        tail.extend(path.split('/'));
+        let mut url = Self::repo_api_url(api, repository, &tail)?;
+        url.query_pairs_mut().append_pair("ref", git_ref);
+        let response = self.http.get(&url, headers, actor, "Gitea repository file content")?;
+        let value: serde_json::Value = response.json("Gitea repository file content")?;
+        let encoded = string_field(&value, "content")
+            .ok_or_else(|| ProviderError("Gitea repository file content: missing content field".to_owned()))?;
+        let compact = encoded
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>();
+        base64::engine::general_purpose::STANDARD
+            .decode(compact.as_bytes())
+            .map_err(|error| ProviderError(format!("Gitea repository file content: invalid base64: {error}")))
     }
 }
 

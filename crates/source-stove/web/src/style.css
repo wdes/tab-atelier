@@ -832,6 +832,11 @@ table.table {
   resize: vertical;
 }
 
+.text-bg-merged {
+  background-color: #a333c8 !important;
+  color: #fff !important;
+}
+
 .live-update-toast {
   position: fixed;
   right: 1rem;

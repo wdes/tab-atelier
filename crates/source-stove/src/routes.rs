@@ -1161,10 +1161,10 @@ pub async fn pull_request_image(
     {
         Ok(Ok((content_type, bytes))) => Reply::bytes(200, bytes.into())
             .with_header("content-type", content_type)
-            .with_header("cache-control", "private, max-age=60".to_owned())
+            .with_header("cache-control", "private, no-store".to_owned())
             .with_header(
                 "content-security-policy",
-                "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_owned(),
+                "default-src 'none'; style-src 'unsafe-inline'".to_owned(),
             ),
         Ok(Err((status, message))) => api_error(status, &message),
         Err(error) => api_error(500, &error),
