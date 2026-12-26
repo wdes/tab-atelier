@@ -120,6 +120,17 @@ function toggleExpanded(file: PullRequestFileView): void {
   expanded.value = { ...expanded.value, [file.path]: !expanded.value[file.path] }
 }
 
+function onFileNameClick(file: PullRequestFileView, event: MouseEvent): void {
+  if (!file.reviewed) {
+    // Let the native label-for activation tick the checkbox once.
+    return
+  }
+  // Approval is one-way from the file-name link: once approved it only folds.
+  // Unticking the checkbox itself is the sole way to unapprove.
+  event.preventDefault()
+  toggleExpanded(file)
+}
+
 async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<void> {
   const target = event.target
   if (!(target instanceof HTMLInputElement)) {
@@ -352,7 +363,11 @@ function fileTitle(file: PullRequestFileView): string {
           >
             <MdIcon :name="expanded[file.path] ? 'expandLess' : 'expandMore'" :size="16" />
           </button>
-          <label :for="`review-file-${fileIndex}`" class="flex-grow-1 mb-0 file-name-label">
+          <label
+            :for="`review-file-${fileIndex}`"
+            class="flex-grow-1 mb-0 file-name-label"
+            @click="onFileNameClick(file, $event)"
+          >
             <code>{{ fileTitle(file) }}</code>
           </label>
           <span class="badge" :class="statusClass(file.status)">{{ file.status }}</span>
