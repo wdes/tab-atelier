@@ -538,7 +538,25 @@ function stove_open_github_fork(
     $forkApi = '/repos/' . stove_seg_path($forkPath);
     $fork = stove_request($apiBase, $source, 'GET', $forkApi, null, true);
     if ($fork === null) {
-        stove_request($apiBase, $source, 'POST', '/repos/' . stove_seg_path($repoPath) . '/forks', (object) []);
+        try {
+            stove_request(
+                $apiBase,
+                $source,
+                'POST',
+                '/repos/' . stove_seg_path($repoPath) . '/forks',
+                (object) []
+            );
+        } catch (RuntimeException $error) {
+            if (str_contains($error->getMessage(), 'returned HTTP 403')) {
+                throw new RuntimeException(
+                    'GitHub refused both direct branch creation and fork creation for the token. '
+                    . 'A fine-grained token needs Contents: Read and write on the repository for direct branches, '
+                    . 'or Administration: Read and write (or Repository creation: write with Contents: read) for fork PRs. '
+                    . 'A classic token with the repo scope also works. Original error: ' . $error->getMessage()
+                );
+            }
+            throw $error;
+        }
         for ($attempt = 0; $attempt < 20; $attempt++) {
             $fork = stove_request($apiBase, $source, 'GET', $forkApi, null, true);
             if ($fork !== null) {
