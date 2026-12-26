@@ -755,9 +755,39 @@ table.table {
   text-decoration: underline;
 }
 
-.review-actions-menu {
-  width: 22rem;
-  max-width: calc(100vw - 2rem);
+.review-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1080;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.review-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(46rem, 100%);
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow: hidden;
+  background: var(--stove-panel);
+  color: var(--stove-ink);
+  border: 1px solid var(--stove-border-strong);
+  border-radius: 0.5rem;
+  box-shadow: 0 1rem 3rem var(--stove-shadow);
+}
+
+.review-modal-body {
+  padding: 1rem 1.25rem;
+  overflow-y: auto;
+}
+
+.review-modal-comment {
+  min-height: 10rem;
+  resize: vertical;
 }
 
 .login-icon {

@@ -22,14 +22,24 @@ const error = ref('')
 const detail = ref<PullRequestDetailView | null>(null)
 const expanded = ref<Record<string, boolean>>({})
 const busy = ref<Record<string, boolean>>({})
-const reviewText = ref({ approve: '', comment: '', reject: '' })
+const reviewAction = ref<'approve' | 'comment' | 'reject'>('comment')
+const reviewComment = ref('')
+const reviewModalOpen = ref(false)
+const reviewModalError = ref('')
 const reviewBusy = ref('')
 const reviewNotice = ref('')
+const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
 
 const reviewedCount = computed(
   () => detail.value?.files.filter((file) => file.reviewed).length ?? 0,
+)
+
+const reviewSubmitDisabled = computed(
+  () =>
+    reviewBusy.value !== '' ||
+    (reviewAction.value !== 'approve' && reviewComment.value.trim() === ''),
 )
 
 function isLargeDiff(file: PullRequestFileView): boolean {
@@ -112,9 +122,23 @@ async function load(): Promise<void> {
   await observeLargeDiffs()
 }
 
+function onReviewModalKeydown(event: KeyboardEvent): void {
+  if (!reviewModalOpen.value || event.key !== 'Escape') {
+    return
+  }
+  event.preventDefault()
+  attemptCloseReviewModal()
+}
+
 watch(() => [props.repositoryId, props.number], load)
-onMounted(load)
-onBeforeUnmount(disconnectLargeDiffObserver)
+onMounted(() => {
+  window.addEventListener('keydown', onReviewModalKeydown)
+  void load()
+})
+onBeforeUnmount(() => {
+  disconnectLargeDiffObserver()
+  window.removeEventListener('keydown', onReviewModalKeydown)
+})
 
 function toggleExpanded(file: PullRequestFileView): void {
   expanded.value = { ...expanded.value, [file.path]: !expanded.value[file.path] }
@@ -165,18 +189,50 @@ async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<
   }
 }
 
-async function submitReviewAction(action: 'approve' | 'comment' | 'reject'): Promise<void> {
-  error.value = ''
+async function openReviewModal(action: 'approve' | 'comment' | 'reject'): Promise<void> {
+  reviewAction.value = action
+  reviewComment.value = ''
+  reviewModalError.value = ''
+  reviewModalOpen.value = true
+  await nextTick()
+  reviewCommentInput.value?.focus()
+}
+
+function attemptCloseReviewModal(): void {
+  if (reviewBusy.value !== '') {
+    return
+  }
+  if (reviewComment.value !== '') {
+    // A draft comment must not be lost by backdrop click or Escape.
+    return
+  }
+  reviewModalOpen.value = false
+  reviewModalError.value = ''
+}
+
+function closeReviewModal(): void {
+  if (reviewBusy.value !== '') {
+    return
+  }
+  reviewModalOpen.value = false
+  reviewComment.value = ''
+  reviewModalError.value = ''
+}
+
+async function submitReviewAction(): Promise<void> {
+  const action = reviewAction.value
+  const comment = reviewComment.value.trim()
+  reviewModalError.value = ''
   reviewNotice.value = ''
-  const comment = reviewText.value[action].trim()
   if (action !== 'approve' && !comment) {
-    error.value = `A comment is required to ${action} this pull request.`
+    reviewModalError.value = `A comment is required to ${action} this pull request.`
     return
   }
   reviewBusy.value = action
   try {
     await api.submitPullRequestReviewAction(props.repositoryId, props.number, action, comment)
-    reviewText.value[action] = ''
+    reviewModalOpen.value = false
+    reviewComment.value = ''
     reviewNotice.value =
       action === 'approve'
         ? 'Review approved.'
@@ -184,7 +240,7 @@ async function submitReviewAction(action: 'approve' | 'comment' | 'reject'): Pro
           ? 'Comment submitted.'
           : 'Review rejected.'
   } catch (caught) {
-    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+    reviewModalError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     reviewBusy.value = ''
   }
@@ -241,73 +297,27 @@ function fileTitle(file: PullRequestFileView): string {
             class="btn btn-primary dropdown-toggle"
             type="button"
             data-bs-toggle="dropdown"
-            data-bs-auto-close="outside"
             aria-expanded="false"
           >
             <MdIcon name="actions" :size="16" class="me-1" />Actions
           </button>
-          <div
-            class="dropdown-menu dropdown-menu-end review-actions-menu p-3"
-            aria-labelledby="pr-actions-toggle"
-          >
-            <div class="mb-3">
-              <label class="form-label small fw-semibold" for="review-action-approve">Approve</label>
-              <textarea
-                id="review-action-approve"
-                v-model="reviewText.approve"
-                class="form-control form-control-sm"
-                rows="2"
-                placeholder="Approval comment (optional)"
-                :disabled="reviewBusy !== ''"
-              ></textarea>
-              <button
-                type="button"
-                class="btn btn-sm btn-success mt-2 w-100"
-                :disabled="reviewBusy !== ''"
-                @click="submitReviewAction('approve')"
-              >
-                {{ reviewBusy === 'approve' ? 'Approving...' : 'Approve' }}
+          <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="pr-actions-toggle">
+            <li>
+              <button type="button" class="dropdown-item" @click="openReviewModal('approve')">
+                Approve
               </button>
-            </div>
-            <div class="mb-3">
-              <label class="form-label small fw-semibold" for="review-action-comment">Comment</label>
-              <textarea
-                id="review-action-comment"
-                v-model="reviewText.comment"
-                class="form-control form-control-sm"
-                rows="2"
-                placeholder="Comment (required)"
-                :disabled="reviewBusy !== ''"
-              ></textarea>
-              <button
-                type="button"
-                class="btn btn-sm btn-outline-primary mt-2 w-100"
-                :disabled="reviewBusy !== ''"
-                @click="submitReviewAction('comment')"
-              >
-                {{ reviewBusy === 'comment' ? 'Sending...' : 'Comment' }}
+            </li>
+            <li>
+              <button type="button" class="dropdown-item" @click="openReviewModal('comment')">
+                Comment
               </button>
-            </div>
-            <div>
-              <label class="form-label small fw-semibold" for="review-action-reject">Reject</label>
-              <textarea
-                id="review-action-reject"
-                v-model="reviewText.reject"
-                class="form-control form-control-sm"
-                rows="2"
-                placeholder="Rejection reason (required)"
-                :disabled="reviewBusy !== ''"
-              ></textarea>
-              <button
-                type="button"
-                class="btn btn-sm btn-danger mt-2 w-100"
-                :disabled="reviewBusy !== ''"
-                @click="submitReviewAction('reject')"
-              >
-                {{ reviewBusy === 'reject' ? 'Rejecting...' : 'Reject' }}
+            </li>
+            <li>
+              <button type="button" class="dropdown-item" @click="openReviewModal('reject')">
+                Reject
               </button>
-            </div>
-          </div>
+            </li>
+          </ul>
         </div>
         <a
           class="btn btn-outline-dark"
@@ -392,5 +402,115 @@ function fileTitle(file: PullRequestFileView): string {
         </article>
       </div>
     </template>
+
+    <Teleport to="body">
+      <div
+        v-if="reviewModalOpen"
+        class="review-modal-backdrop"
+        role="presentation"
+        @click.self="attemptCloseReviewModal"
+      >
+        <div
+          class="review-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="review-modal-title"
+        >
+          <div class="d-flex align-items-center justify-content-between p-3 border-bottom">
+            <h2 id="review-modal-title" class="h4 mb-0">Finish your review</h2>
+            <button
+              type="button"
+              class="btn-close"
+              aria-label="Close"
+              :disabled="reviewBusy !== ''"
+              @click="closeReviewModal"
+            ></button>
+          </div>
+          <div class="review-modal-body">
+            <label for="review-modal-comment" class="form-label">Leave a comment</label>
+            <textarea
+              id="review-modal-comment"
+              ref="reviewCommentInput"
+              v-model="reviewComment"
+              class="form-control review-modal-comment"
+              rows="8"
+              placeholder="Leave a comment"
+              :disabled="reviewBusy !== ''"
+            ></textarea>
+            <div class="mt-3">
+              <div class="form-check mb-2">
+                <input
+                  id="review-modal-action-comment"
+                  v-model="reviewAction"
+                  class="form-check-input"
+                  type="radio"
+                  value="comment"
+                  :disabled="reviewBusy !== ''"
+                />
+                <label class="form-check-label" for="review-modal-action-comment">
+                  <span class="fw-semibold">Comment</span>
+                  <span class="d-block small text-muted">
+                    Submit general feedback without explicit approval.
+                  </span>
+                </label>
+              </div>
+              <div class="form-check mb-2">
+                <input
+                  id="review-modal-action-approve"
+                  v-model="reviewAction"
+                  class="form-check-input"
+                  type="radio"
+                  value="approve"
+                  :disabled="reviewBusy !== ''"
+                />
+                <label class="form-check-label" for="review-modal-action-approve">
+                  <span class="fw-semibold">Approve</span>
+                  <span class="d-block small text-muted">
+                    Submit feedback and approve merging these changes.
+                  </span>
+                </label>
+              </div>
+              <div class="form-check">
+                <input
+                  id="review-modal-action-reject"
+                  v-model="reviewAction"
+                  class="form-check-input"
+                  type="radio"
+                  value="reject"
+                  :disabled="reviewBusy !== ''"
+                />
+                <label class="form-check-label" for="review-modal-action-reject">
+                  <span class="fw-semibold">Reject</span>
+                  <span class="d-block small text-muted">
+                    Submit feedback that must be addressed before merging.
+                  </span>
+                </label>
+              </div>
+            </div>
+            <div v-if="reviewModalError" class="alert alert-danger py-2 small mt-3 mb-0">
+              {{ reviewModalError }}
+            </div>
+          </div>
+          <div class="d-flex justify-content-end gap-2 p-3 border-top">
+            <button
+              type="button"
+              class="btn btn-outline-secondary"
+              :disabled="reviewBusy !== ''"
+              @click="closeReviewModal"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="reviewSubmitDisabled"
+              @click="submitReviewAction"
+            >
+              {{ reviewBusy !== '' ? 'Submitting...' : 'Submit review' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
