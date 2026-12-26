@@ -42,8 +42,8 @@
   --stove-success-bg: rgba(209, 241, 169, 0.13);
   --stove-danger-bg: rgba(255, 120, 130, 0.14);
   --stove-warning-bg: rgba(255, 238, 173, 0.13);
-  --stove-add-bg: rgba(116, 201, 145, 0.17);
-  --stove-del-bg: rgba(255, 120, 130, 0.24);
+  --stove-add-bg: rgba(116, 201, 145, 0.22);
+  --stove-del-bg: rgba(255, 120, 130, 0.28);
   --stove-shadow: rgba(0, 15, 35, 0.36);
   --stove-control-border: #2f6096;
   --stove-control-bg: #0e325e;
@@ -56,11 +56,14 @@
   --stove-nav-hover: rgba(255, 255, 255, 0.12);
   --stove-syntax-keyword: #ebbbff;
   --stove-syntax-string: #d1f1a9;
-  --stove-syntax-comment: #7285b7;
+  --stove-syntax-comment: #8fa3c7;
   --stove-syntax-function: #bbdaff;
   --stove-syntax-constant: #ffc58f;
   --stove-syntax-tag: #ff9da4;
   --stove-syntax-plain: #ffffff;
+  --stove-gutter-bg: #001733;
+  --stove-gutter-border: #1c4a78;
+  --stove-line-number-ink: #b8c9de;
 
   --bs-body-bg: var(--stove-bg);
   --bs-body-color: var(--stove-ink);
@@ -136,8 +139,8 @@
   --stove-success-bg: rgba(132, 155, 0, 0.12);
   --stove-danger-bg: rgba(212, 62, 54, 0.11);
   --stove-warning-bg: rgba(240, 198, 116, 0.25);
-  --stove-add-bg: rgba(132, 155, 0, 0.14);
-  --stove-del-bg: rgba(212, 62, 54, 0.13);
+  --stove-add-bg: rgba(104, 159, 56, 0.20);
+  --stove-del-bg: rgba(212, 62, 54, 0.16);
   --stove-shadow: rgba(96, 96, 95, 0.16);
   --stove-control-border: #c7c6c0;
   --stove-control-bg: #f1f1ef;
@@ -148,13 +151,16 @@
   --stove-nav-active: #5286bc;
   --stove-nav-border: #d6d5d0;
   --stove-nav-hover: #e0dfdb;
-  --stove-syntax-keyword: #9c71b7;
-  --stove-syntax-string: #849b00;
-  --stove-syntax-comment: #9fa19e;
-  --stove-syntax-function: #4ba9af;
-  --stove-syntax-constant: #f39929;
-  --stove-syntax-tag: #5286bc;
-  --stove-syntax-plain: #60605f;
+  --stove-syntax-keyword: #6f4397;
+  --stove-syntax-string: #4f6000;
+  --stove-syntax-comment: #575957;
+  --stove-syntax-function: #17646c;
+  --stove-syntax-constant: #8a4700;
+  --stove-syntax-tag: #35608a;
+  --stove-syntax-plain: #444443;
+  --stove-gutter-bg: #e9e8e4;
+  --stove-gutter-border: #c9c8c2;
+  --stove-line-number-ink: #55565a;
 
   --bs-body-bg: var(--stove-bg);
   --bs-body-color: var(--stove-ink);
@@ -702,9 +708,9 @@ table.table {
   background: var(--stove-bg);
 }
 
-/* Ensure the unified line-number column paints its full width in both themes. */
+/* Unified diff line-number gutter: full-width background, readable two-column numbers. */
 .diff-tailwindcss-wrapper .unified-diff-table-num-col {
-  width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
+  width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
   background-color: var(--diff-plain-lineNumber--);
 }
 
@@ -714,33 +720,56 @@ table.table {
 
 .diff-tailwindcss-wrapper .unified-diff-table .diff-line-num,
 .diff-tailwindcss-wrapper .unified-diff-table .diff-line-hunk-action {
-  width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
-  min-width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
-  max-width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
+  width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
+  min-width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
+  max-width: calc(var(--diff-aside-width--) * 2 + 24px) !important;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+  box-shadow: inset -1px 0 0 var(--diff-border--);
+}
+
+.diff-tailwindcss-wrapper .unified-diff-table .diff-line-num > div {
+  display: flex !important;
+  width: 100%;
+  align-items: baseline;
+  opacity: 1 !important;
+}
+
+.diff-tailwindcss-wrapper .unified-diff-table .diff-line-num > div > span:first-child,
+.diff-tailwindcss-wrapper .unified-diff-table .diff-line-num > div > span:last-child {
+  flex: 1 1 0;
+  width: auto !important;
+  min-width: 0;
+  text-align: right;
+}
+
+.diff-tailwindcss-wrapper .unified-diff-table .diff-line-num > div > span:nth-child(2) {
+  flex: 0 0 8px;
+  width: 8px !important;
 }
 
 /* Diff viewer palette overrides */
 :is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-style-root {
-  --diff-border--: var(--stove-border-strong);
+  --diff-border--: var(--stove-gutter-border);
   --diff-add-content--: var(--stove-add-bg);
   --diff-del-content--: var(--stove-del-bg);
-  --diff-add-lineNumber--: color-mix(in srgb, var(--stove-add) 28%, var(--stove-bg));
-  --diff-del-lineNumber--: color-mix(in srgb, var(--stove-del) 28%, var(--stove-bg));
+  --diff-add-lineNumber--: var(--stove-add-bg);
+  --diff-del-lineNumber--: var(--stove-del-bg);
   --diff-plain-content--: var(--stove-bg);
   --diff-expand-content--: var(--stove-elevated);
-  --diff-plain-lineNumber--: var(--stove-elevated);
-  --diff-expand-lineNumber--: var(--stove-elevated);
-  --diff-plain-lineNumber-color--: var(--stove-hint);
-  --diff-expand-lineNumber-color--: var(--stove-hint);
+  --diff-plain-lineNumber--: var(--stove-gutter-bg);
+  --diff-expand-lineNumber--: var(--stove-gutter-bg);
+  --diff-plain-lineNumber-color--: var(--stove-line-number-ink);
+  --diff-expand-lineNumber-color--: var(--stove-line-number-ink);
   --diff-hunk-content--: var(--stove-active-line);
-  --diff-hunk-lineNumber--: var(--stove-active-line);
+  --diff-hunk-lineNumber--: var(--stove-gutter-bg);
   --diff-hunk-lineNumber-hover--: var(--stove-accent);
-  --diff-add-content-highlight--: color-mix(in srgb, var(--stove-add) 34%, var(--stove-bg));
-  --diff-del-content-highlight--: color-mix(in srgb, var(--stove-del) 34%, var(--stove-bg));
+  --diff-add-content-highlight--: color-mix(in srgb, var(--stove-add) 36%, var(--stove-bg));
+  --diff-del-content-highlight--: color-mix(in srgb, var(--stove-del) 36%, var(--stove-bg));
   --diff-add-widget--: var(--stove-accent);
   --diff-add-widget-color--: var(--stove-on-accent);
   --diff-empty-content--: var(--stove-elevated);
-  --diff-hunk-content-color--: var(--stove-hint);
+  --diff-hunk-content-color--: var(--stove-ink);
 }
 
 :is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) [data-state='diff'] {
