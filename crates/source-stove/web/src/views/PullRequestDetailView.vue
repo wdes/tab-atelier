@@ -140,6 +140,9 @@ async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<
     )
     file.reviewed = response.reviewed
     file.changed_since_review = response.changed_since_review
+    if (response.reviewed) {
+      expanded.value = { ...expanded.value, [file.path]: false }
+    }
   } catch (caught) {
     file.reviewed = previous
     target.checked = previous
