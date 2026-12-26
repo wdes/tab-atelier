@@ -1843,9 +1843,11 @@ pub(crate) fn test_clone_root(state: &AppState, requested: &str) -> CloneRootTes
         requested.to_owned()
     };
     let systemd_hint = format!(
-        " For a custom path, make sure it exists and is owned by source-stove, then add \
-         BindPaths={path} and ReadWritePaths={path} to a [Service] drop-in for source-stove-worker \
-         and restart that unit."
+        " For a custom path, create it and give it to source-stove, then run \
+         `sudo systemctl edit source-stove-worker` and add to the systemd override \
+         (/etc/systemd/system/source-stove-worker.service.d/override.conf): \
+         [Service] BindPaths={path} ReadWritePaths={path}. \
+         Then run `sudo systemctl daemon-reload` and `sudo systemctl restart source-stove-worker`."
     );
     match state.workers.probe_path(&path) {
         Ok(probe) => CloneRootTestResponse {

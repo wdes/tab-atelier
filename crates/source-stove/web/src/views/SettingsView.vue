@@ -495,17 +495,21 @@ onMounted(load)
             {{ cloneRootTest.message }}
           </div>
           <details class="small text-muted mt-2 mb-0">
-            <summary>Custom path under systemd</summary>
+            <summary>Custom path under systemd (override.conf)</summary>
             <p class="mb-1 mt-1">
               The default state-directory path is already writable. For another path, create it and
-              give it to <code>source-stove</code>, then add a drop-in for
-              <code>source-stove-worker.service</code>:
+              give it to <code>source-stove</code>. Do not edit the packaged unit file; create a
+              systemd override instead:
             </p>
-            <pre class="mb-0 small">[Service]
+            <pre class="mb-0 small">sudo systemctl edit source-stove-worker
+
+# /etc/systemd/system/source-stove-worker.service.d/override.conf
+[Service]
 BindPaths=/path/to/clones
 ReadWritePaths=/path/to/clones</pre>
             <p class="mb-0 mt-1">
-              Reload systemd, restart <code>source-stove-worker</code>, then use Test worker access.
+              Apply it with <code>sudo systemctl daemon-reload</code> and
+              <code>sudo systemctl restart source-stove-worker</code>, then use Test worker access.
             </p>
           </details>
         </div>
