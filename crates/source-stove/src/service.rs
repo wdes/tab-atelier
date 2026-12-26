@@ -10,10 +10,10 @@ use std::time::Duration;
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, ImapAccount, ImapAccountView, ImapFolder, ProjectView,
-    PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewResponse, RepoCounts,
-    Repository, RepositoryView, Source, SourceView, TokenScopeInfo, UserData, UserSettings, UserSettingsView,
-    WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus,
-    WorkflowTargetResult, WorkflowTargetStatus,
+    PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewActionResponse,
+    PullRequestReviewResponse, RepoCounts, Repository, RepositoryView, Source, SourceView, TokenScopeInfo, UserData,
+    UserSettings, UserSettingsView, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun,
+    WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -927,6 +927,45 @@ pub(crate) fn set_pull_request_file_review(
         reviewed,
         changed_since_review: false,
     })
+}
+
+/// Submit an approve/comment/reject review action to the provider.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for validation, missing repositories or provider failures.
+pub(crate) fn submit_pull_request_review(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    action: &str,
+    body: &str,
+    actor: &AuditActor,
+) -> Result<PullRequestReviewActionResponse, (u16, String)> {
+    if number == 0 {
+        return Err((400, "pull request number must be positive".to_owned()));
+    }
+    let action = action.trim().to_ascii_lowercase();
+    if !matches!(action.as_str(), "approve" | "comment" | "reject") {
+        return Err((400, "review action must be approve, comment or reject".to_owned()));
+    }
+    let body = body.trim();
+    if body.chars().count() > 16_384 {
+        return Err((400, "review comment is too long".to_owned()));
+    }
+    if action != "approve" && body.is_empty() {
+        return Err((400, "a comment is required for comment and reject actions".to_owned()));
+    }
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    provider
+        .submit_pull_request_review(&source, &repository, number, &action, body, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    Ok(PullRequestReviewActionResponse { action })
 }
 
 /// Read a user's interface settings.

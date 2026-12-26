@@ -337,6 +337,27 @@ pub trait Provider: Send + Sync {
         ))
     }
 
+    /// Submit an approve/comment/reject review for a pull/merge request.
+    ///
+    /// `action` is one of `approve`, `comment` or `reject`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider error when the review cannot be submitted.
+    fn submit_pull_request_review(
+        &self,
+        _source: &Source,
+        _repository: &Repository,
+        _number: u64,
+        _action: &str,
+        _body: &str,
+        _actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        Err(ProviderError(
+            "this provider does not support submitting pull request reviews".to_owned(),
+        ))
+    }
+
     /// Match repository activity headers for this provider.
     fn match_email(&self, _headers: &EmailHeaders) -> Option<EmailSignal> {
         None

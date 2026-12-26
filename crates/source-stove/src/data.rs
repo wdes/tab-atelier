@@ -399,6 +399,12 @@ pub struct PullRequestReviewResponse {
     pub changed_since_review: bool,
 }
 
+/// Response returned after submitting a pull request review action.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestReviewActionResponse {
+    pub action: String,
+}
+
 /// Public view of one pending approval and its workflow context.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowApprovalView {

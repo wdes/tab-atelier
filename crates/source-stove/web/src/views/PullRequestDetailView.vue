@@ -22,6 +22,9 @@ const error = ref('')
 const detail = ref<PullRequestDetailView | null>(null)
 const expanded = ref<Record<string, boolean>>({})
 const busy = ref<Record<string, boolean>>({})
+const reviewText = ref({ approve: '', comment: '', reject: '' })
+const reviewBusy = ref('')
+const reviewNotice = ref('')
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
 
@@ -148,6 +151,31 @@ async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<
   }
 }
 
+async function submitReviewAction(action: 'approve' | 'comment' | 'reject'): Promise<void> {
+  error.value = ''
+  reviewNotice.value = ''
+  const comment = reviewText.value[action].trim()
+  if (action !== 'approve' && !comment) {
+    error.value = `A comment is required to ${action} this pull request.`
+    return
+  }
+  reviewBusy.value = action
+  try {
+    await api.submitPullRequestReviewAction(props.repositoryId, props.number, action, comment)
+    reviewText.value[action] = ''
+    reviewNotice.value =
+      action === 'approve'
+        ? 'Review approved.'
+        : action === 'comment'
+          ? 'Comment submitted.'
+          : 'Review rejected.'
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    reviewBusy.value = ''
+  }
+}
+
 function statusClass(status: string): string {
   switch (status) {
     case 'added':
@@ -192,18 +220,94 @@ function fileTitle(file: PullRequestFileView): string {
           </div>
         </div>
       </div>
-      <a
-        v-if="detail"
-        class="btn btn-outline-dark"
-        :href="detail.web_url"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <MdIcon name="openNew" :size="16" class="me-1" />Open on provider
-      </a>
+      <div v-if="detail" class="d-flex flex-wrap align-items-center gap-2">
+        <div class="dropdown">
+          <button
+            id="pr-actions-toggle"
+            class="btn btn-primary dropdown-toggle"
+            type="button"
+            data-bs-toggle="dropdown"
+            data-bs-auto-close="outside"
+            aria-expanded="false"
+          >
+            <MdIcon name="actions" :size="16" class="me-1" />Actions
+          </button>
+          <div
+            class="dropdown-menu dropdown-menu-end review-actions-menu p-3"
+            aria-labelledby="pr-actions-toggle"
+          >
+            <div class="mb-3">
+              <label class="form-label small fw-semibold" for="review-action-approve">Approve</label>
+              <textarea
+                id="review-action-approve"
+                v-model="reviewText.approve"
+                class="form-control form-control-sm"
+                rows="2"
+                placeholder="Approval comment (optional)"
+                :disabled="reviewBusy !== ''"
+              ></textarea>
+              <button
+                type="button"
+                class="btn btn-sm btn-success mt-2 w-100"
+                :disabled="reviewBusy !== ''"
+                @click="submitReviewAction('approve')"
+              >
+                {{ reviewBusy === 'approve' ? 'Approving...' : 'Approve' }}
+              </button>
+            </div>
+            <div class="mb-3">
+              <label class="form-label small fw-semibold" for="review-action-comment">Comment</label>
+              <textarea
+                id="review-action-comment"
+                v-model="reviewText.comment"
+                class="form-control form-control-sm"
+                rows="2"
+                placeholder="Comment (required)"
+                :disabled="reviewBusy !== ''"
+              ></textarea>
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-primary mt-2 w-100"
+                :disabled="reviewBusy !== ''"
+                @click="submitReviewAction('comment')"
+              >
+                {{ reviewBusy === 'comment' ? 'Sending...' : 'Comment' }}
+              </button>
+            </div>
+            <div>
+              <label class="form-label small fw-semibold" for="review-action-reject">Reject</label>
+              <textarea
+                id="review-action-reject"
+                v-model="reviewText.reject"
+                class="form-control form-control-sm"
+                rows="2"
+                placeholder="Rejection reason (required)"
+                :disabled="reviewBusy !== ''"
+              ></textarea>
+              <button
+                type="button"
+                class="btn btn-sm btn-danger mt-2 w-100"
+                :disabled="reviewBusy !== ''"
+                @click="submitReviewAction('reject')"
+              >
+                {{ reviewBusy === 'reject' ? 'Rejecting...' : 'Reject' }}
+              </button>
+            </div>
+          </div>
+        </div>
+        <a
+          class="btn btn-outline-dark"
+          :href="detail.web_url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <MdIcon name="openNew" :size="16" class="me-1" />Open on provider
+        </a>
+      </div>
     </div>
 
     <FormError :message="error" />
+    <div v-if="reviewNotice" class="alert alert-success py-2 small">{{ reviewNotice }}</div>
     <div v-if="loading" class="text-center py-5 text-muted">Loading pull request...</div>
 
     <template v-else-if="detail">
@@ -221,7 +325,7 @@ function fileTitle(file: PullRequestFileView): string {
         </div>
 
         <article
-          v-for="file in detail.files"
+          v-for="(file, fileIndex) in detail.files"
           :key="file.path"
           class="card repo-card mb-2"
           :data-large-diff="isLargeDiff(file) ? 'true' : undefined"
@@ -229,6 +333,7 @@ function fileTitle(file: PullRequestFileView): string {
         >
         <div class="card-header bg-transparent d-flex flex-wrap align-items-center gap-2">
           <input
+            :id="`review-file-${fileIndex}`"
             class="form-check-input m-0"
             type="checkbox"
             :checked="file.reviewed"
@@ -237,12 +342,16 @@ function fileTitle(file: PullRequestFileView): string {
             @change="toggleReviewed(file, $event)"
           />
           <button
-            class="btn btn-link p-0 text-start text-decoration-none flex-grow-1 file-toggle"
+            type="button"
+            class="btn btn-link p-1 text-start text-decoration-none file-toggle"
+            :aria-label="expanded[file.path] ? 'Collapse diff' : 'Expand diff'"
             @click="toggleExpanded(file)"
           >
-            <MdIcon :name="expanded[file.path] ? 'expandLess' : 'expandMore'" :size="16" class="me-1" />
-            <code>{{ fileTitle(file) }}</code>
+            <MdIcon :name="expanded[file.path] ? 'expandLess' : 'expandMore'" :size="16" />
           </button>
+          <label :for="`review-file-${fileIndex}`" class="flex-grow-1 mb-0 file-name-label">
+            <code>{{ fileTitle(file) }}</code>
+          </label>
           <span class="badge" :class="statusClass(file.status)">{{ file.status }}</span>
           <span class="small text-success">+{{ file.additions }}</span>
           <span class="small text-danger">-{{ file.deletions }}</span>

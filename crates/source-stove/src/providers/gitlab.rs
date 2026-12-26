@@ -437,6 +437,57 @@ impl Provider for GitLabProvider {
         })
     }
 
+    fn submit_pull_request_review(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        action: &str,
+        body: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        match action {
+            "approve" => {
+                let url = Self::project_api_url(&api, repository, &["merge_requests", &number_text, "approve"])?;
+                self.http.post_json_accepted(
+                    &url,
+                    &borrowed,
+                    &serde_json::json!({}),
+                    actor,
+                    "GitLab approve merge request",
+                    &[],
+                )?;
+            }
+            "comment" => {}
+            "reject" => {
+                return Err(ProviderError(
+                    "GitLab merge requests do not support a reject review through the REST API".to_owned(),
+                ));
+            }
+            _ => return Err(ProviderError(format!("invalid review action `{action}`"))),
+        }
+        if action == "comment" || !body.is_empty() {
+            let url = Self::project_api_url(&api, repository, &["merge_requests", &number_text, "notes"])?;
+            let payload = serde_json::json!({ "body": body });
+            self.http.post_json_accepted(
+                &url,
+                &borrowed,
+                &payload,
+                actor,
+                "GitLab merge request review comment",
+                &[],
+            )?;
+        }
+        Ok(())
+    }
+
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
         let repo_path = headers
             .get("x-gitlab-project-path")

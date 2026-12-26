@@ -4314,3 +4314,103 @@ fn token_create_and_replace_share_refresh_scopes_then_sync_repositories() {
     );
     assert_eq!(status, Status::BadRequest);
 }
+
+#[test]
+fn providers_submit_pull_request_reviews_with_expected_events() {
+    let registry = crate::providers::ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let repository = Repository {
+        id: "repo-review".to_owned(),
+        source_id: "source".to_owned(),
+        provider: "github".to_owned(),
+        external_id: "42".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+
+    let github_mock = MockServer::start(|request| {
+        if request.method == "POST" && request.path == "/api/v3/repos/acme/widget/pulls/7/reviews" {
+            MockResponse::json(json!({"id": 1}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let github_source = source_for("github", &github_mock.base_url);
+    registry
+        .get("github")
+        .unwrap()
+        .submit_pull_request_review(&github_source, &repository, 7, "reject", "please fix", &actor)
+        .unwrap();
+    let request = github_mock.requests().into_iter().next().unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["event"], "REQUEST_CHANGES");
+    assert_eq!(payload["body"], "please fix");
+
+    let gitea_mock = MockServer::start(|request| {
+        if request.method == "POST" && request.path == "/api/v1/repos/acme/widget/pulls/7/reviews" {
+            MockResponse::json(json!({"id": 1}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_source = source_for("gitea", &gitea_mock.base_url);
+    registry
+        .get("gitea")
+        .unwrap()
+        .submit_pull_request_review(&gitea_source, &repository, 7, "approve", "", &actor)
+        .unwrap();
+    let request = gitea_mock.requests().into_iter().next().unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["event"], "APPROVED");
+    assert_eq!(payload["body"], "");
+
+    let gitlab_mock = MockServer::start(|request| {
+        if request.method == "POST"
+            && (request.path == "/api/v4/projects/42/merge_requests/7/approve"
+                || request.path == "/api/v4/projects/42/merge_requests/7/notes")
+        {
+            MockResponse::json(json!({"id": 1}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab_source = source_for("gitlab", &gitlab_mock.base_url);
+    let gitlab = registry.get("gitlab").unwrap();
+    gitlab
+        .submit_pull_request_review(&gitlab_source, &repository, 7, "approve", "ship it", &actor)
+        .unwrap();
+    let requests = gitlab_mock.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].path, "/api/v4/projects/42/merge_requests/7/approve");
+    assert_eq!(requests[1].path, "/api/v4/projects/42/merge_requests/7/notes");
+    let payload: Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(payload["body"], "ship it");
+    let reject = gitlab
+        .submit_pull_request_review(&gitlab_source, &repository, 7, "reject", "no", &actor)
+        .unwrap_err();
+    assert!(reject.to_string().contains("reject"), "{reject}");
+}

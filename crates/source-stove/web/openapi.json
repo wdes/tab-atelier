@@ -2933,6 +2933,79 @@
         ]
       }
     },
+    "/api/repositories/{id}/pull-requests/{number}/review-action": {
+      "post": {
+        "operationId": "repositories.reviewAction",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Review action and comment",
+              "schema": {
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action",
+                  "body"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned after submitting a pull request review action.",
+                  "properties": {
+                    "action": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "action"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Submitted review"
+          }
+        },
+        "summary": "Submit pull request review action",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
     "/api/repositories/{id}/refresh": {
       "post": {
         "operationId": "repositories.refresh",

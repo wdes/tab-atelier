@@ -652,6 +652,19 @@ table.table {
   margin-inline: auto;
 }
 
+.file-name-label {
+  cursor: pointer;
+}
+
+.file-name-label:hover code {
+  text-decoration: underline;
+}
+
+.review-actions-menu {
+  width: 22rem;
+  max-width: calc(100vw - 2rem);
+}
+
 .login-icon {
   display: block;
   width: 18rem;

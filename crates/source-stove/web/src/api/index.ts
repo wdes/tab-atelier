@@ -55,6 +55,11 @@ export const api = {
       path: { id, number: String(number) },
       body: { path, hash, reviewed },
     }),
+  submitPullRequestReviewAction: (id: string, number: number, action: string, body: string) =>
+    generated.repositories.reviewAction({
+      path: { id, number: String(number) },
+      body: { action, body },
+    }),
 
   projects: () => generated.projects.list(),
   createProject: (name: string) => generated.projects.create({ body: { name } }),

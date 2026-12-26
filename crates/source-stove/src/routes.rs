@@ -145,6 +145,12 @@ pub struct SetPullRequestReviewRequest {
     reviewed: bool,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PullRequestReviewActionRequest {
+    action: String,
+    body: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RepositoryIssuesResponse {
     repository: RepositoryView,
@@ -1061,6 +1067,39 @@ pub fn pull_request_file_review(
     }
 }
 
+#[post("/api/repositories/<id>/pull-requests/<number>/review-action", data = "<body>")]
+pub async fn pull_request_review_action(
+    id: &str,
+    number: u64,
+    body: Json<PullRequestReviewActionRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let action = body.action.clone();
+    let comment = body.body.clone();
+    match blocking(move || {
+        service::submit_pull_request_review(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &action,
+            &comment,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/openapi.json")]
 pub fn openapi_document() -> (rocket::http::ContentType, String) {
     (rocket::http::ContentType::JSON, crate::openapi::json_document())
@@ -1245,6 +1284,7 @@ pub fn all() -> Vec<rocket::Route> {
         repository_pull_requests,
         repository_pull_request_detail,
         pull_request_file_review,
+        pull_request_review_action,
         openapi_document,
         icons,
         list_workflows,

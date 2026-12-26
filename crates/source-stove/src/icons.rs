@@ -37,5 +37,6 @@ pub fn icon_map() -> BTreeMap<&'static str, &'static str> {
     icons.insert("audit", material_design_icons::HISTORY);
     icons.insert("approvals", material_design_icons::CLIPBOARD_CHECK_OUTLINE);
     icons.insert("ai", material_design_icons::ROBOT_OUTLINE);
+    icons.insert("actions", material_design_icons::DOTS_HORIZONTAL);
     icons
 }

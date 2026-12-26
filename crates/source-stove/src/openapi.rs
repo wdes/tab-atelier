@@ -12,14 +12,15 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 
 use crate::audit::AuditEntry;
 use crate::data::{
-    ImapAccountView, ProjectView, PullRequestDetailView, PullRequestReviewResponse, RepositoryView, SourceView,
-    UserSettingsView, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
+    ImapAccountView, ProjectView, PullRequestDetailView, PullRequestReviewActionResponse, PullRequestReviewResponse,
+    RepositoryView, SourceView, UserSettingsView, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
     ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
-    ProjectName, ReplaceSourceToken, RepositoryIssuesResponse, RepositoryPullRequestsResponse, RunWorkflowRequest,
-    SaveAiConnectorRequest, SetPullRequestReviewRequest, UpdateSettingsRequest, UpdateSource,
+    ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
+    RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetPullRequestReviewRequest,
+    UpdateSettingsRequest, UpdateSource,
 };
 use crate::workers::WorkerInfo;
 use crate::workflows::WorkflowDescriptor;
@@ -133,6 +134,14 @@ pub fn routes() -> Vec<Route> {
         .operation_id("repositories.reviewFile")
         .body::<SetPullRequestReviewRequest>("File path, content hash and reviewed state")
         .ok::<PullRequestReviewResponse>("Stored file review state"),
+        Route::post(
+            "/api/repositories/{id}/pull-requests/{number}/review-action",
+            "Repositories",
+            "Submit pull request review action",
+        )
+        .operation_id("repositories.reviewAction")
+        .body::<PullRequestReviewActionRequest>("Review action and comment")
+        .ok::<PullRequestReviewActionResponse>("Submitted review"),
         Route::get("/api/projects", "Projects", "List projects")
             .operation_id("projects.list")
             .ok::<Vec<ProjectView>>("Projects"),

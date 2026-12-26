@@ -370,6 +370,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/pull-requests/{number}/review-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit pull request review action */
+        post: operations["repositories.reviewAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/refresh": {
         parameters: {
             query?: never;
@@ -1878,6 +1895,40 @@ export interface operations {
                         content_hash: string;
                         path: string;
                         reviewed: boolean;
+                    };
+                };
+            };
+        };
+    };
+    "repositories.reviewAction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Review action and comment */
+                "application/json": {
+                    action: string;
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Submitted review */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        action: string;
                     };
                 };
             };

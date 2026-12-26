@@ -536,6 +536,41 @@ impl Provider for GiteaProvider {
         })
     }
 
+    fn submit_pull_request_review(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        action: &str,
+        body: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["pulls", &number_text, "reviews"])?;
+        let event = match action {
+            "approve" => "APPROVED",
+            "comment" => "COMMENT",
+            "reject" => "REQUEST_CHANGES",
+            _ => return Err(ProviderError(format!("invalid review action `{action}`"))),
+        };
+        let payload = serde_json::json!({ "body": body, "event": event });
+        self.http.post_json_accepted(
+            &url,
+            &borrowed,
+            &payload,
+            actor,
+            "Gitea submit pull request review",
+            &[],
+        )?;
+        Ok(())
+    }
+
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
         let repo_path = headers
             .get("x-gitea-repository-path")
