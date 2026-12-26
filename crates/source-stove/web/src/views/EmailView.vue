@@ -253,7 +253,7 @@ onMounted(load)
             />
           </div>
           <div class="col-12">
-            <button class="btn btn-warning" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Connect account</button>
+            <button class="btn btn-primary" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Connect account</button>
           </div>
         </form>
       </div>
@@ -328,7 +328,7 @@ onMounted(load)
               <MdIcon name="refresh" :size="14" class="me-1" />Reload folders
             </button>
             <button
-              class="btn btn-sm btn-warning"
+              class="btn btn-sm btn-primary"
               :disabled="busyId === account.id"
               @click="saveFolders(account)"
             >

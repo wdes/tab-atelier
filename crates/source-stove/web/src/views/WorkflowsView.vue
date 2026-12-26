@@ -402,7 +402,7 @@ onUnmounted(stopPolling)
           <div class="mt-3">
             <FormError :message="formError" />
             <button
-              class="btn btn-warning"
+              class="btn btn-primary"
               :disabled="starting || !selectedAction || selectedRepos.length === 0"
               @click="runWorkflow"
             >
@@ -473,7 +473,7 @@ onUnmounted(stopPolling)
                 </span>
                 <button
                   v-if="result.status === 'waiting'"
-                  class="btn btn-sm btn-warning ms-auto"
+                  class="btn btn-sm btn-primary ms-auto"
                   @click="navigate('/approvals')"
                 >
                   Review diff

@@ -173,7 +173,7 @@ onMounted(load)
             />
           </div>
           <div class="col-auto">
-            <button class="btn btn-warning" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Create project</button>
+            <button class="btn btn-primary" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Create project</button>
           </div>
         </form>
       </div>
@@ -199,7 +199,7 @@ onMounted(load)
                 @keyup.enter="saveRename(project)"
               />
               <div class="d-flex gap-1">
-                <button class="btn btn-sm btn-warning" @click="saveRename(project)">Save</button>
+                <button class="btn btn-sm btn-primary" @click="saveRename(project)">Save</button>
                 <button class="btn btn-sm btn-outline-secondary" @click="editingId = null">
                   Cancel
                 </button>
@@ -263,7 +263,7 @@ onMounted(load)
                 aria-label="Repository to assign"
                 input-class="form-control-sm"
               />
-              <button class="btn btn-sm btn-warning" type="submit" :disabled="!assignDraft[project.id]">
+              <button class="btn btn-sm btn-primary" type="submit" :disabled="!assignDraft[project.id]">
                 <MdIcon name="plus" :size="14" class="me-1" />Add
               </button>
             </form>

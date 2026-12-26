@@ -224,7 +224,7 @@ onMounted(load)
     <div class="card repo-card mb-4">
       <div class="card-header bg-transparent fw-semibold">Add a source</div>
       <div class="card-body">
-        <form class="row g-3" @submit.prevent="createSource">
+        <form class="row g-3" autocomplete="off" @submit.prevent="createSource">
           <FormError :message="formError" class="col-12" />
           <div class="col-md-4">
             <label for="source-provider" class="form-label">Provider</label>
@@ -234,6 +234,7 @@ onMounted(load)
               :options="providerOptions"
               placeholder="Choose a provider"
               aria-label="Provider"
+              autocomplete="off"
               @update:modelValue="applyProviderDefaults"
             />
           </div>
@@ -243,6 +244,7 @@ onMounted(load)
               id="source-label"
               v-model="form.label"
               class="form-control"
+              autocomplete="off"
               placeholder="Work GitHub"
               required
             />
@@ -253,6 +255,7 @@ onMounted(load)
               id="source-username"
               v-model="form.username"
               class="form-control"
+              autocomplete="off"
               placeholder="Optional display label or login"
             />
           </div>
@@ -262,6 +265,7 @@ onMounted(load)
               id="source-url"
               v-model="form.base_url"
               class="form-control"
+              autocomplete="off"
               :placeholder="selectedProvider?.default_base_url ?? 'https://host'"
               required
             />
@@ -280,7 +284,7 @@ onMounted(load)
             />
           </div>
           <div class="col-12">
-            <button class="btn btn-warning" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Enroll source</button>
+            <button class="btn btn-primary" type="submit"><MdIcon name="plus" :size="16" class="me-1" />Enroll source</button>
           </div>
         </form>
       </div>
@@ -361,7 +365,7 @@ onMounted(load)
               />
               <div class="d-flex gap-2">
                 <button
-                  class="btn btn-sm btn-warning"
+                  class="btn btn-sm btn-primary"
                   :disabled="tokenBusyId === source.id || !tokenDraft.trim()"
                   @click="replaceToken(source)"
                 >

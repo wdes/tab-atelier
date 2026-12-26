@@ -88,7 +88,7 @@ onMounted(load)
               <MdIcon name="openNew" :size="14" class="me-1" />Open
             </a>
             <button
-              class="btn btn-sm btn-warning"
+              class="btn btn-sm btn-primary"
               :disabled="busyId === repository.id"
               @click="restore(repository)"
             >

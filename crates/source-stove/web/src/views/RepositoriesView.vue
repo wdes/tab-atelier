@@ -185,7 +185,7 @@ onMounted(load)
             </a>
             <button
               v-if="!repository.setup"
-              class="btn btn-sm btn-warning"
+              class="btn btn-sm btn-primary"
               :disabled="busyId === repository.id"
               @click="setup(repository)"
             >

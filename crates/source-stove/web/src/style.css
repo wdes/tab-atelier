@@ -543,9 +543,104 @@ table.table {
   --bs-btn-disabled-border-color: var(--stove-danger);
 }
 
+.btn-secondary,
+.btn-dark {
+  --bs-btn-color: var(--stove-ink);
+  --bs-btn-bg: var(--stove-ghost-selected);
+  --bs-btn-border-color: var(--stove-ghost-selected);
+  --bs-btn-hover-color: var(--stove-ink);
+  --bs-btn-hover-bg: var(--stove-control-hover-bg);
+  --bs-btn-hover-border-color: var(--stove-accent);
+  --bs-btn-active-color: var(--stove-ink);
+  --bs-btn-active-bg: var(--stove-control-hover-bg);
+  --bs-btn-active-border-color: var(--stove-accent);
+  --bs-btn-disabled-color: var(--stove-muted);
+  --bs-btn-disabled-bg: var(--stove-ghost-selected);
+  --bs-btn-disabled-border-color: var(--stove-ghost-selected);
+}
+
+.btn-light {
+  --bs-btn-color: var(--stove-ink);
+  --bs-btn-bg: var(--stove-active-line);
+  --bs-btn-border-color: var(--stove-border-strong);
+  --bs-btn-hover-color: var(--stove-ink);
+  --bs-btn-hover-bg: var(--stove-ghost-hover);
+  --bs-btn-hover-border-color: var(--stove-accent);
+  --bs-btn-active-color: var(--stove-ink);
+  --bs-btn-active-bg: var(--stove-ghost-selected);
+  --bs-btn-active-border-color: var(--stove-accent);
+  --bs-btn-disabled-color: var(--stove-muted);
+  --bs-btn-disabled-bg: var(--stove-active-line);
+  --bs-btn-disabled-border-color: var(--stove-border-strong);
+}
+
+.btn-info {
+  --bs-btn-color: var(--stove-on-bright);
+  --bs-btn-bg: var(--stove-info);
+  --bs-btn-border-color: var(--stove-info);
+  --bs-btn-hover-color: var(--stove-on-bright);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--stove-info) 85%, var(--stove-bg));
+  --bs-btn-hover-border-color: var(--stove-info);
+  --bs-btn-active-color: var(--stove-on-bright);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-info) 72%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-info);
+  --bs-btn-disabled-color: var(--stove-on-bright);
+  --bs-btn-disabled-bg: var(--stove-info);
+  --bs-btn-disabled-border-color: var(--stove-info);
+}
+
+.btn-outline-warning {
+  --bs-btn-color: var(--stove-warning-ink);
+  --bs-btn-bg: var(--stove-control-bg);
+  --bs-btn-border-color: var(--stove-warning);
+  --bs-btn-hover-color: var(--stove-warning-on);
+  --bs-btn-hover-bg: var(--stove-warning);
+  --bs-btn-hover-border-color: var(--stove-warning);
+  --bs-btn-active-color: var(--stove-warning-on);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-warning) 82%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-warning);
+  --bs-btn-disabled-color: var(--stove-warning-ink);
+  --bs-btn-disabled-bg: var(--stove-control-bg);
+  --bs-btn-disabled-border-color: var(--stove-warning);
+}
+
+.btn-outline-info {
+  --bs-btn-color: var(--stove-info-ink);
+  --bs-btn-bg: var(--stove-control-bg);
+  --bs-btn-border-color: var(--stove-info);
+  --bs-btn-hover-color: var(--stove-on-bright);
+  --bs-btn-hover-bg: var(--stove-info);
+  --bs-btn-hover-border-color: var(--stove-info);
+  --bs-btn-active-color: var(--stove-on-bright);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-info) 82%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-info);
+  --bs-btn-disabled-color: var(--stove-info-ink);
+  --bs-btn-disabled-bg: var(--stove-control-bg);
+  --bs-btn-disabled-border-color: var(--stove-info);
+}
+
+.btn-outline-light {
+  --bs-btn-color: var(--stove-ink);
+  --bs-btn-bg: var(--stove-control-bg);
+  --bs-btn-border-color: var(--stove-control-border);
+  --bs-btn-hover-color: var(--stove-ink);
+  --bs-btn-hover-bg: var(--stove-control-hover-bg);
+  --bs-btn-hover-border-color: var(--stove-accent);
+  --bs-btn-active-color: var(--stove-ink);
+  --bs-btn-active-bg: var(--stove-ghost-selected);
+  --bs-btn-active-border-color: var(--stove-accent);
+  --bs-btn-disabled-color: var(--stove-muted);
+  --bs-btn-disabled-bg: var(--stove-control-bg);
+  --bs-btn-disabled-border-color: var(--stove-control-border);
+}
+
 .btn-link {
   --bs-btn-color: var(--stove-accent);
   --bs-btn-hover-color: var(--stove-link-hover);
+}
+
+.btn:focus-visible {
+  box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color) !important;
 }
 
 .text-bg-success {

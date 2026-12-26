@@ -198,7 +198,7 @@ onMounted(load)
             <div class="small text-muted mt-3">
               Preview: {{ formatDateTime(new Date().toISOString()) }} ({{ getTimeZone() }})
             </div>
-            <button class="btn btn-warning mt-3" type="submit" :disabled="saving">
+            <button class="btn btn-primary mt-3" type="submit" :disabled="saving">
               <MdIcon name="approved" :size="16" class="me-1" />
               {{ saving ? 'Saving...' : 'Save timezone' }}
             </button>
@@ -335,7 +335,7 @@ onMounted(load)
               </div>
             </div>
             <div class="d-flex flex-wrap gap-2 mt-3">
-              <button class="btn btn-warning" type="submit" :disabled="aiSaving || aiRemoving">
+              <button class="btn btn-primary" type="submit" :disabled="aiSaving || aiRemoving">
                 <MdIcon name="approved" :size="16" class="me-1" />
                 {{ aiSaving ? 'Saving...' : 'Save AI connector' }}
               </button>

@@ -80,7 +80,7 @@ onMounted(load)
         <button class="btn btn-outline-secondary" @click="navigate('/repositories')">
           <MdIcon name="discover" :size="16" class="me-1" />Discover repositories
         </button>
-        <button class="btn btn-warning" @click="navigate('/sources')">
+        <button class="btn btn-primary" @click="navigate('/sources')">
           <MdIcon name="plus" :size="16" class="me-1" />Add source
         </button>
       </div>
@@ -233,7 +233,7 @@ onMounted(load)
             is listed here until you set a repository up.
           </p>
           <div class="d-flex justify-content-center gap-2">
-            <button class="btn btn-warning" @click="navigate('/sources')">
+            <button class="btn btn-primary" @click="navigate('/sources')">
               <MdIcon name="plus" :size="16" class="me-1" />Add a source
             </button>
             <button class="btn btn-outline-secondary" @click="navigate('/projects')">

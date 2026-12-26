@@ -34,6 +34,7 @@ const props = withDefaults(
     allowCustomValue?: boolean
     inputTestId?: string
     noResultsText?: string
+    autocomplete?: string
   }>(),
   {
     modelValue: '',
@@ -46,6 +47,7 @@ const props = withDefaults(
     allowCustomValue: false,
     inputTestId: '',
     noResultsText: 'No results',
+    autocomplete: 'off',
   },
 )
 
@@ -246,7 +248,7 @@ onBeforeUnmount(() => {
       :placeholder="placeholder"
       :disabled="disabled"
       :value="query"
-      autocomplete="off"
+      :autocomplete="autocomplete"
       role="combobox"
       aria-autocomplete="list"
       :aria-label="widgetLabel || undefined"
