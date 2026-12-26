@@ -41,7 +41,7 @@ onBeforeUnmount(() => {
           target="_blank"
           rel="noopener noreferrer"
         >Wdes SAS</a>
-        © {{ currentYear }} - {{ appVersion }}
+        &copy; {{ currentYear }} - {{ appVersion }}
       </span>
       <button
         type="button"
