@@ -897,6 +897,8 @@ export interface components {
             comments: components["schemas"]["PullRequestComment"][];
             /** @default null */
             diff_hunk: string | null;
+            /** @default  */
+            diff_hunk_html: string;
             id: string;
             /**
              * Format: uint64

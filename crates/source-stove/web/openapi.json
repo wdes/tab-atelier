@@ -576,6 +576,10 @@
               "null"
             ]
           },
+          "diff_hunk_html": {
+            "default": "",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },

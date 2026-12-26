@@ -270,6 +270,7 @@ impl GiteaProvider {
                     line,
                     side: line.map(|_| "new".to_owned()),
                     diff_hunk: string_field(item, "diff_hunk"),
+                    diff_hunk_html: String::new(),
                     comments: Vec::new(),
                 });
                 thread.resolved |= resolved;

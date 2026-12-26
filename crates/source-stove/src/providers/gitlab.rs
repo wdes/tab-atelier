@@ -229,6 +229,7 @@ impl GitLabProvider {
                     line,
                     side,
                     diff_hunk: None,
+                    diff_hunk_html: String::new(),
                     comments: thread_comments,
                 });
             }

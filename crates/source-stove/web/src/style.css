@@ -1031,14 +1031,13 @@ table.table {
 }
 
 .thread-diff-hunk {
-  padding: 0.5rem 0.65rem;
-  background: var(--stove-elevated);
-  color: var(--stove-ink);
-  border-radius: 0.375rem;
-  font-size: 0.75rem;
-  max-height: 9rem;
+  max-height: 18rem;
   overflow: auto;
-  white-space: pre;
+  margin-bottom: 0.5rem;
+}
+
+.thread-diff-hunk > .comment-diff {
+  margin-bottom: 0;
 }
 
 .pr-comment {

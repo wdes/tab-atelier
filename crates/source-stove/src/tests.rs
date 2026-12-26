@@ -726,6 +726,23 @@ fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
 }
 
 #[test]
+fn review_diff_hunk_html_uses_thread_file_language() {
+    let html = crate::providers::render_diff_hunk_html(
+        "@@ -1,2 +1,2 @@\n-const value = 1;\n+const value = 2;\n",
+        Some("src/app.js"),
+    );
+    assert!(html.contains("comment-diff"));
+    assert!(html.contains("delta-add"));
+    assert!(html.contains("delta-del"));
+    let colors = html
+        .split("color:#")
+        .skip(1)
+        .filter_map(|part| part.get(..6))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(colors.len() >= 2);
+}
+
+#[test]
 fn realtime_websocket_requires_authentication() {
     let (_dir, state) = test_support::test_app("realtime-auth");
     let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());

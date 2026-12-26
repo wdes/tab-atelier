@@ -18,8 +18,8 @@ use crate::data::{
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
 use crate::providers::{
-    IssueItem, PullRequestItem, image_content_type_for_path, instance_matches_source, render_comment_html, sort_issues,
-    sort_pull_requests,
+    IssueItem, PullRequestItem, image_content_type_for_path, instance_matches_source, render_comment_html,
+    render_diff_hunk_html, sort_issues, sort_pull_requests,
 };
 use crate::realtime::RealtimeMessage;
 use crate::server::AppState;
@@ -878,6 +878,9 @@ pub(crate) fn get_pull_request_detail(
         comment.body_html = render_comment_html(&comment.body, None);
     }
     for thread in &mut detail.threads {
+        if let Some(hunk) = thread.diff_hunk.as_deref() {
+            thread.diff_hunk_html = render_diff_hunk_html(hunk, Some(&thread.path));
+        }
         for comment in &mut thread.comments {
             comment.body_html = render_comment_html(&comment.body, Some(&thread.path));
         }

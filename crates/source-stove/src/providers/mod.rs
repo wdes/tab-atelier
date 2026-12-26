@@ -147,6 +147,8 @@ pub struct PullRequestThread {
     #[serde(default)]
     pub diff_hunk: Option<String>,
     #[serde(default)]
+    pub diff_hunk_html: String,
+    #[serde(default)]
     pub comments: Vec<PullRequestComment>,
 }
 
@@ -952,6 +954,10 @@ pub(crate) fn image_content_type_for_path(path: &str) -> Option<&'static str> {
 #[must_use]
 pub(crate) fn render_comment_html(body: &str, path_hint: Option<&str>) -> String {
     tab_atelier_render::markdown_to_sanitized_html_with_path(body, path_hint)
+}
+
+pub(crate) fn render_diff_hunk_html(hunk: &str, path_hint: Option<&str>) -> String {
+    tab_atelier_render::diff_hunk_to_sanitized_html(hunk, path_hint)
 }
 
 /// Build a unified file diff and its review state hash from provider fields.

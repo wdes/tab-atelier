@@ -26,10 +26,26 @@ providers and an IMAP mail watcher.
   bubbles; pull requests are grouped by target branch, sorted by creation date
   with drafts last, and show labels, approver avatar bubbles ("Approved by") and
   clearly separated assignee avatar bubbles ("Assignees").
-- Clicking a pull request opens its detail page with the changed files rendered
-  by `@git-diff-view/vue`. Each file has a persistent approval checkbox stored
-  per user with the file diff hash; when the provider returns a different hash
-  for that file, its approval is reset and the UI marks it changed.
+- Clicking a pull request opens its detail page with labels, assignees,
+  conversation comments and review threads. Comments are rendered through the
+  `tab-atelier-render` crate to sanitized HTML (CommonMark, named emoji
+  shortcodes via `emoji-expander`, and syntax-highlighted `diff` / `patch` /
+  `suggestion` fences). Inline review threads carry resolved/outdated state and
+  are displayed on their matching diff lines through the diff viewer's
+  `extendData` slot. Each file has a persistent approval checkbox stored per
+  user with the file diff hash; when the provider returns a different hash for
+  that file, its approval is reset and the UI marks it changed.
+- The review modal supports Comment/Approve/Reject and an "Assign myself"
+  checkbox (disabled when the provider viewer is already assigned). Gitea only
+  accepts comments on closed or merged pull requests, which the UI enforces.
+- Live email updates are streamed to signed-in users over the authenticated
+  `/api/ws` WebSocket. Matching repository pages offer a Refresh toast instead
+  of auto-reloading, and the footer Console modal lists WebSocket messages and
+  server pings.
+- Outbound provider HTTP uses reqwest with HTTP/2 via TLS ALPN, HTTP/3 via
+  `Alt-Svc` discovery with HTTP/2 fallback, Brotli + gzip decompression, native
+  OS trust roots, and the versioned User-Agent
+  `source-stove/<version> (+https://github.com/wdes/tab-atelier)`.
 - Material Design Icons (the shared `material-design-icons` Rust crate used by
   the headless renderer) are exposed through `GET /api/icons` and used across
   the Vue UI.

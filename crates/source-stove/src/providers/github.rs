@@ -386,6 +386,7 @@ impl GitHubProvider {
                 line: root.line,
                 side: root.side.clone(),
                 diff_hunk: root.diff_hunk.clone(),
+                diff_hunk_html: String::new(),
                 comments,
             });
         }

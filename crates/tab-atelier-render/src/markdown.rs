@@ -169,6 +169,14 @@ fn path_extension(path: &str) -> Option<String> {
     (!extension.is_empty()).then_some(extension)
 }
 
+/// Render a provider review-thread diff hunk to sanitized, highlighted HTML.
+#[must_use]
+pub fn diff_hunk_to_sanitized_html(hunk: &str, path_hint: Option<&str>) -> String {
+    comment_diff_html("diff", hunk, path_hint)
+        .map(|html| sanitize_comment_html(&html))
+        .unwrap_or_default()
+}
+
 fn guess_diff_language(diff: &str) -> Option<&'static str> {
     let lower = diff.to_ascii_lowercase();
     if lower.contains("<?php") || (lower.contains('$') && (lower.contains("->") || lower.contains("function "))) {
@@ -685,6 +693,23 @@ mod tests {
             .filter_map(|part| part.get(..6))
             .collect::<std::collections::BTreeSet<_>>();
         assert!(colors.len() >= 2, "expected multiple syntax colours, got {colors:?}");
+    }
+
+    #[test]
+    fn review_diff_hunk_uses_file_path_syntax_highlighting() {
+        let html = diff_hunk_to_sanitized_html(
+            "@@ -1,2 +1,2 @@\n-const value = 1;\n+const value = 2;\n",
+            Some("src/app.js"),
+        );
+        assert!(html.contains("class=\"comment-diff\""));
+        assert!(html.contains("class=\"delta-add\""));
+        assert!(html.contains("class=\"delta-del\""));
+        let colors = html
+            .split("color:#")
+            .skip(1)
+            .filter_map(|part| part.get(..6))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(colors.len() >= 2, "expected JS syntax colours, got {colors:?}");
     }
 
     #[test]

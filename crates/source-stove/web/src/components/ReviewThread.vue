@@ -47,7 +47,8 @@ function isReply(commentIndex: number, replyToId: string | null | undefined): bo
         {{ thread.resolved ? 'Resolved' : 'Unresolved' }}
       </span>
     </div>
-    <pre v-if="thread.diff_hunk" class="thread-diff-hunk mb-2">{{ thread.diff_hunk }}</pre>
+    <div v-if="thread.diff_hunk_html" class="thread-diff-hunk mb-2" v-html="thread.diff_hunk_html"></div>
+    <pre v-else-if="thread.diff_hunk" class="thread-diff-hunk mb-2">{{ thread.diff_hunk }}</pre>
     <div class="d-flex flex-column gap-2">
       <div
         v-for="(comment, commentIndex) in thread.comments"
