@@ -4,7 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDate } from '../datetime'
 import MdIcon from '../components/MdIcon.vue'
-import { navigate } from '../router'
+import { navigate, pullRequestPath } from '../router'
 import type {
   IssueItem,
   LabelItem,
@@ -40,7 +40,7 @@ async function load(): Promise<void> {
       issues.value = []
     }
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -220,12 +220,20 @@ function initials(person: Person): string {
                   <div>
                     <a
                       class="fw-semibold text-decoration-none"
-                      :href="pullRequest.web_url"
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      :href="pullRequestPath(props.repositoryId, pullRequest.number)"
+                      @click.prevent="navigate(pullRequestPath(props.repositoryId, pullRequest.number))"
                     >
                       <MdIcon name="pullRequest" :size="16" class="me-1 text-muted" />
                       {{ pullRequest.title }}
+                    </a>
+                    <a
+                      class="small text-muted ms-1"
+                      :href="pullRequest.web_url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open on provider"
+                    >
+                      <MdIcon name="openNew" :size="13" />
                     </a>
                     <span class="text-muted small ms-2">#{{ pullRequest.number }}</span>
                     <span v-if="pullRequest.is_draft" class="badge text-bg-secondary ms-2">

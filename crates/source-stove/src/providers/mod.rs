@@ -15,8 +15,10 @@ mod http;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::audit::{AuditActor, AuditLog};
@@ -39,7 +41,7 @@ impl std::fmt::Display for ProviderError {
 impl std::error::Error for ProviderError {}
 
 /// A user shown as an avatar bubble (assignee or approver).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct Person {
     pub name: String,
     pub username: String,
@@ -48,7 +50,7 @@ pub struct Person {
 }
 
 /// One repository label rendered as a Bootstrap badge.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct LabelItem {
     pub name: String,
     #[serde(default)]
@@ -56,7 +58,7 @@ pub struct LabelItem {
 }
 
 /// One open issue with labels and assignees.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct IssueItem {
     pub number: u64,
     pub title: String,
@@ -70,7 +72,7 @@ pub struct IssueItem {
 }
 
 /// One open pull/merge request with labels, assignees, approvals and draft info.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct PullRequestItem {
     pub number: u64,
     pub title: String,
@@ -87,6 +89,46 @@ pub struct PullRequestItem {
     pub target_branch: String,
     #[serde(default)]
     pub created_at: String,
+}
+
+/// One changed file inside a pull/merge request with a reviewable unified diff.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestFile {
+    pub path: String,
+    #[serde(default)]
+    pub old_path: Option<String>,
+    pub status: String,
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+    pub diff: String,
+    pub content_hash: String,
+    #[serde(default)]
+    pub binary: bool,
+}
+
+/// Pull/merge request metadata and changed files.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestDetail {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub author: Option<Person>,
+    #[serde(default)]
+    pub source_branch: String,
+    #[serde(default)]
+    pub target_branch: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    pub web_url: String,
+    #[serde(default)]
+    pub files: Vec<PullRequestFile>,
 }
 
 /// A repository as reported by a provider's API.
@@ -109,7 +151,7 @@ pub struct ProviderCounts {
 }
 
 /// Human-readable provider metadata for the UI's "add source" form.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct ProviderDescriptor {
     pub id: String,
     pub name: String,
@@ -259,6 +301,24 @@ pub trait Provider: Send + Sync {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<Vec<PullRequestItem>, ProviderError>;
+
+    /// Fetch one pull/merge request and its changed files as unified diffs.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_pull_request_detail(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<PullRequestDetail, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support pull request diffs".to_owned(),
+        ))
+    }
 
     /// Match repository activity headers for this provider.
     fn match_email(&self, _headers: &EmailHeaders) -> Option<EmailSignal> {
@@ -499,4 +559,99 @@ pub(crate) fn json_array(body: &str, context: &str) -> Result<Vec<Value>, Provid
         .as_array()
         .cloned()
         .ok_or_else(|| ProviderError(format!("{context}: expected a JSON array")))
+}
+
+/// Build a unified file diff and its review state hash from provider fields.
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+pub(crate) fn build_pull_request_file(
+    path: &str,
+    old_path: Option<&str>,
+    status: &str,
+    additions: u64,
+    deletions: u64,
+    file_patch: Option<&str>,
+    state_token: Option<&str>,
+) -> PullRequestFile {
+    let old = old_path.filter(|value| !value.is_empty()).unwrap_or(path);
+    let mut diff = format!("diff --git a/{old} b/{path}\n");
+    match status {
+        "added" => {
+            diff.push_str("--- /dev/null\n+++ b/");
+            diff.push_str(path);
+            diff.push('\n');
+        }
+        "deleted" => {
+            diff.push_str("--- a/");
+            diff.push_str(old);
+            diff.push_str("\n+++ /dev/null\n");
+        }
+        "renamed" => {
+            if old != path {
+                diff.push_str("rename from ");
+                diff.push_str(old);
+                diff.push_str("\nrename to ");
+                diff.push_str(path);
+                diff.push('\n');
+            }
+            diff.push_str("--- a/");
+            diff.push_str(old);
+            diff.push_str("\n+++ b/");
+            diff.push_str(path);
+            diff.push('\n');
+        }
+        _ => {
+            diff.push_str("--- a/");
+            diff.push_str(old);
+            diff.push_str("\n+++ b/");
+            diff.push_str(path);
+            diff.push('\n');
+        }
+    }
+    let binary = file_patch.is_none();
+    if let Some(file_patch) = file_patch.filter(|value| !value.is_empty()) {
+        diff.push_str(file_patch);
+        if !diff.ends_with('\n') {
+            diff.push('\n');
+        }
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(status.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(diff.as_bytes());
+    if binary && let Some(token) = state_token {
+        hasher.update(b"\n");
+        hasher.update(token.as_bytes());
+    }
+    let mut content_hash = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        content_hash.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+        content_hash.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    PullRequestFile {
+        path: path.to_owned(),
+        old_path: (old != path).then(|| old.to_owned()),
+        status: status.to_owned(),
+        additions,
+        deletions,
+        diff,
+        content_hash,
+        binary,
+    }
+}
+
+pub(crate) fn count_patch_lines(patch: &str) -> (u64, u64) {
+    let mut additions = 0_u64;
+    let mut deletions = 0_u64;
+    for line in patch.lines() {
+        if line.starts_with("+++") || line.starts_with("---") {
+            continue;
+        }
+        if line.starts_with('+') {
+            additions += 1;
+        } else if line.starts_with('-') {
+            deletions += 1;
+        }
+    }
+    (additions, deletions)
 }

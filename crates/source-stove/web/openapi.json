@@ -1,0 +1,4283 @@
+{
+  "components": {
+    "responses": {
+      "Forbidden": {
+        "description": "The credential is valid but not allowed here."
+      },
+      "Unauthorized": {
+        "description": "Missing or invalid credential."
+      }
+    },
+    "schemas": {
+      "AiConnectorView": {
+        "description": "Public AI connector shape; never includes the relay token.",
+        "properties": {
+          "binary": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "relay_token_set": {
+            "type": "boolean"
+          },
+          "relay_url": {
+            "type": "string"
+          },
+          "review_prompt": {
+            "type": "string"
+          },
+          "timeout_secs": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "binary",
+          "id",
+          "kind",
+          "name",
+          "relay_token_set",
+          "relay_url",
+          "review_prompt",
+          "timeout_secs",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AuditActor": {
+        "description": "Actor attached to an audit entry. End-user actions store the user id.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/AuditActorKind"
+          },
+          "user_id": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "AuditActorKind": {
+        "description": "Who initiated an outbound HTTP request.",
+        "enum": [
+          "user",
+          "automation"
+        ],
+        "type": "string"
+      },
+      "AuditEntry": {
+        "description": "One logged outbound provider HTTP request.",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/AuditActor"
+          },
+          "error": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_action_at": {
+            "description": "Unix timestamp (seconds) when the request was sent.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "outcome": {
+            "description": "`ok` or `error`.",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "route": {
+            "description": "Human-readable method and path, e.g. `GET /repos/acme/widget/issues`.",
+            "type": "string"
+          },
+          "status": {
+            "default": null,
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "actor",
+          "id",
+          "last_action_at",
+          "outcome",
+          "provider",
+          "route"
+        ],
+        "type": "object"
+      },
+      "FolderView": {
+        "description": "Public folder shape shown as a checkbox in the UI.",
+        "properties": {
+          "last_uid": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "uid_validity": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "last_uid",
+          "name",
+          "path",
+          "selected"
+        ],
+        "type": "object"
+      },
+      "ImapAccountView": {
+        "description": "Public IMAP account shape; never includes the mailbox password.",
+        "properties": {
+          "created_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/FolderView"
+            },
+            "type": "array"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_polled_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "port": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "security": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "folders",
+          "host",
+          "id",
+          "label",
+          "port",
+          "security",
+          "username"
+        ],
+        "type": "object"
+      },
+      "IssueItem": {
+        "description": "One open issue with labels and assignees.",
+        "properties": {
+          "assignees": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LabelItem"
+            },
+            "type": "array"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "web_url"
+        ],
+        "type": "object"
+      },
+      "LabelItem": {
+        "description": "One repository label rendered as a Bootstrap badge.",
+        "properties": {
+          "color": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "Person": {
+        "description": "A user shown as an avatar bubble (assignee or approver).",
+        "properties": {
+          "avatar_url": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "username"
+        ],
+        "type": "object"
+      },
+      "ProjectView": {
+        "description": "Public project shape.",
+        "properties": {
+          "created_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repository_count": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "name",
+          "repository_count"
+        ],
+        "type": "object"
+      },
+      "ProviderDescriptor": {
+        "description": "Human-readable provider metadata for the UI's \"add source\" form.",
+        "properties": {
+          "default_base_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "supports_email": {
+            "type": "boolean"
+          },
+          "token_label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_base_url",
+          "id",
+          "name",
+          "supports_email",
+          "token_label"
+        ],
+        "type": "object"
+      },
+      "PullRequestFileView": {
+        "description": "One pull request file with its current review state.",
+        "properties": {
+          "additions": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "binary": {
+            "type": "boolean"
+          },
+          "changed_since_review": {
+            "type": "boolean"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "deletions": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "diff": {
+            "type": "string"
+          },
+          "old_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "reviewed": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "additions",
+          "binary",
+          "changed_since_review",
+          "content_hash",
+          "deletions",
+          "diff",
+          "path",
+          "reviewed",
+          "status"
+        ],
+        "type": "object"
+      },
+      "PullRequestItem": {
+        "description": "One open pull/merge request with labels, assignees, approvals and draft info.",
+        "properties": {
+          "approvals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "type": "array"
+          },
+          "assignees": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "default": "",
+            "type": "string"
+          },
+          "is_draft": {
+            "default": false,
+            "type": "boolean"
+          },
+          "labels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LabelItem"
+            },
+            "type": "array"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "target_branch": {
+            "default": "",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "web_url"
+        ],
+        "type": "object"
+      },
+      "RepoCounts": {
+        "description": "Counts shown on an enabled repository card.",
+        "properties": {
+          "error": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issues": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "open_prs": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "refreshed_at": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RepositoryView": {
+        "description": "Public repository shape for cards and discovery rows.",
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/RepoCounts"
+          },
+          "default_branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dismissed": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_event_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          },
+          "setup": {
+            "type": "boolean"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "source_label": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "archived",
+          "counts",
+          "dismissed",
+          "id",
+          "name",
+          "path",
+          "provider",
+          "provider_name",
+          "setup",
+          "source_id",
+          "source_label",
+          "web_url"
+        ],
+        "type": "object"
+      },
+      "SourceView": {
+        "description": "Public source shape; never includes the API token.",
+        "properties": {
+          "base_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_sync_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          },
+          "repository_count": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "token_set": {
+            "type": "boolean"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url",
+          "created_at",
+          "id",
+          "label",
+          "provider",
+          "provider_name",
+          "repository_count",
+          "token_set",
+          "username"
+        ],
+        "type": "object"
+      },
+      "WorkerInfo": {
+        "description": "Public worker state exposed by `GET /api/workers`.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "last_seen_at",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "WorkflowApproval": {
+        "description": "One approval pause attached to a waiting workflow target.",
+        "properties": {
+          "created_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "decided_at": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowApprovalDecision"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "description": {
+            "default": "",
+            "type": "string"
+          },
+          "diff": {
+            "default": "",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "review": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "verdict": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "step_id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "WorkflowApprovalDecision": {
+        "description": "Decision on a pending workflow approval.",
+        "enum": [
+          "approve",
+          "refuse"
+        ],
+        "type": "string"
+      },
+      "WorkflowApprovalView": {
+        "description": "Public view of one pending approval and its workflow context.",
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/WorkflowApproval"
+          },
+          "outputs": {
+            "default": {}
+          },
+          "provider": {
+            "type": "string"
+          },
+          "repository_id": {
+            "type": "string"
+          },
+          "repository_path": {
+            "type": "string"
+          },
+          "run_created_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepResult"
+            },
+            "type": "array"
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "workflow_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval",
+          "provider",
+          "repository_id",
+          "repository_path",
+          "run_created_at",
+          "run_id",
+          "workflow_id",
+          "workflow_name"
+        ],
+        "type": "object"
+      },
+      "WorkflowDescriptor": {
+        "description": "Public workflow metadata exposed by `GET /api/workflows`.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowInputDescriptor"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "`script` PHP script, `workflow` composite, `approval` user gate, or `ai` AI connector action.",
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "output_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowOutputBinding"
+            },
+            "type": "array"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowOutputDescriptor"
+            },
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "script_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepDefinition"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "description",
+          "id",
+          "inputs",
+          "kind",
+          "language",
+          "name",
+          "output_bindings",
+          "outputs",
+          "providers",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "WorkflowInputBinding": {
+        "description": "Maps a child workflow input to a template resolved against the caller's context (`{{ inputs.title }}`, `{{ steps.update.outputs.diff }}`).",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "template"
+        ],
+        "type": "object"
+      },
+      "WorkflowInputDescriptor": {
+        "description": "Description of one workflow input rendered by the UI.",
+        "properties": {
+          "help": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "`text` or `textarea`.",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "help",
+          "kind",
+          "label",
+          "name",
+          "placeholder",
+          "required"
+        ],
+        "type": "object"
+      },
+      "WorkflowOutputBinding": {
+        "description": "Maps a composite workflow output to a template resolved after all steps ran.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "template"
+        ],
+        "type": "object"
+      },
+      "WorkflowOutputDescriptor": {
+        "description": "Description of one structured workflow output.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "`text`, `boolean`, `number` or `json`.",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "kind",
+          "label",
+          "name"
+        ],
+        "type": "object"
+      },
+      "WorkflowRun": {
+        "description": "One execution of a system workflow over one or many repositories.",
+        "properties": {
+          "created_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "finished_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "type": "object"
+          },
+          "repository_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "results": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowTargetResult"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkflowRunStatus"
+          },
+          "total": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "workflow_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "status",
+          "total",
+          "workflow_id",
+          "workflow_name"
+        ],
+        "type": "object"
+      },
+      "WorkflowRunStatus": {
+        "description": "Lifecycle state of one workflow run.",
+        "enum": [
+          "running",
+          "waiting",
+          "success",
+          "partial",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "WorkflowStepDefinition": {
+        "description": "One workflow-to-workflow call inside a composite workflow.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowInputBinding"
+            },
+            "type": "array"
+          },
+          "workflow_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "inputs",
+          "workflow_id"
+        ],
+        "type": "object"
+      },
+      "WorkflowStepResult": {
+        "description": "Result of one child workflow call inside a composite workflow.",
+        "properties": {
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "outputs": {
+            "default": {}
+          },
+          "runtime": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkflowTargetStatus"
+          },
+          "stderr": {
+            "default": "",
+            "type": "string"
+          },
+          "stdout": {
+            "default": "",
+            "type": "string"
+          },
+          "step_id": {
+            "type": "string"
+          },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepResult"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "workflow_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "finished_at",
+          "started_at",
+          "status",
+          "step_id",
+          "summary",
+          "workflow_id"
+        ],
+        "type": "object"
+      },
+      "WorkflowTargetResult": {
+        "description": "Result of running a workflow on one repository.",
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowApproval"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "outputs": {
+            "default": {}
+          },
+          "provider": {
+            "type": "string"
+          },
+          "repository_id": {
+            "type": "string"
+          },
+          "repository_path": {
+            "type": "string"
+          },
+          "runtime": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkflowTargetStatus"
+          },
+          "stderr": {
+            "default": "",
+            "type": "string"
+          },
+          "stdout": {
+            "default": "",
+            "type": "string"
+          },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepResult"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "finished_at",
+          "provider",
+          "repository_id",
+          "repository_path",
+          "started_at",
+          "status",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "WorkflowTargetStatus": {
+        "description": "Lifecycle state of one repository target inside a workflow run.",
+        "enum": [
+          "running",
+          "waiting",
+          "success",
+          "refused",
+          "failed",
+          "skipped"
+        ],
+        "type": "string"
+      }
+    },
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "source_stove_session",
+        "description": "Signed session cookie issued by /api/auth/login."
+      }
+    }
+  },
+  "info": {
+    "description": "Source Stove provider, workflow, approval and repository review API.",
+    "license": {
+      "name": "MPL-2.0",
+      "url": "https://www.mozilla.org/en-US/MPL/2.0/"
+    },
+    "title": "source-stove",
+    "version": "0.0.1-dev"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/audit": {
+      "get": {
+        "operationId": "audit.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEntry"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Audit entries"
+          }
+        },
+        "summary": "Latest outbound provider requests",
+        "tags": [
+          "Audit"
+        ]
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "operationId": "auth.login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Username and password",
+              "schema": {
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password",
+                  "username"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Signed in"
+          },
+          "401": {
+            "description": "Missing or invalid credential."
+          }
+        },
+        "summary": "Sign in",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "auth.logout",
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          }
+        },
+        "summary": "Sign out",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "operationId": "auth.me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Signed-in user"
+          },
+          "401": {
+            "description": "Missing or invalid credential."
+          }
+        },
+        "summary": "Current user",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/icons": {
+      "get": {
+        "operationId": "icons.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Icon path map"
+          }
+        },
+        "summary": "Material Design icon paths",
+        "tags": [
+          "Icons"
+        ]
+      }
+    },
+    "/api/imap": {
+      "get": {
+        "operationId": "imap.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ImapAccountView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "IMAP accounts"
+          }
+        },
+        "summary": "List IMAP accounts",
+        "tags": [
+          "IMAP"
+        ]
+      },
+      "post": {
+        "operationId": "imap.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "IMAP credentials",
+              "schema": {
+                "properties": {
+                  "host": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "format": "uint16",
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  "security": {
+                    "default": "tls",
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "host",
+                  "label",
+                  "password",
+                  "port",
+                  "username"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public IMAP account shape; never includes the mailbox password.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "folders": {
+                      "items": {
+                        "$ref": "#/components/schemas/FolderView"
+                      },
+                      "type": "array"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_polled_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "port": {
+                      "format": "uint16",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "security": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "folders",
+                    "host",
+                    "id",
+                    "label",
+                    "port",
+                    "security",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created IMAP account"
+          }
+        },
+        "summary": "Create IMAP account",
+        "tags": [
+          "IMAP"
+        ]
+      }
+    },
+    "/api/imap/{id}": {
+      "delete": {
+        "operationId": "imap.delete",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted IMAP account"
+          }
+        },
+        "summary": "Delete IMAP account",
+        "tags": [
+          "IMAP"
+        ]
+      }
+    },
+    "/api/imap/{id}/folders": {
+      "get": {
+        "operationId": "imap.folders",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public IMAP account shape; never includes the mailbox password.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "folders": {
+                      "items": {
+                        "$ref": "#/components/schemas/FolderView"
+                      },
+                      "type": "array"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_polled_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "port": {
+                      "format": "uint16",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "security": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "folders",
+                    "host",
+                    "id",
+                    "label",
+                    "port",
+                    "security",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Account with refreshed folders"
+          }
+        },
+        "summary": "Reload IMAP folders",
+        "tags": [
+          "IMAP"
+        ]
+      },
+      "put": {
+        "operationId": "imap.saveFolders",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Selected folder paths",
+              "schema": {
+                "properties": {
+                  "selected": {
+                    "default": [],
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public IMAP account shape; never includes the mailbox password.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "folders": {
+                      "items": {
+                        "$ref": "#/components/schemas/FolderView"
+                      },
+                      "type": "array"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_polled_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "port": {
+                      "format": "uint16",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "security": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "folders",
+                    "host",
+                    "id",
+                    "label",
+                    "port",
+                    "security",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated IMAP account"
+          }
+        },
+        "summary": "Save selected IMAP folders",
+        "tags": [
+          "IMAP"
+        ]
+      }
+    },
+    "/api/imap/{id}/poll": {
+      "post": {
+        "operationId": "imap.poll",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public IMAP account shape; never includes the mailbox password.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "folders": {
+                      "items": {
+                        "$ref": "#/components/schemas/FolderView"
+                      },
+                      "type": "array"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_polled_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "port": {
+                      "format": "uint16",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "security": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "folders",
+                    "host",
+                    "id",
+                    "label",
+                    "port",
+                    "security",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Polled IMAP account"
+          }
+        },
+        "summary": "Poll IMAP account now",
+        "tags": [
+          "IMAP"
+        ]
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "operationId": "overview.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "projects": {
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectView"
+                      },
+                      "type": "array"
+                    },
+                    "repositories": {
+                      "items": {
+                        "$ref": "#/components/schemas/RepositoryView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "projects",
+                    "repositories"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Projects and repositories"
+          }
+        },
+        "summary": "Overview",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "operationId": "projects.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Projects"
+          }
+        },
+        "summary": "List projects",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "post": {
+        "operationId": "projects.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Project name",
+              "schema": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public project shape.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "repository_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "id",
+                    "name",
+                    "repository_count"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created project"
+          }
+        },
+        "summary": "Create project",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/projects/{id}": {
+      "delete": {
+        "operationId": "projects.delete",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted project"
+          }
+        },
+        "summary": "Delete project",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "patch": {
+        "operationId": "projects.rename",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "New project name",
+              "schema": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public project shape.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "repository_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "id",
+                    "name",
+                    "repository_count"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Renamed project"
+          }
+        },
+        "summary": "Rename project",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/repositories/{repository_id}": {
+      "delete": {
+        "operationId": "projects.unassign",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public repository shape for cards and discovery rows.",
+                  "properties": {
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RepoCounts"
+                    },
+                    "default_branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dismissed": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "last_event_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "setup": {
+                      "type": "boolean"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_label": {
+                      "type": "string"
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "archived",
+                    "counts",
+                    "dismissed",
+                    "id",
+                    "name",
+                    "path",
+                    "provider",
+                    "provider_name",
+                    "setup",
+                    "source_id",
+                    "source_label",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated repository"
+          }
+        },
+        "summary": "Unassign repository from project",
+        "tags": [
+          "Projects"
+        ]
+      },
+      "post": {
+        "operationId": "projects.assign",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public repository shape for cards and discovery rows.",
+                  "properties": {
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RepoCounts"
+                    },
+                    "default_branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dismissed": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "last_event_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "setup": {
+                      "type": "boolean"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_label": {
+                      "type": "string"
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "archived",
+                    "counts",
+                    "dismissed",
+                    "id",
+                    "name",
+                    "path",
+                    "provider",
+                    "provider_name",
+                    "setup",
+                    "source_id",
+                    "source_label",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated repository"
+          }
+        },
+        "summary": "Assign repository to project",
+        "tags": [
+          "Projects"
+        ]
+      }
+    },
+    "/api/providers": {
+      "get": {
+        "operationId": "providers.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderDescriptor"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Providers"
+          }
+        },
+        "summary": "List providers",
+        "tags": [
+          "Providers"
+        ]
+      }
+    },
+    "/api/repositories": {
+      "get": {
+        "operationId": "repositories.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Enrolled repositories"
+          }
+        },
+        "summary": "List repositories",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/dismissed": {
+      "get": {
+        "operationId": "repositories.dismissed",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepositoryView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Dismissed repositories"
+          }
+        },
+        "summary": "List dismissed repositories",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/dismiss": {
+      "post": {
+        "operationId": "repositories.dismiss",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public repository shape for cards and discovery rows.",
+                  "properties": {
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RepoCounts"
+                    },
+                    "default_branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dismissed": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "last_event_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "setup": {
+                      "type": "boolean"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_label": {
+                      "type": "string"
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "archived",
+                    "counts",
+                    "dismissed",
+                    "id",
+                    "name",
+                    "path",
+                    "provider",
+                    "provider_name",
+                    "setup",
+                    "source_id",
+                    "source_label",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated repository"
+          }
+        },
+        "summary": "Dismiss repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/issues": {
+      "get": {
+        "operationId": "repositories.issues",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "issues": {
+                      "items": {
+                        "$ref": "#/components/schemas/IssueItem"
+                      },
+                      "type": "array"
+                    },
+                    "repository": {
+                      "$ref": "#/components/schemas/RepositoryView"
+                    }
+                  },
+                  "required": [
+                    "issues",
+                    "repository"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Repository issues"
+          }
+        },
+        "summary": "List repository issues",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests": {
+      "get": {
+        "operationId": "repositories.pullRequests",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "pull_requests": {
+                      "items": {
+                        "$ref": "#/components/schemas/PullRequestItem"
+                      },
+                      "type": "array"
+                    },
+                    "repository": {
+                      "$ref": "#/components/schemas/RepositoryView"
+                    }
+                  },
+                  "required": [
+                    "pull_requests",
+                    "repository"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Repository pull requests"
+          }
+        },
+        "summary": "List repository pull requests",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}": {
+      "get": {
+        "operationId": "repositories.pullRequest",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Pull request detail page payload.",
+                  "properties": {
+                    "author": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Person"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "created_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "draft": {
+                      "type": "boolean"
+                    },
+                    "files": {
+                      "items": {
+                        "$ref": "#/components/schemas/PullRequestFileView"
+                      },
+                      "type": "array"
+                    },
+                    "number": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "repository": {
+                      "$ref": "#/components/schemas/RepositoryView"
+                    },
+                    "reviewed_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "source_branch": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "target_branch": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "total_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "updated_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "draft",
+                    "files",
+                    "number",
+                    "repository",
+                    "reviewed_count",
+                    "source_branch",
+                    "state",
+                    "target_branch",
+                    "title",
+                    "total_count",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Pull request with changed files"
+          }
+        },
+        "summary": "Pull request detail",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/review": {
+      "put": {
+        "operationId": "repositories.reviewFile",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "File path, content hash and reviewed state",
+              "schema": {
+                "properties": {
+                  "hash": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "reviewed": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "hash",
+                  "path",
+                  "reviewed"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned after toggling one pull request file review checkbox.",
+                  "properties": {
+                    "changed_since_review": {
+                      "type": "boolean"
+                    },
+                    "content_hash": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "reviewed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "changed_since_review",
+                    "content_hash",
+                    "path",
+                    "reviewed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Stored file review state"
+          }
+        },
+        "summary": "Persist pull request file approval",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/refresh": {
+      "post": {
+        "operationId": "repositories.refresh",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public repository shape for cards and discovery rows.",
+                  "properties": {
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RepoCounts"
+                    },
+                    "default_branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dismissed": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "last_event_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "setup": {
+                      "type": "boolean"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_label": {
+                      "type": "string"
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "archived",
+                    "counts",
+                    "dismissed",
+                    "id",
+                    "name",
+                    "path",
+                    "provider",
+                    "provider_name",
+                    "setup",
+                    "source_id",
+                    "source_label",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated repository"
+          }
+        },
+        "summary": "Refresh repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/restore": {
+      "post": {
+        "operationId": "repositories.restore",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public repository shape for cards and discovery rows.",
+                  "properties": {
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RepoCounts"
+                    },
+                    "default_branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dismissed": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "last_event_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "setup": {
+                      "type": "boolean"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_label": {
+                      "type": "string"
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "archived",
+                    "counts",
+                    "dismissed",
+                    "id",
+                    "name",
+                    "path",
+                    "provider",
+                    "provider_name",
+                    "setup",
+                    "source_id",
+                    "source_label",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated repository"
+          }
+        },
+        "summary": "Restore repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/setup": {
+      "post": {
+        "operationId": "repositories.setup",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public repository shape for cards and discovery rows.",
+                  "properties": {
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RepoCounts"
+                    },
+                    "default_branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dismissed": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "last_event_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "setup": {
+                      "type": "boolean"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_label": {
+                      "type": "string"
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "archived",
+                    "counts",
+                    "dismissed",
+                    "id",
+                    "name",
+                    "path",
+                    "provider",
+                    "provider_name",
+                    "setup",
+                    "source_id",
+                    "source_label",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated repository"
+          }
+        },
+        "summary": "Set up repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "operationId": "settings.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public user settings shape; redacts the AI connector token.",
+                  "properties": {
+                    "ai_connector": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AiConnectorView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "timezone"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "User settings"
+          }
+        },
+        "summary": "Read settings",
+        "tags": [
+          "Settings"
+        ]
+      },
+      "put": {
+        "operationId": "settings.update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Timezone",
+              "schema": {
+                "properties": {
+                  "timezone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "timezone"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public user settings shape; redacts the AI connector token.",
+                  "properties": {
+                    "ai_connector": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AiConnectorView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "timezone"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated settings"
+          }
+        },
+        "summary": "Update timezone",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
+    "/api/settings/ai-connector": {
+      "delete": {
+        "operationId": "settings.deleteAiConnector",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public user settings shape; redacts the AI connector token.",
+                  "properties": {
+                    "ai_connector": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AiConnectorView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "timezone"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated settings"
+          }
+        },
+        "summary": "Delete AI connector",
+        "tags": [
+          "Settings"
+        ]
+      },
+      "put": {
+        "operationId": "settings.saveAiConnector",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "AI connector settings",
+              "schema": {
+                "properties": {
+                  "binary": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "name": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "relay_token": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "relay_url": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "review_prompt": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "timeout_secs": {
+                    "default": null,
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public user settings shape; redacts the AI connector token.",
+                  "properties": {
+                    "ai_connector": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AiConnectorView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "timezone"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated settings"
+          }
+        },
+        "summary": "Save AI connector",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
+    "/api/sources": {
+      "get": {
+        "operationId": "sources.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Sources"
+          }
+        },
+        "summary": "List sources",
+        "tags": [
+          "Sources"
+        ]
+      },
+      "post": {
+        "operationId": "sources.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Source credentials",
+              "schema": {
+                "properties": {
+                  "base_url": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "base_url",
+                  "label",
+                  "provider",
+                  "token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public source shape; never includes the API token.",
+                  "properties": {
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_sync_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "repository_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "token_set": {
+                      "type": "boolean"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "base_url",
+                    "created_at",
+                    "id",
+                    "label",
+                    "provider",
+                    "provider_name",
+                    "repository_count",
+                    "token_set",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created source"
+          }
+        },
+        "summary": "Create source",
+        "tags": [
+          "Sources"
+        ]
+      }
+    },
+    "/api/sources/{id}": {
+      "delete": {
+        "operationId": "sources.delete",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted source"
+          }
+        },
+        "summary": "Delete source",
+        "tags": [
+          "Sources"
+        ]
+      },
+      "patch": {
+        "operationId": "sources.update",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Source changes",
+              "schema": {
+                "properties": {
+                  "base_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "provider": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "token": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "username": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public source shape; never includes the API token.",
+                  "properties": {
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_sync_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "repository_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "token_set": {
+                      "type": "boolean"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "base_url",
+                    "created_at",
+                    "id",
+                    "label",
+                    "provider",
+                    "provider_name",
+                    "repository_count",
+                    "token_set",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated source"
+          }
+        },
+        "summary": "Update source",
+        "tags": [
+          "Sources"
+        ]
+      }
+    },
+    "/api/sources/{id}/sync": {
+      "post": {
+        "operationId": "sources.sync",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public source shape; never includes the API token.",
+                  "properties": {
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_sync_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "repository_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "token_set": {
+                      "type": "boolean"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "base_url",
+                    "created_at",
+                    "id",
+                    "label",
+                    "provider",
+                    "provider_name",
+                    "repository_count",
+                    "token_set",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Synced source"
+          }
+        },
+        "summary": "Sync source",
+        "tags": [
+          "Sources"
+        ]
+      }
+    },
+    "/api/workers": {
+      "get": {
+        "operationId": "workers.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkerInfo"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Workers"
+          }
+        },
+        "summary": "List workers",
+        "tags": [
+          "Workers"
+        ]
+      }
+    },
+    "/api/workflow-approvals": {
+      "get": {
+        "operationId": "approvals.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowApprovalView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Pending approvals"
+          }
+        },
+        "summary": "List waiting approvals",
+        "tags": [
+          "Approvals"
+        ]
+      }
+    },
+    "/api/workflow-approvals/{id}/decision": {
+      "post": {
+        "operationId": "approvals.decide",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Approve or refuse",
+              "schema": {
+                "properties": {
+                  "decision": {
+                    "$ref": "#/components/schemas/WorkflowApprovalDecision"
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One approval pause attached to a waiting workflow target.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "decided_at": {
+                      "default": null,
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "decided_by": {
+                      "default": null,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "decision": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/WorkflowApprovalDecision"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null
+                    },
+                    "description": {
+                      "default": "",
+                      "type": "string"
+                    },
+                    "diff": {
+                      "default": "",
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "default": null,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "review": {
+                      "default": null,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "step_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "verdict": {
+                      "default": null,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "id",
+                    "step_id",
+                    "title"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated approval"
+          }
+        },
+        "summary": "Decide approval",
+        "tags": [
+          "Approvals"
+        ]
+      }
+    },
+    "/api/workflows": {
+      "get": {
+        "operationId": "workflows.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowDescriptor"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Workflow definitions"
+          }
+        },
+        "summary": "List workflow actions",
+        "tags": [
+          "Workflows"
+        ]
+      }
+    },
+    "/api/workflows/runs": {
+      "get": {
+        "operationId": "workflows.listRuns",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowRun"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Workflow runs"
+          }
+        },
+        "summary": "List workflow runs",
+        "tags": [
+          "Workflows"
+        ]
+      },
+      "post": {
+        "operationId": "workflows.startRun",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Workflow, repositories and inputs",
+              "schema": {
+                "properties": {
+                  "inputs": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "default": {},
+                    "type": "object"
+                  },
+                  "repository_ids": {
+                    "default": [],
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "workflow_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "workflow_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One execution of a system workflow over one or many repositories.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "finished_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "default": {},
+                      "type": "object"
+                    },
+                    "repository_ids": {
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "results": {
+                      "default": [],
+                      "items": {
+                        "$ref": "#/components/schemas/WorkflowTargetResult"
+                      },
+                      "type": "array"
+                    },
+                    "status": {
+                      "$ref": "#/components/schemas/WorkflowRunStatus"
+                    },
+                    "total": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "workflow_id": {
+                      "type": "string"
+                    },
+                    "workflow_name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "id",
+                    "status",
+                    "total",
+                    "workflow_id",
+                    "workflow_name"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Started workflow run"
+          }
+        },
+        "summary": "Start workflow run",
+        "tags": [
+          "Workflows"
+        ]
+      }
+    },
+    "/api/workflows/runs/{id}": {
+      "get": {
+        "operationId": "workflows.getRun",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One execution of a system workflow over one or many repositories.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "finished_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "default": {},
+                      "type": "object"
+                    },
+                    "repository_ids": {
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "results": {
+                      "default": [],
+                      "items": {
+                        "$ref": "#/components/schemas/WorkflowTargetResult"
+                      },
+                      "type": "array"
+                    },
+                    "status": {
+                      "$ref": "#/components/schemas/WorkflowRunStatus"
+                    },
+                    "total": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "workflow_id": {
+                      "type": "string"
+                    },
+                    "workflow_name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "id",
+                    "status",
+                    "total",
+                    "workflow_id",
+                    "workflow_name"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workflow run"
+          }
+        },
+        "summary": "Get workflow run",
+        "tags": [
+          "Workflows"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "Local source-stove",
+      "url": "http://127.0.0.1:8090"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Sign-in and current user.",
+      "name": "Auth"
+    },
+    {
+      "description": "Available repository providers.",
+      "name": "Providers"
+    },
+    {
+      "description": "Enrolled repositories, issue and pull request views.",
+      "name": "Repositories"
+    },
+    {
+      "description": "Project grouping.",
+      "name": "Projects"
+    },
+    {
+      "description": "Provider accounts.",
+      "name": "Sources"
+    },
+    {
+      "description": "Email connector accounts and folding.",
+      "name": "IMAP"
+    },
+    {
+      "description": "Workflow actions and runs.",
+      "name": "Workflows"
+    },
+    {
+      "description": "Pending user approvals.",
+      "name": "Approvals"
+    },
+    {
+      "description": "User timezone and AI connector.",
+      "name": "Settings"
+    },
+    {
+      "description": "Outbound provider HTTP audit log.",
+      "name": "Audit"
+    },
+    {
+      "description": "Workflow worker pool.",
+      "name": "Workers"
+    },
+    {
+      "description": "Material Design icon paths.",
+      "name": "Icons"
+    }
+  ]
+}

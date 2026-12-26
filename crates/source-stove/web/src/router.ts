@@ -10,6 +10,7 @@ const knownRoutes = new Set([
   '/sources',
   '/email',
   '/workflows',
+  '/approvals',
   '/settings',
   '/audit',
 ])
@@ -36,6 +37,26 @@ export function repositoryItemsPath(repositoryId: string, kind: RepositoryItemsK
   return `/repositories/${encodeURIComponent(repositoryId)}/${kind}`
 }
 
+export interface PullRequestRoute {
+  id: string
+  number: number
+}
+
+export function parsePullRequestPath(pathname: string): PullRequestRoute | null {
+  const match = /^\/repositories\/([^/]+)\/pull-requests\/(\d+)$/.exec(pathname)
+  if (!match) {
+    return null
+  }
+  return {
+    id: decodeURIComponent(match[1]),
+    number: Number.parseInt(match[2], 10),
+  }
+}
+
+export function pullRequestPath(repositoryId: string, number: number): string {
+  return `/repositories/${encodeURIComponent(repositoryId)}/pull-requests/${number}`
+}
+
 export function parseProjectPath(pathname: string): string | null {
   const match = /^\/projects\/([^/]+)$/.exec(pathname)
   return match ? decodeURIComponent(match[1]) : null
@@ -49,6 +70,7 @@ function normalize(pathname: string): string {
   if (
     knownRoutes.has(pathname) ||
     parseRepositoryItemsPath(pathname) ||
+    parsePullRequestPath(pathname) ||
     parseProjectPath(pathname) !== null
   ) {
     return pathname

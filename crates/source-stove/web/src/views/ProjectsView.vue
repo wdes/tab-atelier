@@ -29,7 +29,7 @@ async function load(): Promise<void> {
     projects.value = projectList
     repositories.value = repositoryList
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -46,7 +46,7 @@ async function createProject(): Promise<void> {
     newName.value = ''
     await load()
   } catch (caught) {
-    createError.value = errorMessage(caught)
+    createError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
 }
 
@@ -68,7 +68,7 @@ async function saveRename(project: ProjectView): Promise<void> {
     editingId.value = null
     await load()
   } catch (caught) {
-    projectError.value = { id: project.id, message: errorMessage(caught) }
+    projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
   } finally {
     busyId.value = ''
   }
@@ -84,7 +84,7 @@ async function deleteProject(project: ProjectView): Promise<void> {
     await api.deleteProject(project.id)
     await load()
   } catch (caught) {
-    projectError.value = { id: project.id, message: errorMessage(caught) }
+    projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
   } finally {
     busyId.value = ''
   }
@@ -103,7 +103,7 @@ async function assign(project: ProjectView): Promise<void> {
     assignDraft[project.id] = ''
     await load()
   } catch (caught) {
-    projectError.value = { id: project.id, message: errorMessage(caught) }
+    projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
   } finally {
     busyId.value = ''
   }
@@ -116,7 +116,7 @@ async function unassign(project: ProjectView, repository: RepositoryView): Promi
     await api.unassignRepository(project.id, repository.id)
     await load()
   } catch (caught) {
-    projectError.value = { id: project.id, message: errorMessage(caught) }
+    projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
   } finally {
     busyId.value = ''
   }

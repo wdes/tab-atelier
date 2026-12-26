@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
-    CachedIssues, CachedPullRequests, ImapAccount, ImapAccountView, ImapFolder, ProjectView, RepoCounts, Repository,
-    RepositoryView, Source, SourceView, UserData, UserSettings, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
+    AiConnector, CachedIssues, CachedPullRequests, ImapAccount, ImapAccountView, ImapFolder, ProjectView,
+    PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewResponse, RepoCounts,
+    Repository, RepositoryView, Source, SourceView, UserData, UserSettings, UserSettingsView, WorkflowApproval,
+    WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
     WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
@@ -664,13 +666,142 @@ pub(crate) fn list_repository_pull_requests(
     Ok((view, pull_requests))
 }
 
+fn pull_request_review_key(repository_id: &str, number: u64, path: &str) -> String {
+    format!("{repository_id}:{number}:{path}")
+}
+
+/// Fetch one pull request with changed files and the user's persisted per-file
+/// review state.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories or provider failures.
+pub(crate) fn get_pull_request_detail(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    actor: &AuditActor,
+) -> Result<PullRequestDetailView, (u16, String)> {
+    if number == 0 {
+        return Err((400, "pull request number must be positive".to_owned()));
+    }
+    let (repository, source, repository_view) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let detail = provider
+        .fetch_pull_request_detail(&source, &repository, number, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    let data = state.lock_data();
+    let Some(user) = data.user(username) else {
+        return Err((404, "user not found".to_owned()));
+    };
+    let mut files = Vec::with_capacity(detail.files.len());
+    let mut reviewed_count = 0_usize;
+    for file in detail.files {
+        let stored = user
+            .pull_request_reviews
+            .get(&pull_request_review_key(repository_id, number, &file.path));
+        let changed_since_review = stored.is_some_and(|review| review.hash != file.content_hash);
+        let reviewed = stored.is_some_and(|review| review.hash == file.content_hash);
+        if reviewed {
+            reviewed_count += 1;
+        }
+        files.push(PullRequestFileView {
+            path: file.path,
+            old_path: file.old_path,
+            status: file.status,
+            additions: file.additions,
+            deletions: file.deletions,
+            diff: file.diff,
+            content_hash: file.content_hash,
+            binary: file.binary,
+            reviewed,
+            changed_since_review,
+        });
+    }
+    let total_count = files.len();
+    Ok(PullRequestDetailView {
+        repository: repository_view,
+        number,
+        title: detail.title,
+        state: detail.state,
+        draft: detail.draft,
+        author: detail.author,
+        source_branch: detail.source_branch,
+        target_branch: detail.target_branch,
+        created_at: detail.created_at,
+        updated_at: detail.updated_at,
+        web_url: detail.web_url,
+        files,
+        reviewed_count,
+        total_count,
+    })
+}
+
+/// Persist or clear the reviewed flag for one pull request file.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// storage failures.
+pub(crate) fn set_pull_request_file_review(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    path: &str,
+    hash: &str,
+    reviewed: bool,
+) -> Result<PullRequestReviewResponse, (u16, String)> {
+    if number == 0 {
+        return Err((400, "pull request number must be positive".to_owned()));
+    }
+    if path.is_empty() || path.len() > 4096 || path.chars().any(char::is_control) {
+        return Err((400, "invalid pull request file path".to_owned()));
+    }
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err((400, "invalid file content hash".to_owned()));
+    }
+    let mut data = state.lock_data();
+    let user = data.user_mut(username);
+    if !user
+        .repositories
+        .iter()
+        .any(|repository| repository.id == repository_id)
+    {
+        return Err((404, "repository not found".to_owned()));
+    }
+    let key = pull_request_review_key(repository_id, number, path);
+    if reviewed {
+        user.pull_request_reviews.insert(
+            key,
+            PullRequestFileReview {
+                hash: hash.to_owned(),
+                updated_at: now_unix(),
+            },
+        );
+    } else {
+        user.pull_request_reviews.remove(&key);
+    }
+    data.save().map_err(|error| (500, error))?;
+    Ok(PullRequestReviewResponse {
+        path: path.to_owned(),
+        content_hash: hash.to_owned(),
+        reviewed,
+        changed_since_review: false,
+    })
+}
+
 /// Read a user's interface settings.
 #[must_use]
-pub(crate) fn user_settings(state: &AppState, username: &str) -> UserSettings {
-    state
-        .lock_data()
-        .user(username)
-        .map_or_else(UserSettings::default, |user| user.settings.clone())
+pub(crate) fn user_settings(state: &AppState, username: &str) -> UserSettingsView {
+    state.lock_data().user(username).map_or_else(
+        || UserSettingsView::new(&UserSettings::default()),
+        |user| UserSettingsView::new(&user.settings),
+    )
 }
 
 /// Validate and persist a user's timezone setting.
@@ -678,7 +809,11 @@ pub(crate) fn user_settings(state: &AppState, username: &str) -> UserSettings {
 /// # Errors
 ///
 /// Returns an error for an unknown timezone or when state cannot be saved.
-pub(crate) fn update_user_settings(state: &AppState, username: &str, timezone: &str) -> Result<UserSettings, String> {
+pub(crate) fn update_user_settings(
+    state: &AppState,
+    username: &str,
+    timezone: &str,
+) -> Result<UserSettingsView, String> {
     let trimmed = timezone.trim();
     if trimmed.is_empty() {
         return Err("timezone is required".to_owned());
@@ -690,7 +825,118 @@ pub(crate) fn update_user_settings(state: &AppState, username: &str, timezone: &
     let mut data = state.lock_data();
     data.user_mut(username).settings.timezone.clone_from(&canonical);
     data.save()?;
-    Ok(UserSettings { timezone: canonical })
+    Ok(data.user(username).map_or_else(
+        || UserSettingsView::new(&UserSettings::default()),
+        |user| UserSettingsView::new(&user.settings),
+    ))
+}
+
+/// Validated AI connector form input.
+pub(crate) struct AiConnectorInput {
+    pub name: String,
+    pub kind: String,
+    pub binary: String,
+    pub relay_url: String,
+    pub relay_token: String,
+    pub review_prompt: String,
+    pub timeout_secs: Option<u64>,
+}
+
+/// Validate and persist the user's AI connector.
+///
+/// # Errors
+///
+/// Returns an error for invalid connector fields or when state cannot be saved.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn save_ai_connector(
+    state: &AppState,
+    username: &str,
+    input: &AiConnectorInput,
+) -> Result<UserSettingsView, String> {
+    let name = if input.name.trim().is_empty() {
+        "Catbus".to_owned()
+    } else {
+        input.name.trim().to_owned()
+    };
+    if name.chars().count() > 80 {
+        return Err("AI connector name is too long".to_owned());
+    }
+    let kind = input.kind.trim();
+    if kind != "catbus" {
+        return Err("only the catbus AI connector kind is supported".to_owned());
+    }
+    let binary = input.binary.trim();
+    if binary.is_empty() {
+        return Err("catbus-agent binary is required".to_owned());
+    }
+    if binary.len() > 512 || binary.chars().any(char::is_control) {
+        return Err("catbus-agent binary is invalid".to_owned());
+    }
+    let relay_url = input.relay_url.trim();
+    if relay_url.is_empty() {
+        return Err("relay URL is required".to_owned());
+    }
+    if relay_url.len() > 2048 {
+        return Err("relay URL is too long".to_owned());
+    }
+    let parsed_url = url::Url::parse(relay_url).map_err(|_error| "relay URL is invalid".to_owned())?;
+    if !matches!(parsed_url.scheme(), "http" | "https") {
+        return Err("relay URL must start with http:// or https://".to_owned());
+    }
+    if !parsed_url.username().is_empty() || parsed_url.password().is_some() {
+        return Err("relay URL must not contain credentials".to_owned());
+    }
+    let review_prompt = input.review_prompt.trim().to_owned();
+    if review_prompt.chars().count() > 16_384 {
+        return Err("review prompt is too long".to_owned());
+    }
+    let timeout_secs = input.timeout_secs.unwrap_or(180);
+    if !(10..=600).contains(&timeout_secs) {
+        return Err("timeout must be between 10 and 600 seconds".to_owned());
+    }
+    let mut data = state.lock_data();
+    let settings = &mut data.user_mut(username).settings;
+    let existing = settings.ai_connector.as_ref();
+    let connector_id = existing.map_or_else(|| uuid::Uuid::new_v4().to_string(), |connector| connector.id.clone());
+    let existing_token = existing
+        .map(|connector| connector.relay_token.clone())
+        .filter(|token| !token.is_empty());
+    let relay_token = if input.relay_token.trim().is_empty() {
+        existing_token.ok_or_else(|| "relay token is required".to_owned())?
+    } else {
+        input.relay_token.trim().to_owned()
+    };
+    if relay_token.len() > 8192 || relay_token.chars().any(char::is_control) {
+        return Err("relay token is invalid".to_owned());
+    }
+    settings.ai_connector = Some(AiConnector {
+        id: connector_id,
+        name,
+        kind: "catbus".to_owned(),
+        binary: binary.to_owned(),
+        relay_url: relay_url.to_owned(),
+        relay_token,
+        review_prompt,
+        timeout_secs,
+        updated_at: now_unix(),
+    });
+    let view = UserSettingsView::new(settings);
+    data.save()?;
+    Ok(view)
+}
+
+/// Remove the user's AI connector.
+///
+/// # Errors
+///
+/// Returns an error when state cannot be saved.
+pub(crate) fn delete_ai_connector(state: &AppState, username: &str) -> Result<UserSettingsView, String> {
+    let mut data = state.lock_data();
+    let settings = &mut data.user_mut(username).settings;
+    settings.ai_connector = None;
+    let view = UserSettingsView::new(settings);
+    data.save()?;
+    Ok(view)
 }
 
 // ---------------------------------------------------------------------------
@@ -767,6 +1013,7 @@ pub fn start_workflow_run(
             }
         }
         let mut jobs = Vec::new();
+        let ai_connector = user.settings.ai_connector.clone();
         for id in &selected {
             let repository = user
                 .repositories
@@ -808,6 +1055,8 @@ pub fn start_workflow_run(
                     },
                 },
                 inputs: inputs.clone(),
+                ai_connector: ai_connector.clone(),
+                resume: None,
                 attempt: 0,
             });
         }
@@ -828,6 +1077,9 @@ pub fn start_workflow_run(
             let excess = user.workflow_runs.len() - 50;
             user.workflow_runs.drain(0..excess);
         }
+        let live_runs: std::collections::BTreeSet<String> =
+            user.workflow_runs.iter().map(|run| run.id.clone()).collect();
+        user.workflow_resumes.retain(|_, job| live_runs.contains(&job.run_id));
         data.save()?;
         (run, jobs)
     };
@@ -837,7 +1089,52 @@ pub fn start_workflow_run(
     Ok(run)
 }
 
+fn recompute_workflow_run(run: &mut WorkflowRun, now: u64) {
+    if run.results.len() < run.total {
+        run.status = WorkflowRunStatus::Running;
+        run.finished_at = None;
+        return;
+    }
+    if run
+        .results
+        .iter()
+        .any(|result| result.status == WorkflowTargetStatus::Running)
+    {
+        run.status = WorkflowRunStatus::Running;
+        run.finished_at = None;
+        return;
+    }
+    if run
+        .results
+        .iter()
+        .any(|result| result.status == WorkflowTargetStatus::Waiting)
+    {
+        run.status = WorkflowRunStatus::Waiting;
+        run.finished_at = None;
+        return;
+    }
+    let failed = run
+        .results
+        .iter()
+        .filter(|result| {
+            matches!(
+                result.status,
+                WorkflowTargetStatus::Failed | WorkflowTargetStatus::Refused
+            )
+        })
+        .count();
+    run.status = if run.results.is_empty() || failed == run.results.len() {
+        WorkflowRunStatus::Failed
+    } else if failed == 0 {
+        WorkflowRunStatus::Success
+    } else {
+        WorkflowRunStatus::Partial
+    };
+    run.finished_at = Some(now);
+}
+
 /// Apply a completed worker job to its workflow run and audit log.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers::JobCompletion) {
     let crate::workers::JobCompletion { job, result, .. } = completion;
     let actor = AuditActor::user(&job.username);
@@ -866,51 +1163,246 @@ pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers
             last_action_at: now_unix(),
         });
     }
+    let now = now_unix();
     let mut data = state.lock_data();
     let user = data.user_mut(&job.username);
-    let Some(run) = user.workflow_runs.iter_mut().find(|run| run.id == job.run_id) else {
+    let Some(run_index) = user.workflow_runs.iter().position(|run| run.id == job.run_id) else {
         return;
     };
-    if run
-        .results
-        .iter()
-        .any(|result| result.repository_id == job.repository.id)
+    let mut paused = None;
+    let mut remove_resume = None;
     {
-        return;
-    }
-    run.results.push(WorkflowTargetResult {
-        repository_id: job.repository.id.clone(),
-        repository_path: job.repository.path.clone(),
-        provider: job.repository.provider.clone(),
-        status: result.status,
-        summary: result.summary,
-        stdout: result.stdout,
-        stderr: result.stderr,
-        outputs: result.outputs,
-        steps: result.steps,
-        runtime: result.runtime,
-        exit_code: result.exit_code,
-        started_at: result.started_at,
-        finished_at: result.finished_at,
-    });
-    if run.results.len() >= run.total {
-        let failed = run
-            .results
-            .iter()
-            .filter(|result| result.status == WorkflowTargetStatus::Failed)
-            .count();
-        run.status = if run.results.is_empty() || failed == run.results.len() {
-            WorkflowRunStatus::Failed
-        } else if failed == 0 {
-            WorkflowRunStatus::Success
+        let run = &mut user.workflow_runs[run_index];
+        if result.status == WorkflowTargetStatus::Waiting {
+            let (Some(pending), Some(resume)) = (result.approval.clone(), result.resume.clone()) else {
+                log::error!("source-stove: waiting workflow result missing approval state");
+                return;
+            };
+            let approval_id = uuid::Uuid::new_v4().to_string();
+            let approval = WorkflowApproval {
+                id: approval_id.clone(),
+                step_id: pending.step_id,
+                title: pending.title,
+                description: pending.description,
+                diff: pending.diff,
+                review: pending.review,
+                verdict: pending.verdict,
+                note: pending.note,
+                created_at: now,
+                decision: None,
+                decided_at: None,
+                decided_by: None,
+            };
+            let target = WorkflowTargetResult {
+                repository_id: job.repository.id.clone(),
+                repository_path: job.repository.path.clone(),
+                provider: job.repository.provider.clone(),
+                status: WorkflowTargetStatus::Waiting,
+                summary: result.summary,
+                stdout: result.stdout,
+                stderr: result.stderr,
+                outputs: result.outputs,
+                steps: result.steps,
+                runtime: result.runtime,
+                exit_code: result.exit_code,
+                started_at: result.started_at,
+                finished_at: result.finished_at,
+                approval: Some(approval),
+            };
+            if let Some(index) = run
+                .results
+                .iter()
+                .position(|existing| existing.repository_id == job.repository.id)
+            {
+                if let Some(old_approval) = run.results[index].approval.as_ref()
+                    && old_approval.decision.is_none()
+                {
+                    remove_resume = Some(old_approval.id.clone());
+                }
+                run.results[index] = target;
+            } else {
+                run.results.push(target);
+            }
+            let mut paused_job = job.clone();
+            paused_job.job_id = uuid::Uuid::new_v4().to_string();
+            paused_job.attempt = 0;
+            paused_job.resume = Some(resume);
+            paused = Some((approval_id, paused_job));
         } else {
-            WorkflowRunStatus::Partial
-        };
-        run.finished_at = Some(now_unix());
+            let existing_approval = run
+                .results
+                .iter()
+                .find(|existing| existing.repository_id == job.repository.id)
+                .and_then(|existing| existing.approval.clone());
+            if let Some(approval) = existing_approval.as_ref()
+                && approval.decision.is_none()
+            {
+                remove_resume = Some(approval.id.clone());
+            }
+            let target = WorkflowTargetResult {
+                repository_id: job.repository.id.clone(),
+                repository_path: job.repository.path.clone(),
+                provider: job.repository.provider.clone(),
+                status: result.status,
+                summary: result.summary,
+                stdout: result.stdout,
+                stderr: result.stderr,
+                outputs: result.outputs,
+                steps: result.steps,
+                runtime: result.runtime,
+                exit_code: result.exit_code,
+                started_at: result.started_at,
+                finished_at: result.finished_at,
+                approval: existing_approval,
+            };
+            if let Some(index) = run
+                .results
+                .iter()
+                .position(|existing| existing.repository_id == job.repository.id)
+            {
+                run.results[index] = target;
+            } else {
+                run.results.push(target);
+            }
+        }
+        recompute_workflow_run(run, now);
+    }
+    if let Some(id) = remove_resume {
+        user.workflow_resumes.remove(&id);
+    }
+    if let Some((id, paused_job)) = paused {
+        user.workflow_resumes.insert(id, paused_job);
     }
     if let Err(error) = data.save() {
         log::error!("source-stove: save workflow completion: {error}");
     }
+}
+
+/// List all pending workflow approvals for a user, newest first.
+#[must_use]
+pub(crate) fn list_workflow_approvals(state: &AppState, username: &str) -> Vec<WorkflowApprovalView> {
+    let data = state.lock_data();
+    let Some(user) = data.user(username) else {
+        return Vec::new();
+    };
+    let mut views = Vec::new();
+    for run in &user.workflow_runs {
+        for target in &run.results {
+            if target.status != WorkflowTargetStatus::Waiting {
+                continue;
+            }
+            let Some(approval) = target.approval.as_ref() else {
+                continue;
+            };
+            if approval.decision.is_some() {
+                continue;
+            }
+            views.push(WorkflowApprovalView {
+                approval: approval.clone(),
+                run_id: run.id.clone(),
+                workflow_id: run.workflow_id.clone(),
+                workflow_name: run.workflow_name.clone(),
+                repository_id: target.repository_id.clone(),
+                repository_path: target.repository_path.clone(),
+                provider: target.provider.clone(),
+                run_created_at: run.created_at,
+                steps: target.steps.clone(),
+                outputs: target.outputs.clone(),
+            });
+        }
+    }
+    views.sort_by(|left, right| {
+        right
+            .approval
+            .created_at
+            .cmp(&left.approval.created_at)
+            .then_with(|| left.approval.id.cmp(&right.approval.id))
+    });
+    views
+}
+
+/// Approve or refuse a waiting workflow target.
+///
+/// # Errors
+///
+/// Returns an HTTP-style status and message for missing, already-decided or
+/// unresumable approvals and state save failures.
+pub(crate) fn decide_workflow_approval(
+    state: &Arc<AppState>,
+    username: &str,
+    approval_id: &str,
+    decision: WorkflowApprovalDecision,
+) -> Result<WorkflowApproval, (u16, String)> {
+    let mut job_to_submit = None;
+    let updated_approval;
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut(username);
+        let mut located = None;
+        for (run_index, run) in user.workflow_runs.iter().enumerate() {
+            for (target_index, target) in run.results.iter().enumerate() {
+                if target
+                    .approval
+                    .as_ref()
+                    .is_some_and(|approval| approval.id == approval_id)
+                {
+                    located = Some((run_index, target_index));
+                    break;
+                }
+            }
+            if located.is_some() {
+                break;
+            }
+        }
+        let Some((run_index, target_index)) = located else {
+            return Err((404, "approval not found".to_owned()));
+        };
+        if decision == WorkflowApprovalDecision::Approve && !user.workflow_resumes.contains_key(approval_id) {
+            return Err((500, "paused workflow job is missing".to_owned()));
+        }
+        let now = now_unix();
+        {
+            let target = &mut user.workflow_runs[run_index].results[target_index];
+            if target.status != WorkflowTargetStatus::Waiting {
+                return Err((409, "workflow target is not waiting for approval".to_owned()));
+            }
+            let Some(approval) = target.approval.as_mut() else {
+                return Err((404, "approval not found".to_owned()));
+            };
+            if approval.decision.is_some() {
+                return Err((409, "approval was already decided".to_owned()));
+            }
+            approval.decision = Some(decision);
+            approval.decided_at = Some(now);
+            approval.decided_by = Some(username.to_owned());
+            updated_approval = approval.clone();
+            if decision == WorkflowApprovalDecision::Approve {
+                target.status = WorkflowTargetStatus::Running;
+                "approved; resuming workflow".clone_into(&mut target.summary);
+            } else {
+                target.status = WorkflowTargetStatus::Refused;
+                "refused by user".clone_into(&mut target.summary);
+            }
+            target.finished_at = now;
+        }
+        if decision == WorkflowApprovalDecision::Approve {
+            if let Some(mut job) = user.workflow_resumes.remove(approval_id) {
+                job.job_id = uuid::Uuid::new_v4().to_string();
+                job.attempt = 0;
+                job.ai_connector.clone_from(&user.settings.ai_connector);
+                job_to_submit = Some(job);
+            }
+        } else {
+            user.workflow_resumes.remove(approval_id);
+        }
+        recompute_workflow_run(&mut user.workflow_runs[run_index], now);
+        data.save()
+            .map_err(|error| (500, format!("save approval decision: {error}")))?;
+    }
+    if let Some(job) = job_to_submit {
+        state.workers.submit(job);
+    }
+    Ok(updated_approval)
 }
 
 /// List a user's workflow runs, newest first.

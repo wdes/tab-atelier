@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! Framework-neutral `OpenAPI` 3.1 document for the source-stove API.
+//!
+//! The document is the input of `scripts/web-api-generate.sh`, which runs
+//! `openapi-typescript` and the typed facade generator.
+
+use std::collections::BTreeMap;
+
+use tab_atelier_api::openapi::{Route, SpecInfo, json};
+
+use crate::audit::AuditEntry;
+use crate::data::{
+    ImapAccountView, ProjectView, PullRequestDetailView, PullRequestReviewResponse, RepositoryView, SourceView,
+    UserSettingsView, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
+};
+use crate::providers::ProviderDescriptor;
+use crate::routes::{
+    ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
+    ProjectName, RepositoryIssuesResponse, RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest,
+    SetPullRequestReviewRequest, UpdateSettingsRequest, UpdateSource,
+};
+use crate::workers::WorkerInfo;
+use crate::workflows::WorkflowDescriptor;
+
+/// Specification metadata shared by the served document and generators.
+#[must_use]
+pub fn info() -> SpecInfo {
+    SpecInfo {
+        title: "source-stove",
+        description: "Source Stove provider, workflow, approval and repository review API.",
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        license: ("MPL-2.0", "https://www.mozilla.org/en-US/MPL/2.0/"),
+        servers: vec![("http://127.0.0.1:8090", "Local source-stove")],
+        tags: vec![
+            ("Auth", "Sign-in and current user."),
+            ("Providers", "Available repository providers."),
+            ("Repositories", "Enrolled repositories, issue and pull request views."),
+            ("Projects", "Project grouping."),
+            ("Sources", "Provider accounts."),
+            ("IMAP", "Email connector accounts and folding."),
+            ("Workflows", "Workflow actions and runs."),
+            ("Approvals", "Pending user approvals."),
+            ("Settings", "User timezone and AI connector."),
+            ("Audit", "Outbound provider HTTP audit log."),
+            ("Workers", "Workflow worker pool."),
+            ("Icons", "Material Design icon paths."),
+        ],
+        security: Vec::new(),
+    }
+}
+
+/// All HTTP operations exposed by the web UI and API.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn routes() -> Vec<Route> {
+    vec![
+        Route::post("/api/auth/login", "Auth", "Sign in")
+            .operation_id("auth.login")
+            .body::<LoginRequest>("Username and password")
+            .json::<MeResponse>(200, "Signed in")
+            .unauthorized(),
+        Route::post("/api/auth/logout", "Auth", "Sign out")
+            .operation_id("auth.logout")
+            .described(204, "Signed out"),
+        Route::get("/api/auth/me", "Auth", "Current user")
+            .operation_id("auth.me")
+            .ok::<MeResponse>("Signed-in user")
+            .unauthorized(),
+        Route::get("/api/providers", "Providers", "List providers")
+            .operation_id("providers.list")
+            .ok::<Vec<ProviderDescriptor>>("Providers"),
+        Route::get("/api/overview", "Repositories", "Overview")
+            .operation_id("overview.get")
+            .ok::<Overview>("Projects and repositories"),
+        Route::get("/api/repositories", "Repositories", "List repositories")
+            .operation_id("repositories.list")
+            .ok::<Vec<RepositoryView>>("Enrolled repositories"),
+        Route::get(
+            "/api/repositories/dismissed",
+            "Repositories",
+            "List dismissed repositories",
+        )
+        .operation_id("repositories.dismissed")
+        .ok::<Vec<RepositoryView>>("Dismissed repositories"),
+        Route::post("/api/repositories/{id}/setup", "Repositories", "Set up repository")
+            .operation_id("repositories.setup")
+            .ok::<RepositoryView>("Updated repository"),
+        Route::post("/api/repositories/{id}/dismiss", "Repositories", "Dismiss repository")
+            .operation_id("repositories.dismiss")
+            .ok::<RepositoryView>("Updated repository"),
+        Route::post("/api/repositories/{id}/restore", "Repositories", "Restore repository")
+            .operation_id("repositories.restore")
+            .ok::<RepositoryView>("Updated repository"),
+        Route::post("/api/repositories/{id}/refresh", "Repositories", "Refresh repository")
+            .operation_id("repositories.refresh")
+            .ok::<RepositoryView>("Updated repository"),
+        Route::get(
+            "/api/repositories/{id}/issues",
+            "Repositories",
+            "List repository issues",
+        )
+        .operation_id("repositories.issues")
+        .ok::<RepositoryIssuesResponse>("Repository issues"),
+        Route::get(
+            "/api/repositories/{id}/pull-requests",
+            "Repositories",
+            "List repository pull requests",
+        )
+        .operation_id("repositories.pullRequests")
+        .ok::<RepositoryPullRequestsResponse>("Repository pull requests"),
+        Route::get(
+            "/api/repositories/{id}/pull-requests/{number}",
+            "Repositories",
+            "Pull request detail",
+        )
+        .operation_id("repositories.pullRequest")
+        .ok::<PullRequestDetailView>("Pull request with changed files"),
+        Route::put(
+            "/api/repositories/{id}/pull-requests/{number}/review",
+            "Repositories",
+            "Persist pull request file approval",
+        )
+        .operation_id("repositories.reviewFile")
+        .body::<SetPullRequestReviewRequest>("File path, content hash and reviewed state")
+        .ok::<PullRequestReviewResponse>("Stored file review state"),
+        Route::get("/api/projects", "Projects", "List projects")
+            .operation_id("projects.list")
+            .ok::<Vec<ProjectView>>("Projects"),
+        Route::post("/api/projects", "Projects", "Create project")
+            .operation_id("projects.create")
+            .body::<ProjectName>("Project name")
+            .json::<ProjectView>(201, "Created project"),
+        Route::patch("/api/projects/{id}", "Projects", "Rename project")
+            .operation_id("projects.rename")
+            .body::<ProjectName>("New project name")
+            .ok::<ProjectView>("Renamed project"),
+        Route::delete("/api/projects/{id}", "Projects", "Delete project")
+            .operation_id("projects.delete")
+            .described(204, "Deleted project"),
+        Route::post(
+            "/api/projects/{project_id}/repositories/{repository_id}",
+            "Projects",
+            "Assign repository to project",
+        )
+        .operation_id("projects.assign")
+        .ok::<RepositoryView>("Updated repository"),
+        Route::delete(
+            "/api/projects/{project_id}/repositories/{repository_id}",
+            "Projects",
+            "Unassign repository from project",
+        )
+        .operation_id("projects.unassign")
+        .ok::<RepositoryView>("Updated repository"),
+        Route::get("/api/sources", "Sources", "List sources")
+            .operation_id("sources.list")
+            .ok::<Vec<SourceView>>("Sources"),
+        Route::post("/api/sources", "Sources", "Create source")
+            .operation_id("sources.create")
+            .body::<CreateSource>("Source credentials")
+            .json::<SourceView>(201, "Created source"),
+        Route::patch("/api/sources/{id}", "Sources", "Update source")
+            .operation_id("sources.update")
+            .body::<UpdateSource>("Source changes")
+            .ok::<SourceView>("Updated source"),
+        Route::delete("/api/sources/{id}", "Sources", "Delete source")
+            .operation_id("sources.delete")
+            .described(204, "Deleted source"),
+        Route::post("/api/sources/{id}/sync", "Sources", "Sync source")
+            .operation_id("sources.sync")
+            .ok::<SourceView>("Synced source"),
+        Route::get("/api/imap", "IMAP", "List IMAP accounts")
+            .operation_id("imap.list")
+            .ok::<Vec<ImapAccountView>>("IMAP accounts"),
+        Route::post("/api/imap", "IMAP", "Create IMAP account")
+            .operation_id("imap.create")
+            .body::<CreateImap>("IMAP credentials")
+            .json::<ImapAccountView>(201, "Created IMAP account"),
+        Route::post("/api/imap/{id}/poll", "IMAP", "Poll IMAP account now")
+            .operation_id("imap.poll")
+            .ok::<ImapAccountView>("Polled IMAP account"),
+        Route::get("/api/imap/{id}/folders", "IMAP", "Reload IMAP folders")
+            .operation_id("imap.folders")
+            .ok::<ImapAccountView>("Account with refreshed folders"),
+        Route::put("/api/imap/{id}/folders", "IMAP", "Save selected IMAP folders")
+            .operation_id("imap.saveFolders")
+            .body::<FolderSelection>("Selected folder paths")
+            .ok::<ImapAccountView>("Updated IMAP account"),
+        Route::delete("/api/imap/{id}", "IMAP", "Delete IMAP account")
+            .operation_id("imap.delete")
+            .described(204, "Deleted IMAP account"),
+        Route::get("/api/workers", "Workers", "List workers")
+            .operation_id("workers.list")
+            .ok::<Vec<WorkerInfo>>("Workers"),
+        Route::get("/api/audit", "Audit", "Latest outbound provider requests")
+            .operation_id("audit.list")
+            .ok::<Vec<AuditEntry>>("Audit entries"),
+        Route::get("/api/settings", "Settings", "Read settings")
+            .operation_id("settings.get")
+            .ok::<UserSettingsView>("User settings"),
+        Route::put("/api/settings", "Settings", "Update timezone")
+            .operation_id("settings.update")
+            .body::<UpdateSettingsRequest>("Timezone")
+            .ok::<UserSettingsView>("Updated settings"),
+        Route::put("/api/settings/ai-connector", "Settings", "Save AI connector")
+            .operation_id("settings.saveAiConnector")
+            .body::<SaveAiConnectorRequest>("AI connector settings")
+            .ok::<UserSettingsView>("Updated settings"),
+        Route::delete("/api/settings/ai-connector", "Settings", "Delete AI connector")
+            .operation_id("settings.deleteAiConnector")
+            .ok::<UserSettingsView>("Updated settings"),
+        Route::get("/api/icons", "Icons", "Material Design icon paths")
+            .operation_id("icons.list")
+            .ok::<BTreeMap<String, String>>("Icon path map"),
+        Route::get("/api/workflows", "Workflows", "List workflow actions")
+            .operation_id("workflows.list")
+            .ok::<Vec<WorkflowDescriptor>>("Workflow definitions"),
+        Route::get("/api/workflows/runs", "Workflows", "List workflow runs")
+            .operation_id("workflows.listRuns")
+            .ok::<Vec<WorkflowRun>>("Workflow runs"),
+        Route::post("/api/workflows/runs", "Workflows", "Start workflow run")
+            .operation_id("workflows.startRun")
+            .body::<RunWorkflowRequest>("Workflow, repositories and inputs")
+            .json::<WorkflowRun>(202, "Started workflow run"),
+        Route::get("/api/workflows/runs/{id}", "Workflows", "Get workflow run")
+            .operation_id("workflows.getRun")
+            .ok::<WorkflowRun>("Workflow run"),
+        Route::get("/api/workflow-approvals", "Approvals", "List waiting approvals")
+            .operation_id("approvals.list")
+            .ok::<Vec<WorkflowApprovalView>>("Pending approvals"),
+        Route::post("/api/workflow-approvals/{id}/decision", "Approvals", "Decide approval")
+            .operation_id("approvals.decide")
+            .body::<ApprovalDecisionRequest>("Approve or refuse")
+            .ok::<WorkflowApproval>("Updated approval"),
+    ]
+}
+
+/// The assembled `OpenAPI` document as pretty-printed JSON.
+#[must_use]
+pub fn json_document() -> String {
+    json(&info(), &routes())
+}

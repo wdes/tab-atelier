@@ -20,7 +20,7 @@ async function submit(): Promise<void> {
     password.value = ''
     emit('signedIn', me.username)
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busy.value = false
   }

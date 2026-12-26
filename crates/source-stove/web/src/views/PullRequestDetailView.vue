@@ -1,0 +1,192 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script setup lang="ts">
+import { computed, onMounted, ref, watch, defineAsyncComponent } from 'vue'
+import { api, errorMessage } from '../api'
+import { formatDateTime } from '../datetime'
+const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
+import FormError from '../components/FormError.vue'
+import MdIcon from '../components/MdIcon.vue'
+import { navigate } from '../router'
+import type { PullRequestDetailView, PullRequestFileView } from '../types'
+
+const props = defineProps<{
+  repositoryId: string
+  number: number
+}>()
+
+const loading = ref(true)
+const error = ref('')
+const detail = ref<PullRequestDetailView | null>(null)
+const expanded = ref<Record<string, boolean>>({})
+const busy = ref<Record<string, boolean>>({})
+
+const reviewedCount = computed(
+  () => detail.value?.files.filter((file) => file.reviewed).length ?? 0,
+)
+
+async function load(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const result = await api.repositoryPullRequest(props.repositoryId, props.number)
+    detail.value = result
+    const first = result.files[0]
+    expanded.value = first ? { [first.path]: true } : {}
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(() => [props.repositoryId, props.number], load)
+onMounted(load)
+
+function toggleExpanded(file: PullRequestFileView): void {
+  expanded.value = { ...expanded.value, [file.path]: !expanded.value[file.path] }
+}
+
+async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<void> {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) {
+    return
+  }
+  const checked = target.checked
+  const previous = file.reviewed
+  file.reviewed = checked
+  busy.value = { ...busy.value, [file.path]: true }
+  error.value = ''
+  try {
+    const response = await api.setPullRequestFileReview(
+      props.repositoryId,
+      props.number,
+      file.path,
+      file.content_hash,
+      checked,
+    )
+    file.reviewed = response.reviewed
+    file.changed_since_review = response.changed_since_review
+  } catch (caught) {
+    file.reviewed = previous
+    target.checked = previous
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    const next = { ...busy.value }
+    delete next[file.path]
+    busy.value = next
+  }
+}
+
+function statusClass(status: string): string {
+  switch (status) {
+    case 'added':
+      return 'text-bg-success'
+    case 'deleted':
+      return 'text-bg-danger'
+    case 'renamed':
+      return 'text-bg-info'
+    default:
+      return 'text-bg-secondary'
+  }
+}
+
+function fileTitle(file: PullRequestFileView): string {
+  return file.old_path && file.old_path !== file.path
+    ? `${file.old_path} -> ${file.path}`
+    : file.path
+}
+</script>
+
+<template>
+  <div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+      <div class="d-flex align-items-center gap-3">
+        <button class="btn btn-outline-secondary" @click="navigate('/repositories')">
+          <MdIcon name="back" :size="16" class="me-1" />Back
+        </button>
+        <div>
+          <h1 class="h2 mb-1 d-flex align-items-center gap-2">
+            <MdIcon name="pullRequest" :size="24" />
+            {{ detail ? detail.title : `Pull request #${props.number}` }}
+          </h1>
+          <div v-if="detail" class="small text-muted d-flex flex-wrap align-items-center gap-2">
+            <span class="repo-path">{{ detail.repository.path }}</span>
+            <span class="badge text-bg-dark">{{ detail.repository.provider_name }}</span>
+            <span class="badge" :class="detail.state === 'open' ? 'text-bg-success' : 'text-bg-secondary'">
+              {{ detail.state }}
+            </span>
+            <span v-if="detail.draft" class="badge text-bg-secondary">Draft</span>
+            <span>#{{ detail.number }}</span>
+            <span>{{ detail.source_branch }} -> {{ detail.target_branch }}</span>
+            <span v-if="detail.author">by {{ detail.author.name || detail.author.username }}</span>
+            <span v-if="detail.created_at">{{ formatDateTime(detail.created_at) }}</span>
+          </div>
+        </div>
+      </div>
+      <a
+        v-if="detail"
+        class="btn btn-outline-dark"
+        :href="detail.web_url"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <MdIcon name="openNew" :size="16" class="me-1" />Open on provider
+      </a>
+    </div>
+
+    <FormError :message="error" />
+    <div v-if="loading" class="text-center py-5 text-muted">Loading pull request...</div>
+
+    <template v-else-if="detail">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <span class="badge text-bg-light">{{ detail.total_count }} file(s)</span>
+        <span class="badge text-bg-success">{{ reviewedCount }} approved</span>
+        <span class="small text-muted">
+          Each approval is stored with the file diff hash; changing the file resets its approval.
+        </span>
+      </div>
+
+      <div v-if="detail.files.length === 0" class="card repo-card">
+        <div class="card-body text-center text-muted py-5">No changed files.</div>
+      </div>
+
+      <article v-for="file in detail.files" :key="file.path" class="card repo-card mb-2">
+        <div class="card-header bg-transparent d-flex flex-wrap align-items-center gap-2">
+          <input
+            class="form-check-input m-0"
+            type="checkbox"
+            :checked="file.reviewed"
+            :disabled="busy[file.path] === true"
+            :aria-label="`Approve ${file.path}`"
+            @change="toggleReviewed(file, $event)"
+          />
+          <button
+            class="btn btn-link p-0 text-start text-decoration-none flex-grow-1 file-toggle"
+            @click="toggleExpanded(file)"
+          >
+            <MdIcon :name="expanded[file.path] ? 'expandLess' : 'expandMore'" :size="16" class="me-1" />
+            <code>{{ fileTitle(file) }}</code>
+          </button>
+          <span class="badge" :class="statusClass(file.status)">{{ file.status }}</span>
+          <span class="small text-success">+{{ file.additions }}</span>
+          <span class="small text-danger">-{{ file.deletions }}</span>
+          <span v-if="file.reviewed" class="badge text-bg-success">
+            <MdIcon name="approved" :size="12" class="me-1" />Approved
+          </span>
+          <span v-if="file.changed_since_review" class="badge text-bg-warning">
+            Changed since approval
+          </span>
+        </div>
+        <div v-if="expanded[file.path]" class="card-body">
+          <div v-if="file.changed_since_review" class="alert alert-warning small py-2">
+            This file changed since it was approved; tick the box again to approve the new diff.
+          </div>
+          <p v-if="file.binary" class="text-muted small mb-0">
+            No text diff was provided for this file (binary, rename-only or too large).
+          </p>
+          <DiffBlock v-else :diff="file.diff" :path="file.path" />
+        </div>
+      </article>
+    </template>
+  </div>
+</template>

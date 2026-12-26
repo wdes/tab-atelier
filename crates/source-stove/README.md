@@ -26,6 +26,10 @@ providers and an IMAP mail watcher.
   bubbles; pull requests are grouped by target branch, sorted by creation date
   with drafts last, and show labels, approver avatar bubbles ("Approved by") and
   clearly separated assignee avatar bubbles ("Assignees").
+- Clicking a pull request opens its detail page with the changed files rendered
+  by `@git-diff-view/vue`. Each file has a persistent approval checkbox stored
+  per user with the file diff hash; when the provider returns a different hash
+  for that file, its approval is reset and the UI marks it changed.
 - Material Design Icons (the shared `material-design-icons` Rust crate used by
   the headless renderer) are exposed through `GET /api/icons` and used across
   the Vue UI.
@@ -51,7 +55,20 @@ scripts/cargo.sh build -p source-stove
 cd crates/source-stove/web
 bun install
 bun run build
+
+# regenerate OpenAPI types and the typed typed API facade
+bun run openapi:generate
 ```
+
+The UI uses the generated OpenAPI client: `source-stove openapi` emits
+`web/openapi.json`, `openapi-typescript` produces `src/api/types.gen.ts`, and
+`scripts/gen-api-facade.mjs` generates `src/api/api.gen.ts` with
+namespace/method helpers. `BaseApiClient`/`ApiClient` provide the typed
+fetch layer. The build runs `scripts/check-no-any-unknown.mjs` and forbids
+`any` and `unknown` TypeScript types in the source tree.
+
+`bun run bench:diff <pr.diff>...` benchmarks the `@git-diff-view/vue` file
+pipeline on unified diffs and reports per-file and total mount times.
 
 ## Run
 
@@ -67,7 +84,9 @@ Open `http://127.0.0.1:8090` and sign in. The home page deliberately starts
 empty: enroll a source in **Sources**, then use **Discover** to set up
 repositories or send them to **Dismissed**. Projects are created and populated
 on the **Projects** page. Add an IMAP account on **Email**, tick folders, and
-save the selection.
+save the selection. Configure an AI connector in **Settings** if you want
+Catbus review actions to run instead of being skipped. Pending workflow
+approvals are listed on the **Approvals** page.
 
 ### Environment variables
 
@@ -93,9 +112,22 @@ Built-in workflows:
 
 - **Update GitHub Actions and open PR** (`update-gh-actions-pr`): composite
   workflow with `title` and `description` inputs. Step `update` calls
-  `update-gh-actions`; step `open_pr` calls `open-pr` with
-  `diff = {{ steps.update.outputs.diff }}`, `title = {{ inputs.title }}` and
-  `description = {{ inputs.description }}`.
+  `update-gh-actions`; step `review` calls `catbus-review` with the generated
+  diff; step `approval` calls `request-approval` and pauses until a user
+  approves or refuses the diff in the **Approvals** page; step `open_pr` calls
+  `open-pr` with the diff, title and description after approval. Refusing stops
+  the workflow target without running `open-pr`. Empty diffs skip approval
+  automatically.
+- **Request user approval** (`request-approval`, kind `approval`): pauses a
+  composite workflow and lists the waiting target in the Approvals inbox with
+  its title, description, diff, optional AI review and verdict. Approving
+  resumes the workflow; refusing marks the target `refused` and stops it.
+- **AI review with Catbus agent** (`catbus-review`, kind `ai`): sends the diff
+  to the per-user AI connector configured in **Settings** (Catbus agent binary,
+  relay URL and token, review prompt, timeout). It runs `catbus-agent` headless
+  with tools disabled and returns `review`, `verdict`, `clean` and `note`
+  outputs. When no connector is configured, or the diff is empty, the action is
+  skipped with a clear note so user approval still works.
 - **Update GitHub Actions to latest** (`update-gh-actions`): reads
   `.github/workflows/*.yml|yaml` from a GitHub repository, resolves each
   `uses: owner/action@ref` to the action repository's latest release (or latest
@@ -121,10 +153,9 @@ outputs are written as a JSON object to `argv[2]` (also
 `SOURCE_STOVE_OUTPUT_FILE`). Temporary files are owner-only and removed after
 the run.
 
-`diff` outputs in the workflows UI are rendered by the shared
-`tab-atelier-render` crate (`/api/render/diff`): unified-diff parsing, line
-numbers, per-file sections, `syntect` syntax colours, and intra-line
-difftastic-style novel-token highlighting computed with `similar`.
+`diff` outputs and pull request files in the Source Stove UI are rendered
+with `@git-diff-view/vue` (`DiffView`). Source Stove keeps its own persistent
+per-file approval checkboxes; the library does not provide them.
 
 ## Workflow worker pool
 

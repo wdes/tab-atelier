@@ -14,6 +14,7 @@ pub mod data;
 pub mod events;
 pub mod icons;
 pub mod imap;
+pub mod openapi;
 pub mod providers;
 mod routes;
 pub mod server;

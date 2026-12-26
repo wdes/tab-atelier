@@ -10,6 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::util::write_private_atomic;
@@ -17,7 +18,7 @@ use crate::util::write_private_atomic;
 const MAX_STORED_ENTRIES: usize = 1_000;
 
 /// Who initiated an outbound HTTP request.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AuditActorKind {
     User,
@@ -25,7 +26,7 @@ pub enum AuditActorKind {
 }
 
 /// Actor attached to an audit entry. End-user actions store the user id.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct AuditActor {
     pub kind: AuditActorKind,
     #[serde(default)]
@@ -51,7 +52,7 @@ impl AuditActor {
 }
 
 /// One logged outbound provider HTTP request.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct AuditEntry {
     pub id: String,
     pub provider: String,

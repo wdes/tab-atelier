@@ -5,16 +5,20 @@
   "description": "Vue 3 + Vite + Bootstrap front end for source-stove.",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build && node scripts/format-assets.mjs",
-    "typecheck": "vue-tsc --noEmit",
+    "build": "node scripts/check-no-any-unknown.mjs && vue-tsc --noEmit && vite build && node scripts/format-assets.mjs",
+    "typecheck": "node scripts/check-no-any-unknown.mjs && vue-tsc --noEmit",
+    "bench:diff": "node scripts/bench-diff-view.mjs",
+    "openapi:generate": "cargo run -q --manifest-path ../../../Cargo.toml --bin source-stove -- openapi > openapi.json && openapi-typescript openapi.json -o src/api/types.gen.ts && node scripts/rewrite-openapi-types.mjs && node scripts/gen-api-facade.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@git-diff-view/vue": "^0.1.8",
     "bootstrap": "^5.3.9",
     "vue": "^3.5.48"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.2",
+    "openapi-typescript": "^7.13.0",
     "typescript": "^5.9.3",
     "vite": "^8.4.6",
     "vue-tsc": "^3.4.4"

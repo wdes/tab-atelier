@@ -10,12 +10,15 @@ use std::sync::Arc;
 use rocket::serde::Deserialize;
 use rocket::serde::json::Json;
 use rocket::{State, delete, get, options, patch, post, put};
+use schemars::JsonSchema;
 use serde::Serialize;
 use tab_atelier_api::{Reply, json_of};
 
 use crate::audit::AuditActor;
 use crate::auth::{clear_session_cookie, session_cookie};
-use crate::data::{ImapAccount, ImapAccountView, Project, ProjectView, RepositoryView, Source};
+use crate::data::{
+    ImapAccount, ImapAccountView, Project, ProjectView, RepositoryView, Source, WorkflowApprovalDecision,
+};
 use crate::imap::validate_security;
 use crate::providers::ProviderDescriptor;
 use crate::providers::{IssueItem, PullRequestItem};
@@ -29,13 +32,13 @@ fn state_of(state: Held<'_>) -> Arc<AppState> {
     Arc::clone(state.inner())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoginRequest {
     username: String,
     password: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateSource {
     provider: String,
     label: String,
@@ -45,7 +48,7 @@ pub struct CreateSource {
     token: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateSource {
     provider: Option<String>,
     label: Option<String>,
@@ -54,12 +57,12 @@ pub struct UpdateSource {
     token: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProjectName {
     name: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateImap {
     label: String,
     host: String,
@@ -74,13 +77,13 @@ fn default_imap_security() -> String {
     "tls".to_owned()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct FolderSelection {
     #[serde(default)]
     selected: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct RunWorkflowRequest {
     workflow_id: String,
     #[serde(default)]
@@ -89,40 +92,60 @@ pub struct RunWorkflowRequest {
     inputs: std::collections::BTreeMap<String, String>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct RenderDiffRequest {
-    diff: String,
-}
-
-#[derive(Debug, Serialize)]
-struct RenderDiffResponse {
-    html: String,
-}
-
-#[derive(Debug, Serialize)]
-struct Overview {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Overview {
     projects: Vec<ProjectView>,
     repositories: Vec<RepositoryView>,
 }
 
-#[derive(Debug, Serialize)]
-struct MeResponse {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MeResponse {
     username: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateSettingsRequest {
     timezone: String,
 }
 
-#[derive(Debug, Serialize)]
-struct RepositoryIssuesResponse {
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SaveAiConnectorRequest {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    binary: String,
+    #[serde(default)]
+    relay_url: String,
+    #[serde(default)]
+    relay_token: String,
+    #[serde(default)]
+    review_prompt: String,
+    #[serde(default)]
+    timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApprovalDecisionRequest {
+    decision: WorkflowApprovalDecision,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetPullRequestReviewRequest {
+    path: String,
+    hash: String,
+    reviewed: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RepositoryIssuesResponse {
     repository: RepositoryView,
     issues: Vec<IssueItem>,
 }
 
-#[derive(Debug, Serialize)]
-struct RepositoryPullRequestsResponse {
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RepositoryPullRequestsResponse {
     repository: RepositoryView,
     pull_requests: Vec<PullRequestItem>,
 }
@@ -857,6 +880,37 @@ pub fn update_settings(body: Json<UpdateSettingsRequest>, user: AuthUser, state:
     }
 }
 
+#[put("/api/settings/ai-connector", data = "<body>")]
+pub fn save_ai_connector(body: Json<SaveAiConnectorRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let request = body.into_inner();
+    match service::save_ai_connector(
+        &state,
+        &user.username,
+        &service::AiConnectorInput {
+            name: request.name,
+            kind: request.kind,
+            binary: request.binary,
+            relay_url: request.relay_url,
+            relay_token: request.relay_token,
+            review_prompt: request.review_prompt,
+            timeout_secs: request.timeout_secs,
+        },
+    ) {
+        Ok(settings) => reply(200, &settings),
+        Err(error) => api_error(400, &error),
+    }
+}
+
+#[delete("/api/settings/ai-connector")]
+pub fn delete_ai_connector(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    match service::delete_ai_connector(&state, &user.username) {
+        Ok(settings) => reply(200, &settings),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Repository issues / pull requests
 // ---------------------------------------------------------------------------
@@ -899,6 +953,57 @@ pub async fn repository_pull_requests(id: &str, user: AuthUser, state: Held<'_>)
         Ok(Err((status, message))) => api_error(status, &message),
         Err(error) => api_error(500, &error),
     }
+}
+
+#[get("/api/repositories/<id>/pull-requests/<number>")]
+pub async fn repository_pull_request_detail(id: &str, number: u64, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || {
+        service::get_pull_request_detail(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(detail)) => reply(200, &detail),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[put("/api/repositories/<id>/pull-requests/<number>/review", data = "<body>")]
+pub fn pull_request_file_review(
+    id: &str,
+    number: u64,
+    body: Json<SetPullRequestReviewRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    match service::set_pull_request_file_review(
+        &state,
+        &user.username,
+        id,
+        number,
+        &body.path,
+        &body.hash,
+        body.reviewed,
+    ) {
+        Ok(response) => reply(200, &response),
+        Err((status, message)) => api_error(status, &message),
+    }
+}
+
+#[get("/openapi.json")]
+pub fn openapi_document() -> (rocket::http::ContentType, String) {
+    (rocket::http::ContentType::JSON, crate::openapi::json_document())
 }
 
 #[get("/api/icons")]
@@ -944,10 +1049,24 @@ pub fn get_workflow_run(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
         .map_or_else(|| api_error(404, "workflow run not found"), |run| reply(200, &run))
 }
 
-#[post("/api/render/diff", data = "<body>")]
-pub fn render_diff(body: Json<RenderDiffRequest>, _user: AuthUser) -> Reply {
-    let html = tab_atelier_render::diff_to_html(&body.diff);
-    reply(200, &RenderDiffResponse { html })
+#[get("/api/workflow-approvals")]
+pub fn list_workflow_approvals(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    reply(200, &service::list_workflow_approvals(&state, &user.username))
+}
+
+#[post("/api/workflow-approvals/<id>/decision", data = "<body>")]
+pub fn decide_workflow_approval(
+    id: &str,
+    body: Json<ApprovalDecisionRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    match service::decide_workflow_approval(&state, &user.username, id, body.decision) {
+        Ok(approval) => reply(200, &approval),
+        Err((status, message)) => api_error(status, &message),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,16 +1175,22 @@ pub fn all() -> Vec<rocket::Route> {
         delete_imap,
         get_settings,
         update_settings,
+        save_ai_connector,
+        delete_ai_connector,
         audit_log,
         list_workers,
         repository_issues,
         repository_pull_requests,
+        repository_pull_request_detail,
+        pull_request_file_review,
+        openapi_document,
         icons,
         list_workflows,
         list_workflow_runs,
         start_workflow_run,
         get_workflow_run,
-        render_diff,
+        list_workflow_approvals,
+        decide_workflow_approval,
         index,
         assets,
         preflight,

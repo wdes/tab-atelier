@@ -31,7 +31,7 @@ async function load(): Promise<void> {
   try {
     repositories.value = await api.repositories()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -54,7 +54,7 @@ async function setup(repository: RepositoryView): Promise<void> {
   try {
     replaceRepository(await api.setupRepository(repository.id))
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }
@@ -66,7 +66,7 @@ async function refreshCounts(repository: RepositoryView): Promise<void> {
   try {
     replaceRepository(await api.refreshRepository(repository.id))
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }
@@ -79,7 +79,7 @@ async function dismiss(repository: RepositoryView): Promise<void> {
     await api.dismissRepository(repository.id)
     repositories.value = repositories.value.filter((item) => item.id !== repository.id)
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }

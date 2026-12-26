@@ -19,7 +19,7 @@ export class DateTimeFormatter {
   formatDate(value: string | number | null | undefined): string {
     const date = this.toDate(value)
     if (!date) {
-      return 'unknown date'
+      return 'date unavailable'
     }
     const formatter = this.formatter({
       year: 'numeric',

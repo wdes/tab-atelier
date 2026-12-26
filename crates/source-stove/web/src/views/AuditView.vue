@@ -21,7 +21,7 @@ async function load(): Promise<void> {
       .slice(0, 100)
     workers.value = workerList
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }

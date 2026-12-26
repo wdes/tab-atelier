@@ -9,9 +9,9 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError, PullRequestItem,
-    RemoteRepository, id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
-    required_str, string_field,
+    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
+    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, count_patch_lines, id_string,
+    json_array, optional_str, parse_labels, parse_people, parse_person, parse_u64_field, required_str, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source};
@@ -307,6 +307,85 @@ impl Provider for GitLabProvider {
         Ok(pull_requests)
     }
 
+    fn fetch_pull_request_detail(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<PullRequestDetail, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let detail_url = Self::project_api_url(&api, repository, &["merge_requests", &number_text])?;
+        let response = self
+            .http
+            .get(&detail_url, &borrowed, actor, "GitLab merge request details")?;
+        let meta: Value = response.json("GitLab merge request details")?;
+        let state_token = meta
+            .get("diff_refs")
+            .and_then(|diff_refs| string_field(diff_refs, "head_sha"))
+            .or_else(|| string_field(&meta, "sha"));
+        let mut files = Vec::new();
+        let mut page = 1_u32;
+        let mut used_changes = false;
+        loop {
+            let mut url = Self::project_api_url(&api, repository, &["merge_requests", &number_text, "diffs"])?;
+            url.query_pairs_mut()
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let Some(response) =
+                self.http
+                    .get_optional(&url, &borrowed, actor, "GitLab merge request diffs", &[404])?
+            else {
+                used_changes = true;
+                break;
+            };
+            let items = json_array(&response.body, "GitLab merge request diffs")?;
+            let count = items.len();
+            append_gitlab_files(&items, &mut files, state_token.as_deref());
+            if count < 100 || page >= 50 {
+                break;
+            }
+            page += 1;
+        }
+        if used_changes || (files.is_empty() && page > 1) {
+            let changes_url = Self::project_api_url(&api, repository, &["merge_requests", &number_text, "changes"])?;
+            let response = self
+                .http
+                .get(&changes_url, &borrowed, actor, "GitLab merge request changes")?;
+            let value: Value = response.json("GitLab merge request changes")?;
+            if let Some(items) = value.get("changes").and_then(Value::as_array) {
+                append_gitlab_files(items, &mut files, state_token.as_deref());
+            }
+        }
+        let state = match string_field(&meta, "state").as_deref() {
+            Some("opened") | None => "open".to_owned(),
+            Some(other) => other.to_owned(),
+        };
+        let draft = meta.get("draft").and_then(Value::as_bool).unwrap_or(false)
+            || meta.get("work_in_progress").and_then(Value::as_bool).unwrap_or(false);
+        Ok(PullRequestDetail {
+            number,
+            title: string_field(&meta, "title").unwrap_or_default(),
+            state,
+            draft,
+            author: meta
+                .get("author")
+                .and_then(|author| parse_person(author, &["username"], &["name", "username"])),
+            source_branch: string_field(&meta, "source_branch").unwrap_or_default(),
+            target_branch: string_field(&meta, "target_branch").unwrap_or_default(),
+            created_at: string_field(&meta, "created_at"),
+            updated_at: string_field(&meta, "updated_at"),
+            web_url: string_field(&meta, "web_url").unwrap_or_default(),
+            files,
+        })
+    }
+
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
         let repo_path = headers
             .get("x-gitlab-project-path")
@@ -318,6 +397,38 @@ impl Provider for GitLabProvider {
             repo_path,
             event_type: headers.get("x-gitlab-event").map(str::to_owned),
         })
+    }
+}
+
+fn append_gitlab_files(items: &[Value], files: &mut Vec<super::PullRequestFile>, state_token: Option<&str>) {
+    for item in items {
+        let Some(path) = string_field(item, "new_path").or_else(|| string_field(item, "old_path")) else {
+            continue;
+        };
+        if path.is_empty() {
+            continue;
+        }
+        let old_path = string_field(item, "old_path").filter(|old| old != &path);
+        let status = if item.get("new_file").and_then(Value::as_bool).unwrap_or(false) {
+            "added"
+        } else if item.get("deleted_file").and_then(Value::as_bool).unwrap_or(false) {
+            "deleted"
+        } else if item.get("renamed_file").and_then(Value::as_bool).unwrap_or(false) {
+            "renamed"
+        } else {
+            "modified"
+        };
+        let hunk_text = string_field(item, "diff");
+        let (additions, deletions) = hunk_text.as_deref().map_or((0, 0), count_patch_lines);
+        files.push(build_pull_request_file(
+            &path,
+            old_path.as_deref(),
+            status,
+            additions,
+            deletions,
+            hunk_text.as_deref(),
+            state_token,
+        ));
     }
 }
 

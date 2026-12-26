@@ -17,7 +17,7 @@ async function load(): Promise<void> {
   try {
     repositories.value = await api.dismissedRepositories()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -30,7 +30,7 @@ async function restore(repository: RepositoryView): Promise<void> {
     await api.restoreRepository(repository.id)
     repositories.value = repositories.value.filter((item) => item.id !== repository.id)
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }

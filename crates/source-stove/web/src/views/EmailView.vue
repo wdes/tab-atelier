@@ -48,7 +48,7 @@ async function load(): Promise<void> {
     accounts.value = await api.imapAccounts()
     syncSelections()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -92,7 +92,7 @@ async function createAccount(): Promise<void> {
       notice.value = `IMAP account "${label}" connected. Tick the folders to watch and save.`
     }
   } catch (caught) {
-    formError.value = errorMessage(caught)
+    formError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
 }
 
@@ -109,7 +109,7 @@ async function pollAccount(account: ImapAccountView): Promise<void> {
       notice.value = `Polled "${updated.label}".`
     }
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }
@@ -125,7 +125,7 @@ async function refreshFolders(account: ImapAccountView): Promise<void> {
     replaceAccount(updated)
     notice.value = `Loaded ${updated.folders.length} folders for "${updated.label}".`
   } catch (caught) {
-    failure = errorMessage(caught)
+    failure = errorMessage(caught instanceof Error ? caught : String(caught))
     await load()
   } finally {
     busyId.value = ''
@@ -145,7 +145,7 @@ async function saveFolders(account: ImapAccountView): Promise<void> {
     const count = updated.folders.filter((folder) => folder.selected).length
     notice.value = `Watching ${count} folder(s) on "${updated.label}".`
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }
@@ -163,7 +163,7 @@ async function removeAccount(account: ImapAccountView): Promise<void> {
     delete selections[account.id]
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }

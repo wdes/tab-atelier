@@ -5,51 +5,147 @@ import { api, errorMessage } from '../api'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { formatDateTime, getTimeZone, setTimeZone } from '../datetime'
+import type { AiConnectorView } from '../types'
 
 const timezone = ref(getTimeZone())
 const loading = ref(true)
 const saving = ref(false)
-const error = ref('')
-const notice = ref('')
-const zones = (() => {
-  try {
-    const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] }
-    if (typeof intl.supportedValuesOf === 'function') {
-      return intl.supportedValuesOf('timeZone')
-    }
-  } catch {
-    // Fall through to an empty datalist; the input still accepts any IANA zone.
+const timezoneError = ref('')
+const timezoneNotice = ref('')
+
+const connectorName = ref('Catbus')
+const connectorKind = ref('catbus')
+const connectorBinary = ref('catbus-agent')
+const connectorRelayUrl = ref('')
+const connectorRelayToken = ref('')
+const connectorReviewPrompt = ref('')
+const connectorTimeout = ref(180)
+const connectorConfigured = ref(false)
+const connectorTokenSet = ref(false)
+const connectorUpdatedAt = ref<number | null>(null)
+const aiSaving = ref(false)
+const aiRemoving = ref(false)
+const aiError = ref('')
+const aiNotice = ref('')
+
+const zones = [
+  'UTC',
+  'Africa/Cairo',
+  'Africa/Johannesburg',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'America/New_York',
+  'America/Sao_Paulo',
+  'Asia/Dubai',
+  'Asia/Hong_Kong',
+  'Asia/Kolkata',
+  'Asia/Shanghai',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+  'Europe/Berlin',
+  'Europe/London',
+  'Europe/Madrid',
+  'Europe/Paris',
+  'Europe/Rome',
+  'Pacific/Auckland',
+]
+
+function applyConnector(connector: AiConnectorView | null | undefined): void {
+  connectorRelayToken.value = ''
+  if (!connector) {
+    connectorConfigured.value = false
+    connectorTokenSet.value = false
+    connectorUpdatedAt.value = null
+    connectorName.value = 'Catbus'
+    connectorKind.value = 'catbus'
+    connectorBinary.value = 'catbus-agent'
+    connectorRelayUrl.value = ''
+    connectorReviewPrompt.value = ''
+    connectorTimeout.value = 180
+    return
   }
-  return []
-})()
+  connectorConfigured.value = true
+  connectorTokenSet.value = connector.relay_token_set
+  connectorUpdatedAt.value = connector.updated_at
+  connectorName.value = connector.name
+  connectorKind.value = connector.kind
+  connectorBinary.value = connector.binary
+  connectorRelayUrl.value = connector.relay_url
+  connectorReviewPrompt.value = connector.review_prompt
+  connectorTimeout.value = connector.timeout_secs
+}
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
+  timezoneError.value = ''
+  aiError.value = ''
   try {
     const settings = await api.settings()
     timezone.value = settings.timezone
     setTimeZone(settings.timezone)
+    applyConnector(settings.ai_connector)
   } catch (caught) {
-    error.value = errorMessage(caught)
+    timezoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
 }
 
-async function save(): Promise<void> {
+async function saveTimezone(): Promise<void> {
   saving.value = true
-  error.value = ''
-  notice.value = ''
+  timezoneError.value = ''
+  timezoneNotice.value = ''
   try {
     const settings = await api.updateSettings(timezone.value.trim())
     timezone.value = settings.timezone
     setTimeZone(settings.timezone)
-    notice.value = `Saved timezone ${settings.timezone}. All interface dates now use it.`
+    timezoneNotice.value = `Saved timezone ${settings.timezone}. All interface dates now use it.`
   } catch (caught) {
-    error.value = errorMessage(caught)
+    timezoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     saving.value = false
+  }
+}
+
+async function saveConnector(): Promise<void> {
+  aiSaving.value = true
+  aiError.value = ''
+  aiNotice.value = ''
+  try {
+    const settings = await api.saveAiConnector({
+      name: connectorName.value.trim(),
+      kind: connectorKind.value,
+      binary: connectorBinary.value.trim(),
+      relay_url: connectorRelayUrl.value.trim(),
+      relay_token: connectorRelayToken.value,
+      review_prompt: connectorReviewPrompt.value,
+      timeout_secs: Number(connectorTimeout.value),
+    })
+    applyConnector(settings.ai_connector)
+    aiNotice.value = 'Saved the AI connector. Catbus review actions can now run.'
+  } catch (caught) {
+    aiError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    aiSaving.value = false
+  }
+}
+
+async function removeConnector(): Promise<void> {
+  if (!window.confirm('Remove the AI connector? Catbus review actions will be skipped until one is configured.')) {
+    return
+  }
+  aiRemoving.value = true
+  aiError.value = ''
+  aiNotice.value = ''
+  try {
+    const settings = await api.deleteAiConnector()
+    applyConnector(settings.ai_connector)
+    aiNotice.value = 'Removed the AI connector.'
+  } catch (caught) {
+    aiError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    aiRemoving.value = false
   }
 }
 
@@ -61,42 +157,169 @@ onMounted(load)
     <div class="mb-4">
       <h1 class="h2 mb-1"><MdIcon name="settings" :size="24" class="me-1" />Settings</h1>
       <p class="text-muted mb-0">
-        Choose the timezone used to render every date and time in the interface.
+        Choose the timezone used to render dates and configure the AI connector used by workflow review actions.
       </p>
     </div>
 
-    <div class="card repo-card">
-      <div class="card-body">
-        <FormError :message="error" />
-        <div v-if="notice" class="alert alert-success small py-2 mb-2" role="status">{{ notice }}</div>
-        <div v-if="loading" class="text-muted">Loading...</div>
-        <form v-else @submit.prevent="save">
-          <label for="settings-timezone" class="form-label">Timezone</label>
-          <input
-            id="settings-timezone"
-            v-model="timezone"
-            class="form-control"
-            list="timezone-options"
-            placeholder="UTC"
-            required
-          />
-          <datalist id="timezone-options">
-            <option v-for="zone in zones" :key="zone" :value="zone"></option>
-          </datalist>
-          <div class="form-text">
-            Use an IANA timezone name, for example <code>Europe/Paris</code> or
-            <code>America/New_York</code>. The browser timezone is never used when
-            rendering dates.
+    <div v-if="loading" class="text-muted">Loading...</div>
+    <template v-else>
+      <div class="card repo-card mb-4">
+        <div class="card-body">
+          <h2 class="h5 mb-3">Timezone</h2>
+          <FormError :message="timezoneError" />
+          <div v-if="timezoneNotice" class="alert alert-success small py-2 mb-2" role="status">
+            {{ timezoneNotice }}
           </div>
-          <div class="small text-muted mt-3">
-            Preview: {{ formatDateTime(new Date().toISOString()) }} ({{ getTimeZone() }})
-          </div>
-          <button class="btn btn-warning mt-3" type="submit" :disabled="saving">
-            <MdIcon name="approved" :size="16" class="me-1" />
-            {{ saving ? 'Saving...' : 'Save timezone' }}
-          </button>
-        </form>
+          <form @submit.prevent="saveTimezone">
+            <label for="settings-timezone" class="form-label">Timezone</label>
+            <input
+              id="settings-timezone"
+              v-model="timezone"
+              class="form-control"
+              list="timezone-options"
+              placeholder="UTC"
+              required
+            />
+            <datalist id="timezone-options">
+              <option v-for="zone in zones" :key="zone" :value="zone"></option>
+            </datalist>
+            <div class="form-text">
+              Use an IANA timezone name, for example <code>Europe/Paris</code> or
+              <code>America/New_York</code>. The browser timezone is never used when
+              rendering dates.
+            </div>
+            <div class="small text-muted mt-3">
+              Preview: {{ formatDateTime(new Date().toISOString()) }} ({{ getTimeZone() }})
+            </div>
+            <button class="btn btn-warning mt-3" type="submit" :disabled="saving">
+              <MdIcon name="approved" :size="16" class="me-1" />
+              {{ saving ? 'Saving...' : 'Save timezone' }}
+            </button>
+          </form>
+        </div>
       </div>
-    </div>
+
+      <div class="card repo-card">
+        <div class="card-body">
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+            <h2 class="h5 mb-0 d-flex align-items-center gap-2">
+              <MdIcon name="ai" :size="20" />AI connector
+            </h2>
+            <span v-if="connectorConfigured" class="badge text-bg-success">Configured</span>
+            <span v-else class="badge text-bg-secondary">Not configured</span>
+            <span v-if="connectorConfigured && connectorTokenSet" class="badge text-bg-light">
+              Token saved
+            </span>
+            <span v-if="connectorUpdatedAt" class="small text-muted ms-auto">
+              Updated {{ formatDateTime(connectorUpdatedAt) }}
+            </span>
+          </div>
+          <p class="text-muted small mb-3">
+            The Catbus agent reviews diffs for the <code>catbus-review</code> workflow action.
+            When no connector is configured, that action is skipped with a notice.
+          </p>
+
+          <FormError :message="aiError" />
+          <div v-if="aiNotice" class="alert alert-success small py-2 mb-2" role="status">
+            {{ aiNotice }}
+          </div>
+
+          <form @submit.prevent="saveConnector">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label for="ai-name" class="form-label">Connector name</label>
+                <input id="ai-name" v-model="connectorName" class="form-control" placeholder="Catbus" />
+              </div>
+              <div class="col-md-6">
+                <label for="ai-kind" class="form-label">Connector type</label>
+                <select id="ai-kind" v-model="connectorKind" class="form-select">
+                  <option value="catbus">Catbus agent</option>
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label for="ai-binary" class="form-label">Catbus agent binary</label>
+                <input
+                  id="ai-binary"
+                  v-model="connectorBinary"
+                  class="form-control font-monospace"
+                  placeholder="catbus-agent"
+                  required
+                />
+                <div class="form-text">Command name on PATH or an absolute path.</div>
+              </div>
+              <div class="col-md-6">
+                <label for="ai-timeout" class="form-label">Timeout (seconds)</label>
+                <input
+                  id="ai-timeout"
+                  v-model.number="connectorTimeout"
+                  type="number"
+                  class="form-control"
+                  min="10"
+                  max="600"
+                  required
+                />
+              </div>
+              <div class="col-12">
+                <label for="ai-relay-url" class="form-label">Relay URL</label>
+                <input
+                  id="ai-relay-url"
+                  v-model="connectorRelayUrl"
+                  type="url"
+                  class="form-control font-monospace"
+                  placeholder="https://relay.example"
+                  required
+                />
+                <div class="form-text">
+                  Passed to catbus-agent as CATBUS_RELAY_URL. Credentials in the URL are rejected.
+                </div>
+              </div>
+              <div class="col-12">
+                <label for="ai-relay-token" class="form-label">Relay API token</label>
+                <input
+                  id="ai-relay-token"
+                  v-model="connectorRelayToken"
+                  type="password"
+                  class="form-control font-monospace"
+                  autocomplete="new-password"
+                  :placeholder="connectorTokenSet ? 'Leave blank to keep the saved token' : 'Relay bearer token'"
+                  :required="!connectorTokenSet"
+                />
+                <div class="form-text">
+                  Passed to catbus-agent as CATBUS_RELAY_TOKEN. The saved token is never shown again.
+                </div>
+              </div>
+              <div class="col-12">
+                <label for="ai-review-prompt" class="form-label">Review prompt (optional)</label>
+                <textarea
+                  id="ai-review-prompt"
+                  v-model="connectorReviewPrompt"
+                  class="form-control font-monospace"
+                  rows="7"
+                  placeholder="Leave blank for the built-in diff review checklist. End with VERDICT: clean or VERDICT: with findings."
+                ></textarea>
+                <div class="form-text">
+                  Used as the Catbus agent identity for review actions. Tools are disabled for the review.
+                </div>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+              <button class="btn btn-warning" type="submit" :disabled="aiSaving || aiRemoving">
+                <MdIcon name="approved" :size="16" class="me-1" />
+                {{ aiSaving ? 'Saving...' : 'Save AI connector' }}
+              </button>
+              <button
+                v-if="connectorConfigured"
+                class="btn btn-outline-danger"
+                type="button"
+                :disabled="aiSaving || aiRemoving"
+                @click="removeConnector"
+              >
+                {{ aiRemoving ? 'Removing...' : 'Remove connector' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </template>
   </div>
 </template>

@@ -26,6 +26,8 @@ struct Cli {
 enum Command {
     /// Run the web server and IMAP background worker.
     Serve(ServeArgs),
+    /// Print the `OpenAPI` document as JSON.
+    Openapi,
     /// Create and manage user accounts.
     #[command(subcommand)]
     User(UserCommand),
@@ -79,9 +81,14 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Openapi) {
+        println!("{}", source_stove::openapi::json_document());
+        return Ok(());
+    }
     let state_dir = config::resolve_state_dir(cli.state.as_ref());
     ensure_owned_state_dir(&state_dir)?;
     match cli.command {
+        Command::Openapi => Ok(()),
         Command::Serve(args) => {
             let bind: SocketAddr = args
                 .listen

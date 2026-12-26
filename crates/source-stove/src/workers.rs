@@ -28,6 +28,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use concurrent_round_robin::WeightedRoundRobinSelector;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tungstenite::Message;
 
@@ -49,7 +50,7 @@ pub struct JobCompletion {
 }
 
 /// Public worker state exposed by `GET /api/workers`.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkerInfo {
     pub id: String,
     pub name: String,
@@ -700,6 +701,8 @@ mod tests {
                 },
             },
             inputs: BTreeMap::new(),
+            ai_connector: None,
+            resume: None,
             attempt: 0,
         }
     }
@@ -717,6 +720,8 @@ mod tests {
             started_at: 1,
             finished_at: 2,
             outbound: Vec::new(),
+            approval: None,
+            resume: None,
         }
     }
 

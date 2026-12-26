@@ -11,19 +11,22 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::data::{WorkflowStepResult, WorkflowTargetStatus};
+use crate::data::{AiConnector, WorkflowStepResult, WorkflowTargetStatus};
 use crate::util::{now_unix, random_hex, write_private_atomic};
 
 /// Description of one workflow input rendered by the UI.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowInputDescriptor {
     pub name: &'static str,
     pub label: &'static str,
@@ -35,7 +38,7 @@ pub struct WorkflowInputDescriptor {
 }
 
 /// Description of one structured workflow output.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowOutputDescriptor {
     pub name: &'static str,
     pub label: &'static str,
@@ -45,7 +48,7 @@ pub struct WorkflowOutputDescriptor {
 }
 
 /// One workflow-to-workflow call inside a composite workflow.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowStepDefinition {
     pub id: &'static str,
     pub workflow_id: &'static str,
@@ -54,27 +57,28 @@ pub struct WorkflowStepDefinition {
 
 /// Maps a child workflow input to a template resolved against the caller's
 /// context (`{{ inputs.title }}`, `{{ steps.update.outputs.diff }}`).
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowInputBinding {
     pub name: &'static str,
     pub template: &'static str,
 }
 
 /// Maps a composite workflow output to a template resolved after all steps ran.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowOutputBinding {
     pub name: &'static str,
     pub template: &'static str,
 }
 
 /// Public workflow metadata exposed by `GET /api/workflows`.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowDescriptor {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
     pub language: &'static str,
-    /// `script` for PHP script workflows, `workflow` for composite workflows.
+    /// `script` PHP script, `workflow` composite, `approval` user gate, or
+    /// `ai` AI connector action.
     pub kind: &'static str,
     pub script_name: Option<&'static str>,
     pub providers: &'static [&'static str],
@@ -94,6 +98,8 @@ pub enum WorkflowKind {
         steps: &'static [WorkflowStepDefinition],
         outputs: &'static [WorkflowOutputBinding],
     },
+    Approval,
+    CatbusReview,
 }
 
 /// A built-in workflow definition.
@@ -133,11 +139,181 @@ const UPDATE_OUTPUTS: &[WorkflowOutputDescriptor] = &[
     },
 ];
 
+const PROVIDERS_ALL: &[&str] = &["github", "gitlab", "gitea"];
+
+const APPROVAL_INPUTS: &[WorkflowInputDescriptor] = &[
+    WorkflowInputDescriptor {
+        name: "title",
+        label: "Approval title",
+        kind: "text",
+        required: true,
+        placeholder: "Review diff before opening a pull request",
+        help: "Short heading shown in the approvals inbox.",
+    },
+    WorkflowInputDescriptor {
+        name: "description",
+        label: "Approval description",
+        kind: "textarea",
+        required: false,
+        placeholder: "Extra context for the approver",
+        help: "Optional details shown under the approval title.",
+    },
+    WorkflowInputDescriptor {
+        name: "diff",
+        label: "Diff to review",
+        kind: "textarea",
+        required: false,
+        placeholder: "Unified diff",
+        help: "Unified diff rendered for the approver. Composites skip approval when this is empty.",
+    },
+    WorkflowInputDescriptor {
+        name: "review",
+        label: "AI review",
+        kind: "textarea",
+        required: false,
+        placeholder: "Review text from the AI connector",
+        help: "Optional review text shown beside the diff.",
+    },
+    WorkflowInputDescriptor {
+        name: "verdict",
+        label: "AI review verdict",
+        kind: "text",
+        required: false,
+        placeholder: "clean, with findings or unavailable",
+        help: "Optional short verdict badge shown in the approvals inbox.",
+    },
+    WorkflowInputDescriptor {
+        name: "note",
+        label: "Review note",
+        kind: "text",
+        required: false,
+        placeholder: "Configuration or review note",
+        help: "Optional note explaining skipped or unavailable AI review.",
+    },
+];
+
+const APPROVAL_OUTPUTS: &[WorkflowOutputDescriptor] = &[
+    WorkflowOutputDescriptor {
+        name: "approved",
+        label: "Approved",
+        kind: "boolean",
+        description: "True after the user approves the pending request.",
+    },
+    WorkflowOutputDescriptor {
+        name: "decision",
+        label: "Decision",
+        kind: "text",
+        description: "approved, skipped or refused.",
+    },
+];
+
+const CATBUS_REVIEW_INPUTS: &[WorkflowInputDescriptor] = &[
+    WorkflowInputDescriptor {
+        name: "diff",
+        label: "Diff to review",
+        kind: "textarea",
+        required: false,
+        placeholder: "Unified diff",
+        help: "Unified diff passed to the Catbus reviewer. Empty diffs are skipped.",
+    },
+    WorkflowInputDescriptor {
+        name: "title",
+        label: "Context title",
+        kind: "text",
+        required: false,
+        placeholder: "Update GitHub Actions and open PR",
+        help: "Optional title included in the review prompt.",
+    },
+    WorkflowInputDescriptor {
+        name: "description",
+        label: "Context description",
+        kind: "textarea",
+        required: false,
+        placeholder: "What this change does",
+        help: "Optional context included in the review prompt.",
+    },
+];
+
+const CATBUS_REVIEW_OUTPUTS: &[WorkflowOutputDescriptor] = &[
+    WorkflowOutputDescriptor {
+        name: "review",
+        label: "AI review",
+        kind: "text",
+        description: "Full review text produced by the Catbus agent.",
+    },
+    WorkflowOutputDescriptor {
+        name: "verdict",
+        label: "Verdict",
+        kind: "text",
+        description: "clean, with findings, unavailable or unknown.",
+    },
+    WorkflowOutputDescriptor {
+        name: "clean",
+        label: "Clean",
+        kind: "boolean",
+        description: "True only when the review ends with VERDICT: clean.",
+    },
+    WorkflowOutputDescriptor {
+        name: "note",
+        label: "Note",
+        kind: "text",
+        description: "Configuration or skip note when no review was produced.",
+    },
+];
+
 const COMPOSITE_STEPS: &[WorkflowStepDefinition] = &[
     WorkflowStepDefinition {
         id: "update",
         workflow_id: "update-gh-actions",
         inputs: &[],
+    },
+    WorkflowStepDefinition {
+        id: "review",
+        workflow_id: "catbus-review",
+        inputs: &[
+            WorkflowInputBinding {
+                name: "diff",
+                template: "{{ steps.update.outputs.diff }}",
+            },
+            WorkflowInputBinding {
+                name: "title",
+                template: "{{ inputs.title }}",
+            },
+            WorkflowInputBinding {
+                name: "description",
+                template: "{{ inputs.description }}",
+            },
+        ],
+    },
+    WorkflowStepDefinition {
+        id: "approval",
+        workflow_id: "request-approval",
+        inputs: &[
+            WorkflowInputBinding {
+                name: "title",
+                template: "{{ inputs.title }}",
+            },
+            WorkflowInputBinding {
+                name: "description",
+                template: "{{ inputs.description }}",
+            },
+            WorkflowInputBinding {
+                name: "diff",
+                template: "{{ steps.update.outputs.diff }}",
+            },
+            WorkflowInputBinding {
+                name: "review",
+                template: "{{ steps.review.outputs.review }}",
+            },
+            WorkflowInputBinding {
+                name: "verdict",
+                template: "{{ steps.review.outputs.verdict }}",
+            },
+            WorkflowInputBinding {
+                name: "note",
+                template: "{{ steps.review.outputs.note }}",
+            },
+        ],
     },
     WorkflowStepDefinition {
         id: "open_pr",
@@ -180,6 +356,18 @@ const COMPOSITE_OUTPUTS: &[WorkflowOutputBinding] = &[
         name: "diff",
         template: "{{ steps.update.outputs.diff }}",
     },
+    WorkflowOutputBinding {
+        name: "review",
+        template: "{{ steps.review.outputs.review }}",
+    },
+    WorkflowOutputBinding {
+        name: "review_verdict",
+        template: "{{ steps.review.outputs.verdict }}",
+    },
+    WorkflowOutputBinding {
+        name: "review_note",
+        template: "{{ steps.review.outputs.note }}",
+    },
 ];
 
 static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
@@ -187,7 +375,7 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
         descriptor: WorkflowDescriptor {
             id: "update-gh-actions-pr",
             name: "Update GitHub Actions and open PR",
-            description: "Run the GitHub Actions updater to generate a diff, then call the open-pr workflow to open a pull request with that diff.",
+            description: "Run the GitHub Actions updater to generate a diff, optionally review it with the configured Catbus AI connector, wait for user approval, then call the open-pr workflow to open a pull request with that diff.",
             language: "php",
             kind: "workflow",
             script_name: None,
@@ -240,6 +428,24 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
                     label: "Unified diff",
                     kind: "text",
                     description: "The diff generated by the update workflow.",
+                },
+                WorkflowOutputDescriptor {
+                    name: "review",
+                    label: "AI review",
+                    kind: "text",
+                    description: "Review text from the Catbus agent, or empty when skipped.",
+                },
+                WorkflowOutputDescriptor {
+                    name: "review_verdict",
+                    label: "AI review verdict",
+                    kind: "text",
+                    description: "clean, with findings, unavailable or unknown.",
+                },
+                WorkflowOutputDescriptor {
+                    name: "review_note",
+                    label: "AI review note",
+                    kind: "text",
+                    description: "Note shown when the AI review was skipped.",
                 },
             ],
             steps: COMPOSITE_STEPS,
@@ -422,6 +628,38 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
             ),
         },
     },
+    SystemWorkflow {
+        descriptor: WorkflowDescriptor {
+            id: "request-approval",
+            name: "Request user approval",
+            description: "Pause the workflow and list the target in the approvals inbox. Approving resumes the workflow; refusing stops it. Empty diffs are skipped automatically inside composites.",
+            language: "user",
+            kind: "approval",
+            script_name: None,
+            providers: PROVIDERS_ALL,
+            inputs: APPROVAL_INPUTS,
+            outputs: APPROVAL_OUTPUTS,
+            steps: NO_STEPS,
+            output_bindings: NO_BINDINGS,
+        },
+        kind: WorkflowKind::Approval,
+    },
+    SystemWorkflow {
+        descriptor: WorkflowDescriptor {
+            id: "catbus-review",
+            name: "AI review with Catbus agent",
+            description: "Send a diff to a Catbus agent configured in Settings and return its review and verdict. Skipped with a clear note when no AI connector is configured.",
+            language: "catbus",
+            kind: "ai",
+            script_name: None,
+            providers: PROVIDERS_ALL,
+            inputs: CATBUS_REVIEW_INPUTS,
+            outputs: CATBUS_REVIEW_OUTPUTS,
+            steps: NO_STEPS,
+            output_bindings: NO_BINDINGS,
+        },
+        kind: WorkflowKind::CatbusReview,
+    },
 ];
 
 /// Return descriptors for every system-defined workflow.
@@ -451,7 +689,7 @@ impl SystemWorkflow {
     pub const fn script_source(&self) -> Option<&'static str> {
         match &self.kind {
             WorkflowKind::Script { script, .. } => Some(script),
-            WorkflowKind::Composite { .. } => None,
+            WorkflowKind::Composite { .. } | WorkflowKind::Approval | WorkflowKind::CatbusReview => None,
         }
     }
 }
@@ -763,6 +1001,46 @@ pub struct WorkflowJobRepository {
     pub source: WorkflowJobSource,
 }
 
+/// Approval request carried back by a worker when a workflow pauses.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowPendingApproval {
+    pub step_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub diff: String,
+    #[serde(default)]
+    pub review: Option<String>,
+    #[serde(default)]
+    pub verdict: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Continuation state stored with a paused job and handed back on approval.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkflowResumeState {
+    Approval {
+        workflow_id: String,
+        inputs: BTreeMap<String, String>,
+    },
+    Composite {
+        workflow_id: String,
+        inputs: BTreeMap<String, String>,
+        next_step_index: usize,
+        template_context: Box<Value>,
+        step_results: Vec<WorkflowStepResult>,
+        last_stdout: String,
+        last_stderr: String,
+        last_runtime: Option<String>,
+        last_exit_code: Option<i32>,
+        approval_step_id: String,
+        approval_started_at: u64,
+    },
+}
+
 /// One dispatchable workflow job for one repository target.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkflowJob {
@@ -772,6 +1050,10 @@ pub struct WorkflowJob {
     pub workflow_id: String,
     pub repository: WorkflowJobRepository,
     pub inputs: BTreeMap<String, String>,
+    #[serde(default)]
+    pub ai_connector: Option<AiConnector>,
+    #[serde(default)]
+    pub resume: Option<WorkflowResumeState>,
     #[serde(default)]
     pub attempt: u32,
 }
@@ -791,6 +1073,10 @@ pub struct WorkflowJobResult {
     pub finished_at: u64,
     #[serde(default)]
     pub outbound: Vec<ScriptAuditRecord>,
+    #[serde(default)]
+    pub approval: Option<WorkflowPendingApproval>,
+    #[serde(default)]
+    pub resume: Option<WorkflowResumeState>,
 }
 
 struct JobOutcome {
@@ -805,6 +1091,8 @@ struct JobOutcome {
     started_at: u64,
     finished_at: u64,
     outbound: Vec<ScriptAuditRecord>,
+    approval: Option<WorkflowPendingApproval>,
+    resume: Option<WorkflowResumeState>,
 }
 
 fn failed_outcome(message: String, started_at: u64) -> JobOutcome {
@@ -820,6 +1108,8 @@ fn failed_outcome(message: String, started_at: u64) -> JobOutcome {
         started_at,
         finished_at: now_unix(),
         outbound: Vec::new(),
+        approval: None,
+        resume: None,
     }
 }
 
@@ -831,8 +1121,131 @@ pub fn execute_workflow_job(job: &WorkflowJob) -> WorkflowJobResult {
         let outcome = failed_outcome(format!("unknown workflow `{}`", job.workflow_id), started_at);
         return into_job_result(outcome);
     };
-    let outcome = execute_job_definition(workflow, &job.run_id, &job.repository, &job.inputs, 0, started_at);
+    let outcome = job.resume.as_ref().map_or_else(
+        || {
+            execute_job_definition(
+                workflow,
+                &job.run_id,
+                &job.repository,
+                &job.inputs,
+                job.ai_connector.as_ref(),
+                0,
+                started_at,
+                None,
+            )
+        },
+        |resume| execute_resumed_job(workflow, job, resume, started_at),
+    );
     into_job_result(outcome)
+}
+
+fn execute_resumed_job(
+    workflow: &'static SystemWorkflow,
+    job: &WorkflowJob,
+    resume: &WorkflowResumeState,
+    started_at: u64,
+) -> JobOutcome {
+    match resume {
+        WorkflowResumeState::Approval { workflow_id, inputs } => {
+            if workflow_id != workflow.descriptor.id {
+                return failed_outcome(
+                    format!(
+                        "resume workflow mismatch: expected `{}`, got `{workflow_id}`",
+                        workflow.descriptor.id
+                    ),
+                    started_at,
+                );
+            }
+            if inputs != &job.inputs {
+                return failed_outcome("resume inputs do not match the job inputs".to_owned(), started_at);
+            }
+            match &workflow.kind {
+                WorkflowKind::Approval => JobOutcome {
+                    status: WorkflowTargetStatus::Success,
+                    summary: "approved by user".to_owned(),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    outputs: serde_json::json!({"approved": true, "decision": "approved"}),
+                    steps: Vec::new(),
+                    runtime: None,
+                    exit_code: None,
+                    started_at,
+                    finished_at: now_unix(),
+                    outbound: Vec::new(),
+                    approval: None,
+                    resume: None,
+                },
+                _ => failed_outcome(
+                    "approval resume state used for a non-approval workflow".to_owned(),
+                    started_at,
+                ),
+            }
+        }
+        WorkflowResumeState::Composite {
+            workflow_id,
+            inputs,
+            next_step_index,
+            template_context,
+            step_results,
+            last_stdout,
+            last_stderr,
+            last_runtime,
+            last_exit_code,
+            approval_step_id,
+            approval_started_at,
+        } => {
+            if workflow_id != workflow.descriptor.id {
+                return failed_outcome(
+                    format!(
+                        "resume workflow mismatch: expected `{}`, got `{workflow_id}`",
+                        workflow.descriptor.id
+                    ),
+                    started_at,
+                );
+            }
+            if inputs != &job.inputs {
+                return failed_outcome("resume inputs do not match the job inputs".to_owned(), started_at);
+            }
+            let WorkflowKind::Composite { .. } = &workflow.kind else {
+                return failed_outcome(
+                    "composite resume state used for a non-composite workflow".to_owned(),
+                    started_at,
+                );
+            };
+            execute_job_definition(
+                workflow,
+                &job.run_id,
+                &job.repository,
+                &job.inputs,
+                job.ai_connector.as_ref(),
+                0,
+                started_at,
+                Some(&CompositeResume {
+                    next_step_index: *next_step_index,
+                    template_context: template_context.as_ref().clone(),
+                    step_results: step_results.clone(),
+                    last_stdout: last_stdout.clone(),
+                    last_stderr: last_stderr.clone(),
+                    last_runtime: last_runtime.clone(),
+                    last_exit_code: *last_exit_code,
+                    approval_step_id: approval_step_id.clone(),
+                    approval_started_at: *approval_started_at,
+                }),
+            )
+        }
+    }
+}
+
+struct CompositeResume {
+    next_step_index: usize,
+    template_context: Value,
+    step_results: Vec<WorkflowStepResult>,
+    last_stdout: String,
+    last_stderr: String,
+    last_runtime: Option<String>,
+    last_exit_code: Option<i32>,
+    approval_step_id: String,
+    approval_started_at: u64,
 }
 
 fn into_job_result(outcome: JobOutcome) -> WorkflowJobResult {
@@ -848,6 +1261,8 @@ fn into_job_result(outcome: JobOutcome) -> WorkflowJobResult {
         started_at: outcome.started_at,
         finished_at: outcome.finished_at,
         outbound: outcome.outbound,
+        approval: outcome.approval,
+        resume: outcome.resume,
     }
 }
 
@@ -869,8 +1284,10 @@ fn execute_job_definition(
     run_id: &str,
     repository: &WorkflowJobRepository,
     inputs: &BTreeMap<String, String>,
+    ai_connector: Option<&AiConnector>,
     depth: usize,
     started_at: u64,
+    resume: Option<&CompositeResume>,
 ) -> JobOutcome {
     if depth > 8 {
         return failed_outcome("workflow call depth exceeded".to_owned(), started_at);
@@ -892,6 +1309,8 @@ fn execute_job_definition(
             started_at,
             finished_at: now_unix(),
             outbound: Vec::new(),
+            approval: None,
+            resume: None,
         };
     }
     match &workflow.kind {
@@ -944,11 +1363,35 @@ fn execute_job_definition(
                         started_at,
                         finished_at: now_unix(),
                         outbound: process.outbound,
+                        approval: None,
+                        resume: None,
                     }
                 }
                 Err(error) => failed_outcome(error, started_at),
             }
         }
+        WorkflowKind::Approval => {
+            let approval = pending_approval_from_inputs("", inputs);
+            JobOutcome {
+                status: WorkflowTargetStatus::Waiting,
+                summary: format!("waiting for approval: {}", approval.title),
+                stdout: String::new(),
+                stderr: String::new(),
+                outputs: empty_outputs(),
+                steps: Vec::new(),
+                runtime: None,
+                exit_code: None,
+                started_at,
+                finished_at: now_unix(),
+                outbound: Vec::new(),
+                approval: Some(approval),
+                resume: Some(WorkflowResumeState::Approval {
+                    workflow_id: workflow.descriptor.id.to_owned(),
+                    inputs: inputs.clone(),
+                }),
+            }
+        }
+        WorkflowKind::CatbusReview => execute_catbus_review(inputs, ai_connector, started_at),
         WorkflowKind::Composite { steps, outputs } => {
             let mut template_context = serde_json::json!({
                 "inputs": inputs,
@@ -961,7 +1404,44 @@ fn execute_job_definition(
             let mut last_stderr = String::new();
             let mut last_runtime = None;
             let mut last_exit = None;
-            for step in *steps {
+            let mut start_index = 0;
+            if let Some(saved) = resume {
+                template_context = saved.template_context.clone();
+                step_results.clone_from(&saved.step_results);
+                last_stdout.clone_from(&saved.last_stdout);
+                last_stderr.clone_from(&saved.last_stderr);
+                last_runtime.clone_from(&saved.last_runtime);
+                last_exit = saved.last_exit_code;
+                start_index = saved.next_step_index;
+                if let Some(steps_map) = template_context
+                    .get_mut("steps")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    steps_map.insert(
+                        saved.approval_step_id.clone(),
+                        serde_json::json!({
+                            "outputs": {"approved": true, "decision": "approved"}
+                        }),
+                    );
+                }
+                let approved_at = saved.approval_started_at;
+                step_results.push(WorkflowStepResult {
+                    step_id: saved.approval_step_id.clone(),
+                    workflow_id: "request-approval".to_owned(),
+                    status: WorkflowTargetStatus::Success,
+                    summary: "approved by user".to_owned(),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    outputs: serde_json::json!({"approved": true, "decision": "approved"}),
+                    runtime: None,
+                    exit_code: None,
+                    started_at: approved_at,
+                    finished_at: now_unix(),
+                    steps: Vec::new(),
+                });
+                "approved by user".clone_into(&mut last_summary);
+            }
+            for (step_index, step) in steps.iter().enumerate().skip(start_index) {
                 let step_started = now_unix();
                 let Some(child) = find(step.workflow_id) else {
                     let error = format!("unknown workflow `{}`", step.workflow_id);
@@ -991,6 +1471,8 @@ fn execute_job_definition(
                         started_at,
                         finished_at: now_unix(),
                         outbound: all_outbound,
+                        approval: None,
+                        resume: None,
                     };
                 };
                 let mut child_inputs = BTreeMap::new();
@@ -1027,9 +1509,82 @@ fn execute_job_definition(
                         started_at,
                         finished_at: now_unix(),
                         outbound: all_outbound,
+                        approval: None,
+                        resume: None,
                     };
                 }
-                let outcome = execute_job_definition(child, run_id, repository, &child_inputs, depth + 1, step_started);
+                if matches!(child.kind, WorkflowKind::Approval) {
+                    if depth > 0 {
+                        return failed_outcome(
+                            "approval steps are only supported in the root composite workflow".to_owned(),
+                            started_at,
+                        );
+                    }
+                    let approval = pending_approval_from_inputs(step.id, &child_inputs);
+                    if approval.diff.trim().is_empty() {
+                        let outputs = serde_json::json!({"approved": true, "decision": "skipped"});
+                        step_results.push(WorkflowStepResult {
+                            step_id: step.id.to_owned(),
+                            workflow_id: step.workflow_id.to_owned(),
+                            status: WorkflowTargetStatus::Skipped,
+                            summary: "no diff to review; approval skipped".to_owned(),
+                            stdout: String::new(),
+                            stderr: String::new(),
+                            outputs: outputs.clone(),
+                            runtime: None,
+                            exit_code: None,
+                            started_at: step_started,
+                            finished_at: now_unix(),
+                            steps: Vec::new(),
+                        });
+                        if let Some(steps_map) = template_context
+                            .get_mut("steps")
+                            .and_then(serde_json::Value::as_object_mut)
+                        {
+                            steps_map.insert(step.id.to_owned(), serde_json::json!({ "outputs": outputs }));
+                        }
+                        "no diff to review; approval skipped".clone_into(&mut last_summary);
+                        continue;
+                    }
+                    let resume = WorkflowResumeState::Composite {
+                        workflow_id: workflow.descriptor.id.to_owned(),
+                        inputs: inputs.clone(),
+                        next_step_index: step_index + 1,
+                        template_context: Box::new(template_context),
+                        step_results: step_results.clone(),
+                        last_stdout,
+                        last_stderr,
+                        last_runtime,
+                        last_exit_code: last_exit,
+                        approval_step_id: step.id.to_owned(),
+                        approval_started_at: step_started,
+                    };
+                    return JobOutcome {
+                        status: WorkflowTargetStatus::Waiting,
+                        summary: format!("waiting for approval: {}", approval.title),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        outputs: empty_outputs(),
+                        steps: step_results,
+                        runtime: None,
+                        exit_code: None,
+                        started_at,
+                        finished_at: now_unix(),
+                        outbound: all_outbound,
+                        approval: Some(approval),
+                        resume: Some(resume),
+                    };
+                }
+                let outcome = execute_job_definition(
+                    child,
+                    run_id,
+                    repository,
+                    &child_inputs,
+                    ai_connector,
+                    depth + 1,
+                    step_started,
+                    None,
+                );
                 all_outbound.extend(outcome.outbound.clone());
                 let step_outputs = outcome.outputs.clone();
                 let failed = outcome.status == WorkflowTargetStatus::Failed;
@@ -1071,6 +1626,8 @@ fn execute_job_definition(
                         started_at,
                         finished_at: now_unix(),
                         outbound: all_outbound,
+                        approval: None,
+                        resume: None,
                     };
                 }
                 last_summary = summary;
@@ -1102,9 +1659,327 @@ fn execute_job_definition(
                 started_at,
                 finished_at: now_unix(),
                 outbound: all_outbound,
+                approval: None,
+                resume: None,
             }
         }
     }
+}
+
+fn pending_approval_from_inputs(step_id: &str, inputs: &BTreeMap<String, String>) -> WorkflowPendingApproval {
+    let optional = |key: &str| {
+        inputs
+            .get(key)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    let title = optional("title").unwrap_or_else(|| "Approval required".to_owned());
+    WorkflowPendingApproval {
+        step_id: step_id.to_owned(),
+        title,
+        description: inputs.get("description").cloned().unwrap_or_default(),
+        diff: inputs.get("diff").cloned().unwrap_or_default(),
+        review: optional("review"),
+        verdict: optional("verdict"),
+        note: optional("note"),
+    }
+}
+
+const DEFAULT_CATBUS_REVIEW_PROMPT: &str = "You review a unified diff before a pull request is opened.\n\nWork through this checklist and write one line per check:\nCHECK correctness: bugs, regressions or broken behaviour\nCHECK security: unsafe input handling, permissions or injection risks\nCHECK secrets: credentials, personal data or sensitive paths\nCHECK tests: missing or weakened test coverage\n\nFinish with exactly one line, either:\nVERDICT: clean\nor\nVERDICT: with findings";
+
+fn catbus_skipped(summary: &str, note: &str, started_at: u64) -> JobOutcome {
+    JobOutcome {
+        status: WorkflowTargetStatus::Skipped,
+        summary: summary.to_owned(),
+        stdout: String::new(),
+        stderr: String::new(),
+        outputs: serde_json::json!({
+            "review": "",
+            "verdict": "unavailable",
+            "clean": false,
+            "note": note
+        }),
+        steps: Vec::new(),
+        runtime: None,
+        exit_code: None,
+        started_at,
+        finished_at: now_unix(),
+        outbound: Vec::new(),
+        approval: None,
+        resume: None,
+    }
+}
+
+fn execute_catbus_review(
+    inputs: &BTreeMap<String, String>,
+    ai_connector: Option<&AiConnector>,
+    started_at: u64,
+) -> JobOutcome {
+    let diff = inputs.get("diff").map_or("", String::as_str);
+    if diff.trim().is_empty() {
+        return catbus_skipped("AI review skipped: no diff to review", "No diff to review.", started_at);
+    }
+    let Some(connector) = ai_connector else {
+        return catbus_skipped(
+            "AI review skipped: no AI connector configured",
+            "Configure an AI connector in Settings to enable Catbus review.",
+            started_at,
+        );
+    };
+    if connector.kind != "catbus" {
+        return failed_outcome(
+            format!("unsupported AI connector kind `{}`", connector.kind),
+            started_at,
+        );
+    }
+    if connector.relay_url.trim().is_empty() || connector.relay_token.trim().is_empty() {
+        return failed_outcome(
+            "AI connector is missing its relay URL or token; update it in Settings".to_owned(),
+            started_at,
+        );
+    }
+    let run = match run_catbus_agent(connector, inputs) {
+        Ok(run) => run,
+        Err(error) => return catbus_failed(&error, "", started_at),
+    };
+    let review = run.stdout.trim().to_owned();
+    if run.timed_out {
+        return catbus_failed(
+            &format!(
+                "catbus-agent timed out after {} seconds",
+                connector.timeout_secs.clamp(10, 600)
+            ),
+            &run.stderr,
+            started_at,
+        );
+    }
+    if run.status_code != Some(0) {
+        let detail = last_nonempty_line(&run.stderr)
+            .or_else(|| last_nonempty_line(&run.stdout))
+            .unwrap_or_else(|| format!("catbus-agent exited with status {:?}", run.status_code));
+        return catbus_failed(&detail, &run.stderr, started_at);
+    }
+    if review.is_empty() {
+        return catbus_failed("catbus-agent returned an empty review", &run.stderr, started_at);
+    }
+    let verdict = catbus_verdict(&review);
+    JobOutcome {
+        status: WorkflowTargetStatus::Success,
+        summary: format!("Catbus review: {verdict}"),
+        stdout: truncate_chars(&review, 32_000),
+        stderr: truncate_chars(&run.stderr, 32_000),
+        outputs: serde_json::json!({
+            "review": truncate_chars(&review, 32_000),
+            "verdict": verdict,
+            "clean": verdict == "clean",
+            "note": ""
+        }),
+        steps: Vec::new(),
+        runtime: Some("catbus-agent".to_owned()),
+        exit_code: run.status_code,
+        started_at,
+        finished_at: now_unix(),
+        outbound: vec![ScriptAuditRecord {
+            provider: "catbus".to_owned(),
+            method: "POST".to_owned(),
+            route: "catbus-agent review".to_owned(),
+            status: Some(200),
+            outcome: "ok".to_owned(),
+            error: None,
+        }],
+        approval: None,
+        resume: None,
+    }
+}
+
+fn catbus_failed(message: &str, stderr: &str, started_at: u64) -> JobOutcome {
+    JobOutcome {
+        status: WorkflowTargetStatus::Failed,
+        summary: format!("AI review failed: {}", truncate_chars(message, 240)),
+        stdout: String::new(),
+        stderr: truncate_chars(stderr, 32_000),
+        outputs: empty_outputs(),
+        steps: Vec::new(),
+        runtime: Some("catbus-agent".to_owned()),
+        exit_code: None,
+        started_at,
+        finished_at: now_unix(),
+        outbound: vec![ScriptAuditRecord {
+            provider: "catbus".to_owned(),
+            method: "POST".to_owned(),
+            route: "catbus-agent review".to_owned(),
+            status: None,
+            outcome: "error".to_owned(),
+            error: Some(truncate_chars(message, 500)),
+        }],
+        approval: None,
+        resume: None,
+    }
+}
+
+fn catbus_verdict(answer: &str) -> &'static str {
+    let lower = answer.to_ascii_lowercase();
+    if lower.contains("verdict: with findings") || lower.contains("verdict: findings") {
+        "with findings"
+    } else if lower.contains("verdict: clean") {
+        "clean"
+    } else {
+        "unknown"
+    }
+}
+
+fn last_nonempty_line(text: &str) -> Option<String> {
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| truncate_chars(line, 500))
+}
+
+fn catbus_identity(connector: &AiConnector) -> String {
+    let prompt = if connector.review_prompt.trim().is_empty() {
+        DEFAULT_CATBUS_REVIEW_PROMPT
+    } else {
+        connector.review_prompt.trim()
+    };
+    format!("---\nAllowedTools:\n---\n{prompt}\n")
+}
+
+fn catbus_prompt(inputs: &BTreeMap<String, String>) -> String {
+    let mut prompt = String::from("Review this unified diff before a pull request is opened.\n");
+    if let Some(title) = inputs
+        .get("title")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        prompt.push_str("Title: ");
+        prompt.push_str(title);
+        prompt.push('\n');
+    }
+    if let Some(description) = inputs
+        .get("description")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        prompt.push_str("Description:\n");
+        prompt.push_str(description);
+        prompt.push('\n');
+    }
+    prompt.push_str("\nDiff:\n");
+    prompt.push_str(inputs.get("diff").map_or("", String::as_str).trim());
+    prompt.push('\n');
+    prompt
+}
+
+struct CatbusRun {
+    status_code: Option<i32>,
+    timed_out: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) -> Result<CatbusRun, String> {
+    let timeout_secs = connector.timeout_secs.clamp(10, 600);
+    let dir = std::env::temp_dir().join(format!("source-stove-catbus-{}", random_hex(16)?));
+    fs::create_dir_all(&dir).map_err(|error| format!("create catbus temp dir: {error}"))?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("protect catbus temp dir: {error}"))?;
+    let result = (|| -> Result<CatbusRun, String> {
+        let identity_path = dir.join("identity.md");
+        let tools_path = dir.join("no-tools.json");
+        let sessions_dir = dir.join("sessions");
+        fs::create_dir_all(&sessions_dir).map_err(|error| format!("create catbus session dir: {error}"))?;
+        write_private_atomic(&identity_path, catbus_identity(connector).as_bytes())
+            .map_err(|error| format!("write catbus identity: {error}"))?;
+        write_private_atomic(&tools_path, br#"{"allow":[]}"#)
+            .map_err(|error| format!("write catbus tool policy: {error}"))?;
+        let mut command = Command::new(&connector.binary);
+        command
+            .arg("--prompt-file")
+            .arg("-")
+            .arg("--no-tui")
+            .arg("--once")
+            .arg("--ansi=false")
+            .arg("--timeout")
+            .arg(timeout_secs.to_string())
+            .arg("--identity-file")
+            .arg(&identity_path)
+            .arg("--tools-config")
+            .arg(&tools_path)
+            .arg("--gate")
+            .arg("plan")
+            .arg("--session-dir")
+            .arg(&sessions_dir)
+            .current_dir(&dir)
+            .env("CATBUS_RELAY_URL", &connector.relay_url)
+            .env("CATBUS_RELAY_TOKEN", &connector.relay_token)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        run_command_with_timeout(
+            command,
+            catbus_prompt(inputs).as_bytes(),
+            Duration::from_secs(timeout_secs + 5),
+        )
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+fn read_pipe(mut pipe: impl Read) -> String {
+    let mut bytes = Vec::new();
+    let _ = pipe.read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn run_command_with_timeout(mut command: Command, stdin_data: &[u8], timeout: Duration) -> Result<CatbusRun, String> {
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("failed to start catbus-agent: {error}"))?;
+    let stdin = child.stdin.take();
+    let payload = stdin_data.to_vec();
+    let writer = thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            let _ = stdin.write_all(&payload);
+            let _ = stdin.flush();
+        }
+    });
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_reader = thread::spawn(move || stdout_pipe.map_or_else(String::new, |mut pipe| read_pipe(&mut pipe)));
+    let err_reader = thread::spawn(move || stderr_pipe.map_or_else(String::new, |mut pipe| read_pipe(&mut pipe)));
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(format!("wait for catbus-agent: {error}"));
+            }
+        }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill();
+            break child.wait().ok();
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    let _ = writer.join();
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    Ok(CatbusRun {
+        status_code: status.and_then(|exit| exit.code()),
+        timed_out,
+        stdout,
+        stderr,
+    })
 }
 
 fn summarize_process_text(stdout: &str, stderr: &str, exit_code: Option<i32>) -> String {

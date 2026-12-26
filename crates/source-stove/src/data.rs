@@ -9,10 +9,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::providers::{IssueItem, PullRequestItem};
+use crate::providers::{IssueItem, Person, PullRequestItem};
 
 use crate::util::write_private_atomic;
 
@@ -40,7 +41,7 @@ pub struct Source {
 }
 
 /// Counts shown on an enabled repository card.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct RepoCounts {
     #[serde(default)]
     pub issues: Option<u64>,
@@ -135,21 +136,97 @@ fn default_imap_security() -> String {
     "tls".to_owned()
 }
 
-/// Per-user interface settings.
+/// Stored AI connector for workflow review actions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct UserSettings {
-    #[serde(default = "default_timezone")]
-    pub timezone: String,
+pub struct AiConnector {
+    pub id: String,
+    pub name: String,
+    /// Connector implementation; currently only `catbus`.
+    pub kind: String,
+    /// catbus-agent binary name or absolute path.
+    pub binary: String,
+    pub relay_url: String,
+    /// Write-only relay token. Never exposed through a view.
+    pub relay_token: String,
+    #[serde(default)]
+    pub review_prompt: String,
+    #[serde(default = "default_ai_timeout_secs")]
+    pub timeout_secs: u64,
+    pub updated_at: u64,
+}
+
+const fn default_ai_timeout_secs() -> u64 {
+    180
 }
 
 fn default_timezone() -> String {
     "UTC".to_owned()
 }
 
+/// Public AI connector shape; never includes the relay token.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct AiConnectorView {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub binary: String,
+    pub relay_url: String,
+    pub relay_token_set: bool,
+    pub review_prompt: String,
+    pub timeout_secs: u64,
+    pub updated_at: u64,
+}
+
+impl AiConnectorView {
+    /// Build a redacted AI connector view.
+    #[must_use]
+    pub fn new(connector: &AiConnector) -> Self {
+        Self {
+            id: connector.id.clone(),
+            name: connector.name.clone(),
+            kind: connector.kind.clone(),
+            binary: connector.binary.clone(),
+            relay_url: connector.relay_url.clone(),
+            relay_token_set: !connector.relay_token.is_empty(),
+            review_prompt: connector.review_prompt.clone(),
+            timeout_secs: connector.timeout_secs,
+            updated_at: connector.updated_at,
+        }
+    }
+}
+
+/// Per-user interface settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserSettings {
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
+    #[serde(default)]
+    pub ai_connector: Option<AiConnector>,
+}
+
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
             timezone: default_timezone(),
+            ai_connector: None,
+        }
+    }
+}
+
+/// Public user settings shape; redacts the AI connector token.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct UserSettingsView {
+    pub timezone: String,
+    pub ai_connector: Option<AiConnectorView>,
+}
+
+impl UserSettingsView {
+    /// Build a settings view from stored settings.
+    #[must_use]
+    pub fn new(settings: &UserSettings) -> Self {
+        Self {
+            timezone: settings.timezone.clone(),
+            ai_connector: settings.ai_connector.as_ref().map(AiConnectorView::new),
         }
     }
 }
@@ -177,6 +254,73 @@ pub struct RepositoryListingCache {
     pub pull_requests: Option<CachedPullRequests>,
 }
 
+/// Persisted approval state for one file in one pull request.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PullRequestFileReview {
+    pub hash: String,
+    pub updated_at: u64,
+}
+
+/// One pull request file with its current review state.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestFileView {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub diff: String,
+    pub content_hash: String,
+    pub binary: bool,
+    pub reviewed: bool,
+    pub changed_since_review: bool,
+}
+
+/// Pull request detail page payload.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PullRequestDetailView {
+    pub repository: RepositoryView,
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub draft: bool,
+    pub author: Option<Person>,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub web_url: String,
+    pub files: Vec<PullRequestFileView>,
+    pub reviewed_count: usize,
+    pub total_count: usize,
+}
+
+/// Response returned after toggling one pull request file review checkbox.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestReviewResponse {
+    pub path: String,
+    pub content_hash: String,
+    pub reviewed: bool,
+    pub changed_since_review: bool,
+}
+
+/// Public view of one pending approval and its workflow context.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct WorkflowApprovalView {
+    pub approval: WorkflowApproval,
+    pub run_id: String,
+    pub workflow_id: String,
+    pub workflow_name: String,
+    pub repository_id: String,
+    pub repository_path: String,
+    pub provider: String,
+    pub run_created_at: u64,
+    #[serde(default)]
+    pub steps: Vec<WorkflowStepResult>,
+    #[serde(default = "default_json_object")]
+    pub outputs: Value,
+}
+
 /// Everything owned by one user.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserData {
@@ -190,17 +334,24 @@ pub struct UserData {
     pub imap_accounts: Vec<ImapAccount>,
     #[serde(default)]
     pub workflow_runs: Vec<WorkflowRun>,
+    /// Paused workflow jobs keyed by approval id. Never exposed through the API.
+    #[serde(default)]
+    pub workflow_resumes: BTreeMap<String, crate::workflows::WorkflowJob>,
     #[serde(default)]
     pub listing_cache: BTreeMap<String, RepositoryListingCache>,
+    /// Reviewed pull request files keyed by `repository_id:number:path`.
+    #[serde(default)]
+    pub pull_request_reviews: BTreeMap<String, PullRequestFileReview>,
     #[serde(default)]
     pub settings: UserSettings,
 }
 
 /// Lifecycle state of one workflow run.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkflowRunStatus {
     Running,
+    Waiting,
     Success,
     Partial,
     Failed,
@@ -210,17 +361,53 @@ impl WorkflowRunStatus {
     /// Whether the run has finished.
     #[must_use]
     pub const fn is_finished(self) -> bool {
-        !matches!(self, Self::Running)
+        !matches!(self, Self::Running | Self::Waiting)
     }
 }
 
 /// Lifecycle state of one repository target inside a workflow run.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkflowTargetStatus {
+    Running,
+    Waiting,
     Success,
+    Refused,
     Failed,
     Skipped,
+}
+
+/// Decision on a pending workflow approval.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkflowApprovalDecision {
+    Approve,
+    Refuse,
+}
+
+/// One approval pause attached to a waiting workflow target.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct WorkflowApproval {
+    pub id: String,
+    pub step_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub diff: String,
+    #[serde(default)]
+    pub review: Option<String>,
+    #[serde(default)]
+    pub verdict: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub created_at: u64,
+    #[serde(default)]
+    pub decision: Option<WorkflowApprovalDecision>,
+    #[serde(default)]
+    pub decided_at: Option<u64>,
+    #[serde(default)]
+    pub decided_by: Option<String>,
 }
 
 fn default_json_object() -> Value {
@@ -228,7 +415,7 @@ fn default_json_object() -> Value {
 }
 
 /// Result of one child workflow call inside a composite workflow.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowStepResult {
     pub step_id: String,
     pub workflow_id: String,
@@ -250,7 +437,7 @@ pub struct WorkflowStepResult {
 }
 
 /// Result of running a workflow on one repository.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowTargetResult {
     pub repository_id: String,
     pub repository_path: String,
@@ -270,10 +457,12 @@ pub struct WorkflowTargetResult {
     pub exit_code: Option<i32>,
     pub started_at: u64,
     pub finished_at: u64,
+    #[serde(default)]
+    pub approval: Option<WorkflowApproval>,
 }
 
 /// One execution of a system workflow over one or many repositories.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowRun {
     pub id: String,
     pub workflow_id: String,
@@ -353,7 +542,7 @@ impl DataStore {
 }
 
 /// Public source shape; never includes the API token.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SourceView {
     pub id: String,
     pub provider: String,
@@ -389,7 +578,7 @@ impl SourceView {
 }
 
 /// Public repository shape for cards and discovery rows.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct RepositoryView {
     pub id: String,
     pub source_id: String,
@@ -435,7 +624,7 @@ impl RepositoryView {
 }
 
 /// Public project shape.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ProjectView {
     pub id: String,
     pub name: String,
@@ -457,7 +646,7 @@ impl ProjectView {
 }
 
 /// Public IMAP account shape; never includes the mailbox password.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ImapAccountView {
     pub id: String,
     pub label: String,
@@ -491,7 +680,7 @@ impl ImapAccountView {
 }
 
 /// Public folder shape shown as a checkbox in the UI.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct FolderView {
     pub path: String,
     pub name: String,

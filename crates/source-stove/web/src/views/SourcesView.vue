@@ -37,7 +37,7 @@ async function load(): Promise<void> {
       applyProviderDefaults(providerList[0].id)
     }
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -84,7 +84,7 @@ async function createSource(): Promise<void> {
       notice.value = `Source "${created.label}" enrolled with ${created.repository_count} repositories.`
     }
   } catch (caught) {
-    formError.value = errorMessage(caught)
+    formError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
 }
 
@@ -98,7 +98,7 @@ async function sync(source: SourceView): Promise<void> {
     const updated = await api.syncSource(source.id)
     message = `Synced "${updated.label}" (${updated.repository_count} repositories).`
   } catch (caught) {
-    failure = errorMessage(caught)
+    failure = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
     await load()
@@ -121,7 +121,7 @@ async function removeSource(source: SourceView): Promise<void> {
     await api.deleteSource(source.id)
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }

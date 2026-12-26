@@ -5,7 +5,8 @@ import { api, errorMessage } from './api'
 import MdIcon from './components/MdIcon.vue'
 import { loadIcons } from './icons'
 import { setTimeZone } from './datetime'
-import { currentPath, navigate, parseProjectPath, parseRepositoryItemsPath } from './router'
+import { currentPath, navigate, parseProjectPath, parsePullRequestPath, parseRepositoryItemsPath } from './router'
+import ApprovalView from './views/ApprovalsView.vue'
 import AuditView from './views/AuditView.vue'
 import DismissedView from './views/DismissedView.vue'
 import EmailView from './views/EmailView.vue'
@@ -13,6 +14,7 @@ import HomeView from './views/HomeView.vue'
 import LoginView from './views/LoginView.vue'
 import ProjectDetailView from './views/ProjectDetailView.vue'
 import ProjectsView from './views/ProjectsView.vue'
+import PullRequestDetailView from './views/PullRequestDetailView.vue'
 import RepositoriesView from './views/RepositoriesView.vue'
 import RepositoryItemsView from './views/RepositoryItemsView.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -28,6 +30,7 @@ const links = [
   { path: '/repositories', label: 'Discover', icon: 'discover' },
   { path: '/projects', label: 'Projects', icon: 'projects' },
   { path: '/workflows', label: 'Workflows', icon: 'workflows' },
+  { path: '/approvals', label: 'Approvals', icon: 'approvals' },
   { path: '/dismissed', label: 'Dismissed', icon: 'dismissed' },
   { path: '/sources', label: 'Sources', icon: 'sources' },
   { path: '/email', label: 'Email', icon: 'email' },
@@ -36,6 +39,7 @@ const links = [
 ]
 
 const itemRoute = computed(() => parseRepositoryItemsPath(currentPath.value))
+const pullRequestRoute = computed(() => parsePullRequestPath(currentPath.value))
 const projectRoute = computed(() => parseProjectPath(currentPath.value))
 
 onMounted(async () => {
@@ -71,7 +75,7 @@ async function signOut(): Promise<void> {
   try {
     await api.logout()
   } catch (caught) {
-    authError.value = errorMessage(caught)
+    authError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
   username.value = null
   setTimeZone('UTC')
@@ -139,11 +143,18 @@ async function signOut(): Promise<void> {
         :project-id="projectRoute"
       />
       <WorkflowsView v-else-if="currentPath === '/workflows'" />
+      <ApprovalView v-else-if="currentPath === '/approvals'" />
       <DismissedView v-else-if="currentPath === '/dismissed'" />
       <SourcesView v-else-if="currentPath === '/sources'" />
       <EmailView v-else-if="currentPath === '/email'" />
       <SettingsView v-else-if="currentPath === '/settings'" />
       <AuditView v-else-if="currentPath === '/audit'" />
+      <PullRequestDetailView
+        v-else-if="pullRequestRoute"
+        :key="`${pullRequestRoute.id}:${pullRequestRoute.number}`"
+        :repository-id="pullRequestRoute.id"
+        :number="pullRequestRoute.number"
+      />
       <RepositoryItemsView
         v-else-if="itemRoute"
         :key="`${itemRoute.kind}:${itemRoute.id}`"

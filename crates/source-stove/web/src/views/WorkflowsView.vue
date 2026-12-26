@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch, defineAsyncComponent } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
-import DiffBlock from '../components/DiffBlock.vue'
+const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { navigate, workflowSelection } from '../router'
-import type { RepositoryView, WorkflowDescriptor, WorkflowRun } from '../types'
+import type { JsonValue, RepositoryView, WorkflowDescriptor, WorkflowRun } from '../types'
 
 const actions = ref<WorkflowDescriptor[]>([])
 const repositories = ref<RepositoryView[]>([])
@@ -37,6 +37,10 @@ function statusClass(status: string): string {
       return 'text-bg-warning'
     case 'skipped':
       return 'text-bg-secondary'
+    case 'waiting':
+      return 'text-bg-warning'
+    case 'refused':
+      return 'text-bg-dark'
     default:
       return 'text-bg-info'
   }
@@ -61,7 +65,7 @@ function startPolling(): void {
         stopPolling()
       }
     } catch (caught) {
-      error.value = errorMessage(caught)
+      error.value = errorMessage(caught instanceof Error ? caught : String(caught))
       stopPolling()
     }
   }, 1000)
@@ -87,7 +91,7 @@ async function load(): Promise<void> {
     )
     startPolling()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -176,45 +180,45 @@ async function runWorkflow(): Promise<void> {
     notice.value = `Started ${run.workflow_name} on ${run.total} repository target(s).`
     startPolling()
   } catch (caught) {
-    formError.value = errorMessage(caught)
+    formError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     starting.value = false
   }
 }
 
-function outputEntries(value: unknown): Array<[string, unknown]> {
+function outputEntries(value: JsonValue): Array<[string, JsonValue]> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return []
   }
-  return Object.entries(value as Record<string, unknown>)
+  return Object.entries(value as { [key: string]: JsonValue })
 }
 
-function isDiffOutput(key: string, value: unknown): boolean {
+function isDiffOutput(key: string, value: JsonValue): boolean {
   return key === 'diff' && typeof value === 'string'
 }
 
-function isWideOutput(key: string, value: unknown): boolean {
+function isWideOutput(key: string, value: JsonValue): boolean {
   if (typeof value !== 'string') {
     return false
   }
   return key === 'diff' || value.includes('\n') || value.length > 120
 }
 
-function inlineOutput(value: unknown): string {
+function inlineOutput(value: JsonValue): string {
   if (value === null) {
     return 'null'
   }
   if (typeof value === 'string') {
     return value
   }
-  return JSON.stringify(value)
+  return JSON.stringify(value) ?? ''
 }
 
-function wideOutput(value: unknown): string {
+function wideOutput(value: JsonValue): string {
   if (typeof value === 'string') {
     return value
   }
-  return JSON.stringify(value, null, 2)
+  return JSON.stringify(value, null, 2) ?? ''
 }
 
 onMounted(async () => {
@@ -263,9 +267,21 @@ onUnmounted(stopPolling)
                   <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
                     <span class="fw-semibold">{{ action.name }}</span>
                     <span class="badge text-bg-dark">
-                    <MdIcon :name="action.kind === 'workflow' ? 'branch' : 'script'" :size="12" class="me-1" />
-                    {{ action.language }}
-                  </span>
+                      <MdIcon
+                        :name="
+                          action.kind === 'workflow'
+                            ? 'branch'
+                            : action.kind === 'approval'
+                              ? 'approvals'
+                              : action.kind === 'ai'
+                                ? 'ai'
+                                : 'script'
+                        "
+                        :size="12"
+                        class="me-1"
+                      />
+                      {{ action.language }}
+                    </span>
                   </div>
                   <p class="small text-muted mb-2">{{ action.description }}</p>
                   <div class="d-flex flex-wrap gap-1">
@@ -281,6 +297,12 @@ onUnmounted(stopPolling)
                     </span>
                     <span v-if="action.kind === 'workflow'" class="badge text-bg-info">
                       {{ action.steps.length }} step(s)
+                    </span>
+                    <span v-if="action.kind === 'approval'" class="badge text-bg-warning">
+                      pauses for approval
+                    </span>
+                    <span v-if="action.kind === 'ai'" class="badge text-bg-info">
+                      AI connector
                     </span>
                     <span
                       v-for="output in action.outputs"
@@ -433,6 +455,29 @@ onUnmounted(stopPolling)
                   {{ result.provider }}
                 </span>
                 <span class="small">{{ result.summary }}</span>
+              </div>
+              <div
+                v-if="result.approval"
+                class="alert small py-2 mt-2 mb-0 d-flex flex-wrap align-items-center gap-2"
+                :class="result.status === 'waiting' ? 'alert-warning' : 'alert-secondary'"
+              >
+                <span>
+                  <strong>{{ result.approval.title }}</strong>
+                  <template v-if="result.approval.decision === 'approve'">
+                    - approved by {{ result.approval.decided_by }}
+                  </template>
+                  <template v-else-if="result.approval.decision === 'refuse'">
+                    - refused by {{ result.approval.decided_by }}
+                  </template>
+                  <template v-else> - waiting for user approval</template>
+                </span>
+                <button
+                  v-if="result.status === 'waiting'"
+                  class="btn btn-sm btn-warning ms-auto"
+                  @click="navigate('/approvals')"
+                >
+                  Review diff
+                </button>
               </div>
               <div v-if="result.runtime || result.exit_code !== null" class="small text-muted mt-1">
                 <span v-if="result.runtime">runtime: {{ result.runtime }}</span>

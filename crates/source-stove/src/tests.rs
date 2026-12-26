@@ -1164,34 +1164,21 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
     let set_cookie = response.headers().get_one("set-cookie").unwrap();
     let cookie = set_cookie.split(';').next().unwrap().to_owned();
 
-    let (status, rendered) = request_json(
-        &client,
-        &cookie,
-        Method::Post,
-        "/api/render/diff",
-        Some(json!({
-            "diff": "--- a/workflow.yml\n+++ b/workflow.yml\n@@ -1 +1 @@\n-      uses: actions/checkout@v4\n+      uses: actions/checkout@v5\n"
-        })),
-    );
-    assert_eq!(status, Status::Ok);
-    let html = rendered["html"].as_str().unwrap();
-    assert!(html.contains("delta-review"));
-    assert!(html.contains("delta-novel delta-novel-del"));
-    assert!(html.contains("delta-novel delta-novel-add"));
-
     let (status, definitions) = request_json(&client, &cookie, Method::Get, "/api/workflows", None);
     assert_eq!(status, Status::Ok);
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 4);
+    assert_eq!(definitions.len(), 6);
     let composite = definitions
         .iter()
         .find(|definition| definition["id"] == "update-gh-actions-pr")
         .unwrap();
     assert_eq!(composite["kind"], "workflow");
     assert_eq!(composite["inputs"].as_array().unwrap().len(), 2);
-    assert_eq!(composite["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(composite["steps"].as_array().unwrap().len(), 4);
     assert_eq!(composite["steps"][0]["workflow_id"], "update-gh-actions");
-    assert_eq!(composite["steps"][1]["workflow_id"], "open-pr");
+    assert_eq!(composite["steps"][1]["workflow_id"], "catbus-review");
+    assert_eq!(composite["steps"][2]["workflow_id"], "request-approval");
+    assert_eq!(composite["steps"][3]["workflow_id"], "open-pr");
     let updater = definitions
         .iter()
         .find(|definition| definition["id"] == "update-gh-actions")
@@ -1208,6 +1195,16 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
         .unwrap();
     assert_eq!(validate["inputs"].as_array().unwrap().len(), 2);
     assert_eq!(validate["outputs"][0]["name"], "valid");
+    let approval = definitions
+        .iter()
+        .find(|definition| definition["id"] == "request-approval")
+        .unwrap();
+    assert_eq!(approval["kind"], "approval");
+    let review = definitions
+        .iter()
+        .find(|definition| definition["id"] == "catbus-review")
+        .unwrap();
+    assert_eq!(review["kind"], "ai");
 
     // Invalid inputs and empty selections are rejected.
     let (status, _) = request_json(
@@ -1317,12 +1314,85 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
         thread::sleep(Duration::from_millis(50));
     }
     assert_ne!(composite, Value::Null);
+    assert_eq!(composite["status"], "waiting", "{composite}");
+    assert_eq!(composite["results"][0]["status"], "waiting");
+    let approval_id = composite["results"][0]["approval"]["id"].as_str().unwrap().to_owned();
+    assert!(
+        !mock
+            .requests()
+            .iter()
+            .any(|request| request.path == "/api/v3/repos/acme/widget/pulls"),
+        "open-pr must not run before approval"
+    );
+
+    let (status, approvals) = request_json(&client, &cookie, Method::Get, "/api/workflow-approvals", None);
+    assert_eq!(status, Status::Ok);
+    let approvals = approvals.as_array().unwrap();
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0]["approval"]["id"], approval_id);
+    assert_eq!(approvals[0]["repository_path"], "acme/widget");
+    assert_eq!(approvals[0]["approval"]["verdict"], "unavailable");
+    assert!(
+        approvals[0]["approval"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Configure an AI connector")
+    );
+    assert!(
+        approvals[0]["approval"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+      - uses: actions/checkout@v5")
+    );
+    assert_eq!(approvals[0]["steps"].as_array().unwrap().len(), 2);
+
+    let (status, decided) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        &format!("/api/workflow-approvals/{approval_id}/decision"),
+        Some(json!({"decision": "approve"})),
+    );
+    assert_eq!(status, Status::Ok, "{decided}");
+    assert_eq!(decided["decision"], "approve");
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        &format!("/api/workflow-approvals/{approval_id}/decision"),
+        Some(json!({"decision": "refuse"})),
+    );
+    assert_eq!(status, Status::Conflict);
+
+    let mut composite = Value::Null;
+    for _ in 0..100 {
+        let (_, current) = request_json(
+            &client,
+            &cookie,
+            Method::Get,
+            &format!("/api/workflows/runs/{run_id}"),
+            None,
+        );
+        if current["status"] != "running" && current["status"] != "waiting" {
+            composite = current;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_ne!(composite, Value::Null);
     assert_eq!(composite["status"], "success", "{composite}");
     assert_eq!(composite["results"][0]["status"], "success");
     let result = &composite["results"][0];
     assert_eq!(result["outputs"]["url"], "https://github.test/acme/widget/pull/42");
     assert_eq!(result["outputs"]["number"], 42);
     assert_eq!(result["outputs"]["skipped"], false);
+    assert_eq!(result["outputs"]["review_verdict"], "unavailable");
+    assert!(
+        result["outputs"]["review_note"]
+            .as_str()
+            .unwrap()
+            .contains("Configure an AI connector")
+    );
     assert!(
         result["outputs"]["branch"]
             .as_str()
@@ -1336,7 +1406,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             .contains("+      - uses: actions/checkout@v5")
     );
     let steps = result["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 2);
+    assert_eq!(steps.len(), 4);
     assert_eq!(steps[0]["step_id"], "update");
     assert_eq!(steps[0]["workflow_id"], "update-gh-actions");
     assert_eq!(steps[0]["status"], "success");
@@ -1346,10 +1416,18 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             .unwrap()
             .contains("diff --git a/.github/workflows/ci.yml")
     );
-    assert_eq!(steps[1]["step_id"], "open_pr");
-    assert_eq!(steps[1]["workflow_id"], "open-pr");
-    assert_eq!(steps[1]["status"], "success");
-    assert_eq!(steps[1]["outputs"]["number"], 42);
+    assert_eq!(steps[1]["step_id"], "review");
+    assert_eq!(steps[1]["workflow_id"], "catbus-review");
+    assert_eq!(steps[1]["status"], "skipped");
+    assert_eq!(steps[1]["outputs"]["verdict"], "unavailable");
+    assert_eq!(steps[2]["step_id"], "approval");
+    assert_eq!(steps[2]["workflow_id"], "request-approval");
+    assert_eq!(steps[2]["status"], "success");
+    assert_eq!(steps[2]["outputs"]["approved"], true);
+    assert_eq!(steps[3]["step_id"], "open_pr");
+    assert_eq!(steps[3]["workflow_id"], "open-pr");
+    assert_eq!(steps[3]["status"], "success");
+    assert_eq!(steps[3]["outputs"]["number"], 42);
 
     let pull = mock
         .requests()
@@ -1361,6 +1439,71 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
     assert_eq!(pull_payload["body"], "Generated by Source Stove");
     assert_eq!(pull_payload["base"], "main");
     assert_eq!(pull_payload["head"], result["outputs"]["branch"]);
+
+    // Refusing an approval stops the workflow before open-pr runs.
+    let pulls_before_refusal = mock
+        .requests()
+        .iter()
+        .filter(|request| request.method == "POST" && request.path == "/api/v3/repos/acme/widget/pulls")
+        .count();
+    let (status, refused_run) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(json!({
+            "workflow_id": "update-gh-actions-pr",
+            "repository_ids": ["repo-widget"],
+            "inputs": {"title": "Refused actions", "description": "Do not open this"}
+        })),
+    );
+    assert_eq!(status, Status::Accepted, "{refused_run}");
+    let refused_run_id = refused_run["id"].as_str().unwrap().to_owned();
+    let mut waiting = Value::Null;
+    for _ in 0..100 {
+        let (_, current) = request_json(
+            &client,
+            &cookie,
+            Method::Get,
+            &format!("/api/workflows/runs/{refused_run_id}"),
+            None,
+        );
+        if current["status"] != "running" {
+            waiting = current;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(waiting["status"], "waiting", "{waiting}");
+    let refused_approval_id = waiting["results"][0]["approval"]["id"].as_str().unwrap().to_owned();
+    let (status, decided) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        &format!("/api/workflow-approvals/{refused_approval_id}/decision"),
+        Some(json!({"decision": "refuse"})),
+    );
+    assert_eq!(status, Status::Ok, "{decided}");
+    assert_eq!(decided["decision"], "refuse");
+    let (_, after_refusal) = request_json(
+        &client,
+        &cookie,
+        Method::Get,
+        &format!("/api/workflows/runs/{refused_run_id}"),
+        None,
+    );
+    assert_eq!(after_refusal["status"], "failed", "{after_refusal}");
+    assert_eq!(after_refusal["results"][0]["status"], "refused");
+    assert_eq!(after_refusal["results"][0]["summary"], "refused by user");
+    assert_eq!(
+        mock.requests()
+            .iter()
+            .filter(|request| request.method == "POST" && request.path == "/api/v3/repos/acme/widget/pulls")
+            .count(),
+        pulls_before_refusal
+    );
+    let (_, approvals) = request_json(&client, &cookie, Method::Get, "/api/workflow-approvals", None);
+    assert!(approvals.as_array().unwrap().is_empty());
 
     // YAML text input run fails cleanly on invalid YAML and exposes outputs.
     let (status, started) = request_json(
@@ -2044,6 +2187,75 @@ fn http_api_user_settings_timezone_validation_and_persistence() {
 
     let (_, persisted) = request_json(&client, &cookie, Method::Get, "/api/settings", None);
     assert_eq!(persisted["timezone"], "Europe/Paris");
+    assert!(persisted["ai_connector"].is_null());
+
+    let (status, saved) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        "/api/settings/ai-connector",
+        Some(json!({
+            "name": "Review bot",
+            "kind": "catbus",
+            "binary": "catbus-agent",
+            "relay_url": "https://relay.example",
+            "relay_token": "relay-secret-value",
+            "review_prompt": "Review carefully.",
+            "timeout_secs": 120
+        })),
+    );
+    assert_eq!(status, Status::Ok, "{saved}");
+    assert_eq!(saved["ai_connector"]["name"], "Review bot");
+    assert_eq!(saved["ai_connector"]["relay_url"], "https://relay.example");
+    assert_eq!(saved["ai_connector"]["relay_token_set"], true);
+    assert_eq!(saved["ai_connector"]["timeout_secs"], 120);
+    assert!(!saved.to_string().contains("relay-secret-value"));
+
+    let (status, kept) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        "/api/settings/ai-connector",
+        Some(json!({
+            "name": "Review bot",
+            "kind": "catbus",
+            "binary": "/usr/local/bin/catbus-agent",
+            "relay_url": "https://relay.example",
+            "relay_token": "",
+            "review_prompt": "",
+            "timeout_secs": 180
+        })),
+    );
+    assert_eq!(status, Status::Ok, "{kept}");
+    assert_eq!(kept["ai_connector"]["relay_token_set"], true);
+    assert_eq!(kept["ai_connector"]["binary"], "/usr/local/bin/catbus-agent");
+    {
+        let data = state.lock_data();
+        let stored = data.user("alice").unwrap().settings.ai_connector.as_ref().unwrap();
+        assert_eq!(stored.relay_token, "relay-secret-value");
+    }
+
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        "/api/settings/ai-connector",
+        Some(json!({
+            "name": "Bad",
+            "kind": "other",
+            "binary": "catbus-agent",
+            "relay_url": "https://relay.example",
+            "relay_token": "token",
+            "review_prompt": "",
+            "timeout_secs": 180
+        })),
+    );
+    assert_eq!(status, Status::BadRequest);
+
+    let (status, removed) = request_json(&client, &cookie, Method::Delete, "/api/settings/ai-connector", None);
+    assert_eq!(status, Status::Ok, "{removed}");
+    assert!(removed["ai_connector"].is_null());
+
     let data = state.lock_data();
     assert_eq!(data.user("alice").unwrap().settings.timezone, "Europe/Paris");
 }
@@ -3126,6 +3338,179 @@ fn http_api_authentication_projects_dismiss_and_counts_flow() {
     assert_eq!(response.status(), Status::NotFound);
 }
 
+fn web_source_has_word(line: &str, word: &str) -> bool {
+    line.split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|part| part == word)
+}
+
+fn scan_web_sources(directory: &std::path::Path, problems: &mut Vec<String>) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            scan_web_sources(&path, problems);
+            continue;
+        }
+        let extension = path.extension().and_then(std::ffi::OsStr::to_str).unwrap_or("");
+        if extension != "ts" && extension != "vue" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (index, line) in text.lines().enumerate() {
+            if web_source_has_word(line, "any") || web_source_has_word(line, "unknown") {
+                problems.push(format!("{}:{}: {}", path.display(), index + 1, line.trim()));
+            }
+        }
+    }
+}
+
+#[test]
+fn web_sources_forbid_any_and_unknown_types() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src");
+    let mut problems = Vec::new();
+    scan_web_sources(&root, &mut problems);
+    assert!(problems.is_empty(), "forbidden types found:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn committed_openapi_document_matches_generator() {
+    let generated = crate::openapi::json_document();
+    let committed = include_str!("../web/openapi.json");
+    assert_eq!(generated.trim_end(), committed.trim_end());
+}
+
+#[test]
+fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let changed = Arc::new(AtomicBool::new(false));
+    let changed_binary = Arc::new(AtomicBool::new(false));
+    let changed_for_mock = Arc::clone(&changed);
+    let binary_for_mock = Arc::clone(&changed_binary);
+    let mock = MockServer::start(move |request| {
+        let path = request.path.as_str();
+        if path == "/api/v3/repos/acme/widget/pulls/20" {
+            MockResponse::json(json!({
+                "number": 20,
+                "title": "Improve widget",
+                "state": "open",
+                "draft": false,
+                "user": {"login": "alice", "name": "Alice"},
+                "head": {"ref": "feature/widget"},
+                "base": {"ref": "main"},
+                "created_at": "2026-01-01T10:00:00Z",
+                "updated_at": "2026-01-02T10:00:00Z",
+                "html_url": "https://github.test/acme/widget/pull/20"
+            }))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/files") {
+            let hunk_text = if changed_for_mock.load(Ordering::Relaxed) {
+                "@@ -1 +1 @@\n-old\n+new changed\n"
+            } else {
+                "@@ -1 +1 @@\n-old\n+new\n"
+            };
+            let sha = if binary_for_mock.load(Ordering::Relaxed) {
+                "blob-binary-2"
+            } else {
+                "blob-binary-1"
+            };
+            MockResponse::json(json!([
+                {
+                    "filename": "src/a.php",
+                    "status": "modified",
+                    "additions": 1,
+                    "deletions": 1,
+                    "patch": hunk_text,
+                    "sha": "blob-text"
+                },
+                {
+                    "filename": "img.png",
+                    "status": "modified",
+                    "additions": 0,
+                    "deletions": 0,
+                    "sha": sha
+                }
+            ]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let (_dir, state) = test_support::test_app("pr-review");
+    let source = source_for("github", &mock.base_url);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+        });
+        data.save().unwrap();
+    }
+    let actor = AuditActor::user("alice");
+    let detail = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(detail.title, "Improve widget");
+    assert_eq!(detail.author.as_ref().unwrap().name, "Alice");
+    assert_eq!(detail.files.len(), 2);
+    assert!(detail.files[0].diff.contains("+new"));
+    assert!(detail.files[0].diff.contains("diff --git a/src/a.php b/src/a.php"));
+    assert!(!detail.files[0].reviewed);
+    assert!(detail.files[1].binary);
+    let first_hash = detail.files[0].content_hash.clone();
+    let binary_hash = detail.files[1].content_hash.clone();
+
+    let reviewed =
+        service::set_pull_request_file_review(&state, "alice", "repo-widget", 20, "src/a.php", &first_hash, true)
+            .unwrap();
+    assert!(reviewed.reviewed);
+    service::set_pull_request_file_review(&state, "alice", "repo-widget", 20, "img.png", &binary_hash, true).unwrap();
+    let after_review = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(after_review.reviewed_count, 2);
+    assert!(after_review.files[0].reviewed);
+    assert!(!after_review.files[0].changed_since_review);
+
+    changed.store(true, Ordering::Relaxed);
+    changed_binary.store(true, Ordering::Relaxed);
+    let after_change = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(after_change.reviewed_count, 0);
+    assert!(!after_change.files[0].reviewed);
+    assert!(after_change.files[0].changed_since_review);
+    assert_ne!(after_change.files[0].content_hash, first_hash);
+    assert!(!after_change.files[1].reviewed);
+    assert!(after_change.files[1].changed_since_review);
+    assert_ne!(after_change.files[1].content_hash, binary_hash);
+
+    service::set_pull_request_file_review(
+        &state,
+        "alice",
+        "repo-widget",
+        20,
+        "src/a.php",
+        &after_change.files[0].content_hash,
+        false,
+    )
+    .unwrap();
+    let after_uncheck = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert!(!after_uncheck.files[0].reviewed);
+    assert!(!after_uncheck.files[0].changed_since_review);
+}
+
 fn request_json(client: &Client, cookie: &str, method: Method, path: &str, body: Option<Value>) -> (Status, Value) {
     let mut request = client
         .req(method, path)
@@ -3137,4 +3522,103 @@ fn request_json(client: &Client, cookie: &str, method: Method, path: &str, body:
     let status = response.status();
     let value = response.into_json::<Value>().unwrap_or(Value::Null);
     (status, value)
+}
+
+fn workflow_test_job(workflow_id: &str, inputs: BTreeMap<String, String>) -> crate::workflows::WorkflowJob {
+    crate::workflows::WorkflowJob {
+        job_id: "job-1".to_owned(),
+        run_id: "run-1".to_owned(),
+        username: "alice".to_owned(),
+        workflow_id: workflow_id.to_owned(),
+        repository: crate::workflows::WorkflowJobRepository {
+            id: "repo-1".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            provider: "github".to_owned(),
+            external_id: "1".to_owned(),
+            default_branch: Some("main".to_owned()),
+            web_url: "https://github.example/acme/widget".to_owned(),
+            source: crate::workflows::WorkflowJobSource {
+                id: "source-1".to_owned(),
+                label: "GitHub".to_owned(),
+                provider: "github".to_owned(),
+                base_url: "https://github.example".to_owned(),
+                api_base_url: "https://api.github.example".to_owned(),
+                actions_api_base_url: "https://api.github.example".to_owned(),
+                username: "alice".to_owned(),
+                token: "provider-token".to_owned(),
+            },
+        },
+        inputs,
+        ai_connector: None,
+        resume: None,
+        attempt: 0,
+    }
+}
+
+#[test]
+fn catbus_review_action_runs_configured_connector_and_skips_without_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_support::ScratchDir::new("catbus-review");
+    let fake = dir.path().join("catbus-agent");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\ncat >/dev/null\nprintf 'CHECK correctness: ok\\nVERDICT: clean\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let inputs = BTreeMap::from([("diff".to_owned(), "+      - uses: actions/checkout@v5".to_owned())]);
+    let mut job = workflow_test_job("catbus-review", inputs);
+    let skipped = crate::workflows::execute_workflow_job(&job);
+    assert_eq!(skipped.status, crate::data::WorkflowTargetStatus::Skipped);
+    assert_eq!(skipped.outputs["verdict"], "unavailable");
+    assert!(
+        skipped.outputs["note"]
+            .as_str()
+            .unwrap()
+            .contains("Configure an AI connector")
+    );
+
+    job.ai_connector = Some(crate::data::AiConnector {
+        id: "ai-1".to_owned(),
+        name: "Catbus".to_owned(),
+        kind: "catbus".to_owned(),
+        binary: fake.to_string_lossy().into_owned(),
+        relay_url: "https://relay.example".to_owned(),
+        relay_token: "relay-secret".to_owned(),
+        review_prompt: String::new(),
+        timeout_secs: 20,
+        updated_at: 1,
+    });
+    let reviewed = crate::workflows::execute_workflow_job(&job);
+    assert_eq!(
+        reviewed.status,
+        crate::data::WorkflowTargetStatus::Success,
+        "{reviewed:?}"
+    );
+    assert_eq!(reviewed.outputs["verdict"], "clean");
+    assert_eq!(reviewed.outputs["clean"], true);
+    assert!(reviewed.outputs["review"].as_str().unwrap().contains("VERDICT: clean"));
+    assert_eq!(reviewed.outbound.len(), 1);
+    assert_eq!(reviewed.outbound[0].provider, "catbus");
+    assert_eq!(reviewed.outbound[0].outcome, "ok");
+
+    let approval_inputs = BTreeMap::from([
+        ("title".to_owned(), "Review the diff".to_owned()),
+        ("diff".to_owned(), "+added".to_owned()),
+        ("review".to_owned(), "VERDICT: clean".to_owned()),
+    ]);
+    let mut approval_job = workflow_test_job("request-approval", approval_inputs);
+    let waiting = crate::workflows::execute_workflow_job(&approval_job);
+    assert_eq!(waiting.status, crate::data::WorkflowTargetStatus::Waiting);
+    assert_eq!(waiting.approval.as_ref().unwrap().title, "Review the diff");
+    let resume = waiting.resume.unwrap();
+    assert!(matches!(resume, crate::workflows::WorkflowResumeState::Approval { .. }));
+    approval_job.resume = Some(resume);
+    let approved = crate::workflows::execute_workflow_job(&approval_job);
+    assert_eq!(approved.status, crate::data::WorkflowTargetStatus::Success);
+    assert_eq!(approved.outputs["approved"], true);
+    assert_eq!(approved.outputs["decision"], "approved");
 }

@@ -10,9 +10,9 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError, PullRequestItem,
-    RemoteRepository, id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
-    required_str, string_field,
+    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
+    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, id_string, json_array, optional_str,
+    parse_labels, parse_people, parse_person, parse_u64_field, required_str, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source};
@@ -369,6 +369,95 @@ impl Provider for GitHubProvider {
             page += 1;
         }
         Ok(pull_requests)
+    }
+
+    fn fetch_pull_request_detail(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<PullRequestDetail, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let detail_url = Self::repo_api_url(&api, repository, &["pulls", &number_text])?;
+        let response = self
+            .http
+            .get(&detail_url, &borrowed, actor, "GitHub pull request details")?;
+        let meta: Value = response.json("GitHub pull request details")?;
+        let mut files = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::repo_api_url(&api, repository, &["pulls", &number_text, "files"])?;
+            url.query_pairs_mut()
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let response = self.http.get(&url, &borrowed, actor, "GitHub pull request files")?;
+            let items = json_array(&response.body, "GitHub pull request files")?;
+            let count = items.len();
+            for item in &items {
+                let Some(path) = string_field(item, "filename") else {
+                    continue;
+                };
+                let old_path = string_field(item, "previous_filename");
+                let status = string_field(item, "status").unwrap_or_else(|| "modified".to_owned());
+                let additions = parse_u64_field(item, "additions").unwrap_or(0);
+                let deletions = parse_u64_field(item, "deletions").unwrap_or(0);
+                let hunk_text = string_field(item, "patch");
+                let state_token = string_field(item, "sha");
+                files.push(build_pull_request_file(
+                    &path,
+                    old_path.as_deref(),
+                    &status,
+                    additions,
+                    deletions,
+                    hunk_text.as_deref(),
+                    state_token.as_deref(),
+                ));
+            }
+            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            if !has_next || count == 0 || page >= 30 {
+                break;
+            }
+            page += 1;
+        }
+        let merged = meta.get("merged_at").is_some_and(|value| !value.is_null())
+            || meta.get("merged").and_then(Value::as_bool).unwrap_or(false);
+        let state = if merged {
+            "merged".to_owned()
+        } else {
+            string_field(&meta, "state").unwrap_or_else(|| "open".to_owned())
+        };
+        Ok(PullRequestDetail {
+            number,
+            title: string_field(&meta, "title").unwrap_or_default(),
+            state,
+            draft: meta.get("draft").and_then(Value::as_bool).unwrap_or(false),
+            author: meta
+                .get("user")
+                .and_then(|user| parse_person(user, &["login"], &["name", "login"])),
+            source_branch: meta
+                .get("head")
+                .and_then(|head| head.get("ref"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            target_branch: meta
+                .get("base")
+                .and_then(|base| base.get("ref"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            created_at: string_field(&meta, "created_at"),
+            updated_at: string_field(&meta, "updated_at"),
+            web_url: string_field(&meta, "html_url").unwrap_or_default(),
+            files,
+        })
     }
 
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {

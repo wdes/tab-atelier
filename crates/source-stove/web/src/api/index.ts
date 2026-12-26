@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * Source Stove API surface. Every method delegates to the generated OpenAPI
+ * facade (`api.gen.ts`) over the typed `ApiClient`, so request and response
+ * shapes are checked against `openapi.json`.
+ */
+import { createApiFacade } from './api.gen'
+import { ApiClient } from './authClient'
+import { ApiError, errorMessage } from './baseClient'
+import type { JsonValue, operations } from './types.gen'
+
+export type { JsonValue }
+export { ApiError, errorMessage }
+
+type JsonBody<Op extends { requestBody?: object }> = Op extends {
+  requestBody: { content: { 'application/json': infer Body } }
+}
+  ? Body
+  : never
+
+type CreateSourcePayload = JsonBody<operations['sources.create']>
+type CreateImapPayload = JsonBody<operations['imap.create']>
+type SaveAiConnectorPayload = JsonBody<operations['settings.saveAiConnector']>
+
+const client = new ApiClient()
+const generated = createApiFacade(client)
+
+export const api = {
+  login: (username: string, password: string) =>
+    generated.auth.login({ body: { username, password } }),
+  logout: () => generated.auth.logout(),
+  me: () => generated.auth.me(),
+
+  providers: () => generated.providers.list(),
+  overview: () => generated.overview.get(),
+
+  repositories: () => generated.repositories.list(),
+  dismissedRepositories: () => generated.repositories.dismissed(),
+  setupRepository: (id: string) => generated.repositories.setup({ path: { id } }),
+  dismissRepository: (id: string) => generated.repositories.dismiss({ path: { id } }),
+  restoreRepository: (id: string) => generated.repositories.restore({ path: { id } }),
+  refreshRepository: (id: string) => generated.repositories.refresh({ path: { id } }),
+  repositoryIssues: (id: string) => generated.repositories.issues({ path: { id } }),
+  repositoryPullRequests: (id: string) => generated.repositories.pullRequests({ path: { id } }),
+  repositoryPullRequest: (id: string, number: number) =>
+    generated.repositories.pullRequest({ path: { id, number: String(number) } }),
+  setPullRequestFileReview: (
+    id: string,
+    number: number,
+    path: string,
+    hash: string,
+    reviewed: boolean,
+  ) =>
+    generated.repositories.reviewFile({
+      path: { id, number: String(number) },
+      body: { path, hash, reviewed },
+    }),
+
+  projects: () => generated.projects.list(),
+  createProject: (name: string) => generated.projects.create({ body: { name } }),
+  renameProject: (id: string, name: string) =>
+    generated.projects.rename({ path: { id }, body: { name } }),
+  deleteProject: (id: string) => generated.projects.delete({ path: { id } }),
+  assignRepository: (projectId: string, repositoryId: string) =>
+    generated.projects.assign({ path: { project_id: projectId, repository_id: repositoryId } }),
+  unassignRepository: (projectId: string, repositoryId: string) =>
+    generated.projects.unassign({ path: { project_id: projectId, repository_id: repositoryId } }),
+
+  sources: () => generated.sources.list(),
+  createSource: (payload: CreateSourcePayload) => generated.sources.create({ body: payload }),
+  syncSource: (id: string) => generated.sources.sync({ path: { id } }),
+  deleteSource: (id: string) => generated.sources.delete({ path: { id } }),
+
+  imapAccounts: () => generated.imap.list(),
+  createImap: (payload: CreateImapPayload) => generated.imap.create({ body: payload }),
+  pollImap: (id: string) => generated.imap.poll({ path: { id } }),
+  refreshImapFolders: (id: string) => generated.imap.folders({ path: { id } }),
+  saveImapFolders: (id: string, selected: string[]) =>
+    generated.imap.saveFolders({ path: { id }, body: { selected } }),
+  deleteImap: (id: string) => generated.imap.delete({ path: { id } }),
+
+  workers: () => generated.workers.list(),
+  audit: () => generated.audit.list(),
+
+  settings: () => generated.settings.get(),
+  updateSettings: (timezone: string) => generated.settings.update({ body: { timezone } }),
+  saveAiConnector: (payload: SaveAiConnectorPayload) =>
+    generated.settings.saveAiConnector({ body: payload }),
+  deleteAiConnector: () => generated.settings.deleteAiConnector(),
+
+  icons: () => generated.icons.list(),
+
+  workflows: () => generated.workflows.list(),
+  workflowRuns: () => generated.workflows.listRuns(),
+  runWorkflow: (workflowId: string, repositoryIds: string[], inputs: Record<string, string>) =>
+    generated.workflows.startRun({
+      body: { workflow_id: workflowId, repository_ids: repositoryIds, inputs },
+    }),
+  workflowRun: (id: string) => generated.workflows.getRun({ path: { id } }),
+  workflowApprovals: () => generated.approvals.list(),
+  decideWorkflowApproval: (id: string, decision: 'approve' | 'refuse') =>
+    generated.approvals.decide({ path: { id }, body: { decision } }),
+}

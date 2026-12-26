@@ -32,7 +32,7 @@ async function load(): Promise<void> {
       (repository) => repository.project_id === found.id,
     )
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
@@ -49,7 +49,7 @@ async function refreshCounts(repository: RepositoryView): Promise<void> {
     await api.refreshRepository(repository.id)
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }
@@ -62,7 +62,7 @@ async function dismiss(repository: RepositoryView): Promise<void> {
     await api.dismissRepository(repository.id)
     await load()
   } catch (caught) {
-    error.value = errorMessage(caught)
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     busyId.value = ''
   }

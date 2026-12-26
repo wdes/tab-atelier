@@ -285,6 +285,7 @@ pub struct Route {
     tag: &'static str,
     summary: &'static str,
     description: Option<&'static str>,
+    operation_id: Option<&'static str>,
     security: Option<Vec<&'static str>>,
     request: Option<(bool, String, SchemaSpec, Option<&'static str>)>,
     responses: Vec<ResponseSpec>,
@@ -304,6 +305,18 @@ impl Route {
         Self::new("post", path, tag, summary)
     }
 
+    /// A `PUT` operation.
+    #[must_use]
+    pub const fn put(path: &'static str, tag: &'static str, summary: &'static str) -> Self {
+        Self::new("put", path, tag, summary)
+    }
+
+    /// A `PATCH` operation.
+    #[must_use]
+    pub const fn patch(path: &'static str, tag: &'static str, summary: &'static str) -> Self {
+        Self::new("patch", path, tag, summary)
+    }
+
     /// A `DELETE` operation.
     #[must_use]
     pub const fn delete(path: &'static str, tag: &'static str, summary: &'static str) -> Self {
@@ -317,6 +330,7 @@ impl Route {
             tag,
             summary,
             description: None,
+            operation_id: None,
             security: None,
             request: None,
             responses: Vec::new(),
@@ -328,6 +342,14 @@ impl Route {
     #[must_use]
     pub const fn description(mut self, text: &'static str) -> Self {
         self.description = Some(text);
+        self
+    }
+
+    /// Override the generated operation id (used by the TypeScript facade
+    /// generator to name namespaced client methods).
+    #[must_use]
+    pub const fn operation_id(mut self, id: &'static str) -> Self {
+        self.operation_id = Some(id);
         self
     }
 
@@ -512,7 +534,7 @@ impl Route {
         let mut op = Map::new();
         op.insert("tags".into(), json!([self.tag]));
         op.insert("summary".into(), json!(self.summary));
-        op.insert("operationId".into(), json!(self.operation_id()));
+        op.insert("operationId".into(), json!(self.resolved_operation_id()));
         if let Some(text) = self.description {
             op.insert("description".into(), json!(text));
         }
@@ -562,7 +584,10 @@ impl Route {
         Value::Object(op)
     }
 
-    fn operation_id(&self) -> String {
+    fn resolved_operation_id(&self) -> String {
+        if let Some(id) = self.operation_id {
+            return id.to_owned();
+        }
         let mut id = self.method.to_ascii_lowercase();
         let mut any = false;
         for segment in self.path.split('/').filter(|s| !s.is_empty()) {
@@ -683,6 +708,17 @@ fn document_value(info: &SpecInfo, routes: &[Route]) -> Value {
 #[must_use]
 pub fn yaml(info: &SpecInfo, routes: &[Route]) -> String {
     serde_yaml::to_string(&document_value(info, routes)).expect("the generated OpenAPI document serialises")
+}
+
+/// Render a document as pretty-printed JSON.
+///
+/// # Panics
+///
+/// If the document cannot be serialised, which cannot happen for one
+/// [`document_value`] produced.
+#[must_use]
+pub fn json(info: &SpecInfo, routes: &[Route]) -> String {
+    serde_json::to_string_pretty(&document_value(info, routes)).expect("the generated OpenAPI document serialises")
 }
 
 /// Collects the definitions of every derived schema so refs resolve against one

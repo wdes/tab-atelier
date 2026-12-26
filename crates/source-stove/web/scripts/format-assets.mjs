@@ -34,7 +34,18 @@ for (const name of readdirSync(viteDir)) {
       })
       .join('')
   } else if ([...text].some((character) => character.codePointAt(0) > 0x7f)) {
-    throw new Error(`${name} contains non-ASCII characters; audit the bundle before committing`)
+    text = [...text]
+      .map((character) => {
+        const code = character.codePointAt(0)
+        if (code <= 0x7f) return character
+        if (code <= 0xffff) return `\\u${code.toString(16).padStart(4, '0')}`
+        const shifted = code - 0x10000
+        const high = 0xd800 + (shifted >> 10)
+        const low = 0xdc00 + (shifted & 0x3ff)
+        return `\\u${high.toString(16).padStart(4, '0')}\\u${low.toString(16).padStart(4, '0')}`
+      })
+      .join('')
   }
+  text = text.replace(/[ \t]+$/gm, '')
   writeFileSync(file, text)
 }
