@@ -14,8 +14,8 @@ use crate::audit::AuditEntry;
 use crate::data::{
     CloneRootTestResponse, ImapAccountView, InternalReviewsResponse, LabelsResponse, ProjectView,
     PullRequestAssigneesResponse, PullRequestDetailView, PullRequestReviewActionResponse, PullRequestReviewResponse,
-    RepositoryView, ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView, WorkflowApproval,
-    WorkflowApprovalView, WorkflowRun,
+    RepositoryView, ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView, WorkerSettingsResponse,
+    WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
@@ -324,10 +324,13 @@ pub fn routes() -> Vec<Route> {
         Route::delete("/api/settings/ai-connector", "Settings", "Delete AI connector")
             .operation_id("settings.deleteAiConnector")
             .ok::<UserSettingsView>("Updated settings"),
-        Route::put("/api/settings/clone-root", "Settings", "Save clone folder")
+        Route::get("/api/settings/clone-root", "Settings", "Read worker clone folder")
+            .operation_id("settings.cloneRoot")
+            .ok::<WorkerSettingsResponse>("Worker clone folder"),
+        Route::put("/api/settings/clone-root", "Settings", "Save worker clone folder")
             .operation_id("settings.setCloneRoot")
             .body::<CloneRootRequest>("Clone folder path")
-            .ok::<UserSettingsView>("Updated settings"),
+            .ok::<WorkerSettingsResponse>("Updated worker clone folder"),
         Route::post(
             "/api/settings/clone-root/test",
             "Settings",

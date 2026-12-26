@@ -1038,21 +1038,29 @@ pub fn delete_ai_connector(user: AuthUser, state: Held<'_>) -> Reply {
     }
 }
 
-#[put("/api/settings/clone-root", data = "<body>")]
-pub fn set_clone_root(body: Json<CloneRootRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+#[get("/api/settings/clone-root")]
+pub fn clone_root(state: Held<'_>) -> Reply {
     let state = state_of(state);
-    match service::set_clone_root(&state, &user.username, &body.path) {
+    match service::get_clone_root(&state) {
+        Ok(settings) => reply(200, &settings),
+        Err(error) => api_error(503, &error),
+    }
+}
+
+#[put("/api/settings/clone-root", data = "<body>")]
+pub fn set_clone_root(body: Json<CloneRootRequest>, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    match service::set_clone_root(&state, &body.path) {
         Ok(settings) => reply(200, &settings),
         Err(error) => api_error(400, &error),
     }
 }
 
 #[post("/api/settings/clone-root/test", data = "<body>")]
-pub async fn test_clone_root(body: Json<CloneRootRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+pub async fn test_clone_root(body: Json<CloneRootRequest>, state: Held<'_>) -> Reply {
     let state = state_of(state);
     let path = body.path.clone();
-    let username = user.username.clone();
-    match blocking(move || service::test_clone_root(&state, &username, &path)).await {
+    match blocking(move || service::test_clone_root(&state, &path)).await {
         Ok(response) => reply(200, &response),
         Err(error) => api_error(500, &error),
     }
@@ -1677,6 +1685,7 @@ pub fn all() -> Vec<rocket::Route> {
         update_settings,
         save_ai_connector,
         delete_ai_connector,
+        clone_root,
         set_clone_root,
         test_clone_root,
         audit_log,

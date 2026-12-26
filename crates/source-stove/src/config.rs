@@ -2,8 +2,11 @@
 
 //! State directory and HTTP listener defaults.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 /// Default listener when `--listen` is not given.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8090";
@@ -56,6 +59,50 @@ pub fn imap_poll_interval() -> Duration {
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(DEFAULT_IMAP_POLL_SECS);
     Duration::from_secs(seconds)
+}
+
+/// Worker-host settings persisted outside per-user data.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WorkerSettingsFile {
+    /// Folder where workers keep local repository clones. Empty falls back to
+    /// `<state_dir>/repositories`.
+    #[serde(default)]
+    pub clone_root: String,
+}
+
+/// Resolve the worker settings file path for a state directory.
+#[must_use]
+pub fn worker_settings_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("worker.json")
+}
+
+/// Resolve the clone folder configured for workers.
+#[must_use]
+pub fn load_worker_clone_root(state_dir: &Path) -> String {
+    let configured = fs::read_to_string(worker_settings_path(state_dir))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<WorkerSettingsFile>(&raw).ok())
+        .map(|settings| settings.clone_root.trim().to_owned())
+        .unwrap_or_default();
+    if configured.is_empty() {
+        state_dir.join("repositories").to_string_lossy().into_owned()
+    } else {
+        configured
+    }
+}
+
+/// Persist the worker clone folder setting.
+///
+/// # Errors
+///
+/// Returns an error when the worker settings file cannot be written.
+pub fn save_worker_clone_root(state_dir: &Path, clone_root: &str) -> Result<String, String> {
+    let settings = WorkerSettingsFile {
+        clone_root: clone_root.trim().to_owned(),
+    };
+    let encoded = serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())?;
+    fs::write(worker_settings_path(state_dir), encoded).map_err(|error| error.to_string())?;
+    Ok(load_worker_clone_root(state_dir))
 }
 
 /// Resolve the workflow worker Unix socket path.

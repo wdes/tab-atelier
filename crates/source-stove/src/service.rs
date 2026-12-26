@@ -14,9 +14,9 @@ use crate::data::{
     ImapAccountView, ImapFolder, InternalReviewView, LabelsResponse, ProjectView, PullRequestAssigneesResponse,
     PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewActionResponse,
     PullRequestReviewResponse, PullRequestReviewSnapshot, RepoCounts, Repository, RepositoryView, ReviewPrompt, Source,
-    SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkflowApproval,
-    WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunProgress, WorkflowRunStatus,
-    WorkflowTargetResult, WorkflowTargetStatus,
+    SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkerSettingsResponse,
+    WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunProgress,
+    WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -1799,40 +1799,48 @@ pub(crate) fn update_user_settings(
     ))
 }
 
-/// Validate and persist the folder where workers keep local repository clones.
+/// Read the clone folder persisted by a worker process.
 ///
 /// # Errors
 ///
-/// Returns an error when the path is not absolute or state cannot be saved.
-pub(crate) fn set_clone_root(state: &AppState, username: &str, path: &str) -> Result<UserSettingsView, String> {
-    let trimmed = path.trim();
-    if !trimmed.is_empty() {
-        if !trimmed.starts_with('/') {
-            return Err("clone folder must be an absolute path".to_owned());
-        }
-        if trimmed.chars().count() > 1024 || trimmed.chars().any(char::is_control) {
-            return Err("clone folder path is invalid".to_owned());
-        }
-    }
-    let mut data = state.lock_data();
-    trimmed.clone_into(&mut data.user_mut(username).settings.clone_root);
-    data.save()?;
-    Ok(data.user(username).map_or_else(
-        || UserSettingsView::new(&UserSettings::default()),
-        |user| UserSettingsView::new(&user.settings),
-    ))
+/// Returns a message when no worker is available to answer.
+pub(crate) fn get_clone_root(state: &AppState) -> Result<WorkerSettingsResponse, String> {
+    state
+        .workers
+        .get_clone_root()
+        .map(|clone_root| WorkerSettingsResponse { clone_root })
 }
 
-/// Probe read/write access to the clone folder from an actual worker process.
+/// Send the clone folder to a worker process to validate and persist.
+///
+/// # Errors
+///
+/// Returns a message when no worker answers or rejects the path.
+pub(crate) fn set_clone_root(state: &AppState, path: &str) -> Result<WorkerSettingsResponse, String> {
+    state
+        .workers
+        .set_clone_root(path)
+        .map(|clone_root| WorkerSettingsResponse { clone_root })
+}
+
+/// Probe read/write access to the worker clone folder from an actual worker process.
 #[must_use]
-pub(crate) fn test_clone_root(state: &AppState, username: &str, requested: &str) -> CloneRootTestResponse {
-    let path = if requested.trim().is_empty() {
-        state.lock_data().user(username).map_or_else(
-            || UserSettings::default().effective_clone_root(),
-            |user| user.settings.effective_clone_root(),
-        )
+pub(crate) fn test_clone_root(state: &AppState, requested: &str) -> CloneRootTestResponse {
+    let requested = requested.trim();
+    let path = if requested.is_empty() {
+        match state.workers.get_clone_root() {
+            Ok(clone_root) => clone_root,
+            Err(error) => {
+                return CloneRootTestResponse {
+                    ok: false,
+                    path: String::new(),
+                    worker_id: String::new(),
+                    message: error,
+                };
+            }
+        }
     } else {
-        requested.trim().to_owned()
+        requested.to_owned()
     };
     let systemd_hint = format!(
         " For a custom path, make sure it exists and is owned by source-stove, then add \
@@ -2114,6 +2122,7 @@ pub fn start_workflow_run(
                 },
                 inputs: inputs.clone(),
                 ai_connector: ai_connector.clone(),
+                worker_clone_root: String::new(),
                 resume: None,
                 attempt: 0,
             });
@@ -2700,10 +2709,6 @@ pub(crate) fn start_pull_request_internal_review(
         ));
     }
     let budget_json = serde_json::to_string(&budgets).map_err(|error| (500, error.to_string()))?;
-    let clone_root = state.lock_data().user(username).map_or_else(
-        || UserSettings::default().effective_clone_root(),
-        |user| user.settings.effective_clone_root(),
-    );
     let mut inputs = BTreeMap::new();
     inputs.insert("review_prompt".to_owned(), prompt.prompt);
     inputs.insert("prompt_id".to_owned(), prompt.id);
@@ -2714,7 +2719,6 @@ pub(crate) fn start_pull_request_internal_review(
     inputs.insert("head_sha".to_owned(), detail.head_sha);
     inputs.insert("diff".to_owned(), diff);
     inputs.insert("max_budgets".to_owned(), budget_json);
-    inputs.insert("clone_root".to_owned(), clone_root);
     let mut run = start_workflow_run(
         state,
         username,
@@ -2729,7 +2733,6 @@ pub(crate) fn start_pull_request_internal_review(
     run.inputs.remove("description");
     run.inputs.remove("review_prompt");
     run.inputs.remove("max_budgets");
-    run.inputs.remove("clone_root");
     {
         let mut data = state.lock_data();
         if let Some(stored) = data

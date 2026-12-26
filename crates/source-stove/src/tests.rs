@@ -4855,9 +4855,25 @@ fn workflow_test_job(workflow_id: &str, inputs: BTreeMap<String, String>) -> cra
         },
         inputs,
         ai_connector: None,
+        worker_clone_root: String::new(),
         resume: None,
         attempt: 0,
     }
+}
+
+#[test]
+fn worker_clone_root_setting_round_trips() {
+    let dir = test_support::ScratchDir::new("worker-clone-root");
+    let default_root = crate::config::load_worker_clone_root(dir.path());
+    assert_eq!(
+        default_root,
+        dir.path().join("repositories").to_string_lossy().into_owned()
+    );
+    let saved = crate::config::save_worker_clone_root(dir.path(), " /clones/review ").unwrap();
+    assert_eq!(saved, "/clones/review");
+    assert_eq!(crate::config::load_worker_clone_root(dir.path()), "/clones/review");
+    let reset = crate::config::save_worker_clone_root(dir.path(), "").unwrap();
+    assert_eq!(reset, default_root);
 }
 
 #[test]
@@ -4895,10 +4911,10 @@ fn internal_pr_review_skips_clone_without_filesystem_tools() {
         ("diff".to_owned(), diff.to_owned()),
         ("review_prompt".to_owned(), "Check it.".to_owned()),
         ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
-        ("clone_root".to_owned(), clone_root.to_string_lossy().into_owned()),
         ("pull_request_number".to_owned(), "20".to_owned()),
     ]);
     let mut job = workflow_test_job("internal-pr-review", inputs);
+    job.worker_clone_root = clone_root.to_string_lossy().into_owned();
     job.ai_connector = Some(connector);
     let mut progress = Vec::new();
     let result = crate::workflows::execute_workflow_job_with_progress(&job, &mut |update| {
@@ -4987,11 +5003,11 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
         ("title".to_owned(), "Fix widget".to_owned()),
         ("description".to_owned(), "Adds a line.".to_owned()),
         ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
-        ("clone_root".to_owned(), clone_root.to_string_lossy().into_owned()),
         ("head_sha".to_owned(), head_sha),
         ("pull_request_number".to_owned(), "20".to_owned()),
     ]);
     let mut job = workflow_test_job("internal-pr-review", inputs);
+    job.worker_clone_root = clone_root.to_string_lossy().into_owned();
     job.repository.web_url = format!("file://{}", bare_dir.display());
     job.ai_connector = Some(connector);
     let mut progress = Vec::new();

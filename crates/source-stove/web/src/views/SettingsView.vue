@@ -104,7 +104,8 @@ async function load(): Promise<void> {
     setTimeZone(settings.timezone)
     aiToolOptions.value = settings.ai_tool_options
     reviewPrompts.value = settings.review_prompts.map((prompt) => ({ ...prompt }))
-    cloneRoot.value = settings.clone_root
+    const workerSettings = await api.cloneRootSettings()
+    cloneRoot.value = workerSettings.clone_root
     applyConnector(settings.ai_connector)
   } catch (caught) {
     timezoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
@@ -232,9 +233,9 @@ async function saveCloneRoot(): Promise<void> {
   cloneRootNotice.value = ''
   cloneRootTest.value = null
   try {
-    const settings = await api.setCloneRoot(cloneRoot.value)
-    cloneRoot.value = settings.clone_root
-    cloneRootNotice.value = 'Saved the repository clone folder.'
+    const workerSettings = await api.setCloneRoot(cloneRoot.value)
+    cloneRoot.value = workerSettings.clone_root
+    cloneRootNotice.value = 'Saved the worker repository clone folder.'
   } catch (caught) {
     cloneRootError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
@@ -452,11 +453,12 @@ onMounted(load)
       <div class="card repo-card mb-4">
         <div class="card-body">
           <h2 class="h5 mb-1 d-flex align-items-center gap-2">
-            <MdIcon name="projects" :size="20" />Repository clone folder
+            <MdIcon name="projects" :size="20" />Worker repository clone folder
           </h2>
           <p class="text-muted small mb-3">
-            Workers keep local repository clones here and run Catbus with the analysed PR checkout as
-            the repository root. Defaults to the service state directory under <code>repositories</code>.
+            Worker-level setting shared by all users and jobs, not a per-user preference. Workers
+            keep local repository clones here and run Catbus with the analysed PR checkout as the
+            repository root. Defaults to the service state directory under <code>repositories</code>.
           </p>
           <FormError :message="cloneRootError" />
           <div v-if="cloneRootNotice" class="alert alert-success small py-2 mb-2" role="status">

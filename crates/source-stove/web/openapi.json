@@ -4747,9 +4747,6 @@
                       },
                       "type": "array"
                     },
-                    "clone_root": {
-                      "type": "string"
-                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -4762,7 +4759,6 @@
                   },
                   "required": [
                     "ai_tool_options",
-                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -4823,9 +4819,6 @@
                       },
                       "type": "array"
                     },
-                    "clone_root": {
-                      "type": "string"
-                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -4838,7 +4831,6 @@
                   },
                   "required": [
                     "ai_tool_options",
-                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -4882,9 +4874,6 @@
                       },
                       "type": "array"
                     },
-                    "clone_root": {
-                      "type": "string"
-                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -4897,7 +4886,6 @@
                   },
                   "required": [
                     "ai_tool_options",
-                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -4992,9 +4980,6 @@
                       },
                       "type": "array"
                     },
-                    "clone_root": {
-                      "type": "string"
-                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -5007,7 +4992,6 @@
                   },
                   "required": [
                     "ai_tool_options",
-                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -5025,6 +5009,34 @@
       }
     },
     "/api/settings/clone-root": {
+      "get": {
+        "operationId": "settings.cloneRoot",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Worker-level settings shared by all users and jobs.",
+                  "properties": {
+                    "clone_root": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "clone_root"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Worker clone folder"
+          }
+        },
+        "summary": "Read worker clone folder",
+        "tags": [
+          "Settings"
+        ]
+      },
       "put": {
         "operationId": "settings.setCloneRoot",
         "requestBody": {
@@ -5049,52 +5061,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "Public user settings shape; redacts the AI connector token.",
+                  "description": "Worker-level settings shared by all users and jobs.",
                   "properties": {
-                    "ai_connector": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/components/schemas/AiConnectorView"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "ai_tool_options": {
-                      "description": "Catbus built-in tools offered as checkboxes in the AI connector form.",
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    },
                     "clone_root": {
-                      "type": "string"
-                    },
-                    "review_prompts": {
-                      "items": {
-                        "$ref": "#/components/schemas/ReviewPrompt"
-                      },
-                      "type": "array"
-                    },
-                    "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
-                    "ai_tool_options",
-                    "clone_root",
-                    "review_prompts",
-                    "timezone"
+                    "clone_root"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "Updated settings"
+            "description": "Updated worker clone folder"
           }
         },
-        "summary": "Save clone folder",
+        "summary": "Save worker clone folder",
         "tags": [
           "Settings"
         ]

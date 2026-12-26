@@ -77,6 +77,7 @@ export function createApiFacade(client: BaseApiClient) {
             startInternalReview: post('/api/repositories/{id}/pull-requests/{number}/internal-reviews'),
         },
         settings: {
+            cloneRoot: get('/api/settings/clone-root'),
             deleteAiConnector: del('/api/settings/ai-connector'),
             get: get('/api/settings'),
             reviewPrompts: get('/api/review-prompts'),

@@ -653,8 +653,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        /** Save clone folder */
+        /** Read worker clone folder */
+        get: operations["settings.cloneRoot"];
+        /** Save worker clone folder */
         put: operations["settings.setCloneRoot"];
         post?: never;
         delete?: never;
@@ -2881,7 +2882,6 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
-                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
@@ -2915,7 +2915,6 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
-                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
@@ -2967,7 +2966,6 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
-                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
@@ -2994,9 +2992,30 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
-                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
+                    };
+                };
+            };
+        };
+    };
+    "settings.cloneRoot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Worker clone folder */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        clone_root: string;
                     };
                 };
             };
@@ -3019,19 +3038,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated settings */
+            /** @description Updated worker clone folder */
             200: {
                 headers: {
                     [name: string]: JsonValue;
                 };
                 content: {
                     "application/json": {
-                        ai_connector?: components["schemas"]["AiConnectorView"] | null;
-                        /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
-                        ai_tool_options: string[];
                         clone_root: string;
-                        review_prompts: components["schemas"]["ReviewPrompt"][];
-                        timezone: string;
                     };
                 };
             };

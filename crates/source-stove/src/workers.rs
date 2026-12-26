@@ -105,6 +105,8 @@ struct QueuedJob {
 
 enum WorkerOutbound {
     Job { job: WorkflowJob, attempt: u32 },
+    GetCloneRoot { request_id: String },
+    SetCloneRoot { request_id: String, path: String },
     Probe { request_id: String, path: String },
     Ping,
     Disconnect,
@@ -119,12 +121,22 @@ pub struct WorkerPathProbe {
     pub message: String,
 }
 
+/// Reply to a worker control request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkerControlReply {
+    worker_id: String,
+    ok: bool,
+    clone_root: String,
+    path: String,
+    message: String,
+}
+
 #[derive(Default)]
 struct PoolState {
     workers: BTreeMap<String, WorkerState>,
     assignments: BTreeMap<String, Assignment>,
     queue: VecDeque<QueuedJob>,
-    probes: BTreeMap<String, (String, Sender<WorkerPathProbe>)>,
+    requests: BTreeMap<String, (String, Sender<WorkerControlReply>)>,
     balancer: Option<WeightedRoundRobinSelector<String>>,
     balancer_ids: Vec<String>,
 }
@@ -171,14 +183,8 @@ impl WorkerPool {
         dispatch_locked(&mut state);
     }
 
-    /// Ask an idle worker to create, write, read and delete a probe file under
-    /// `path`, exercising the worker's real process sandbox.
-    ///
-    /// # Errors
-    ///
-    /// Returns a message when no idle worker is available or none answers.
-    pub fn probe_path(&self, path: &str) -> Result<WorkerPathProbe, String> {
-        let request_id = format!("probe-{}", random_hex(6)?);
+    fn control_request(&self, make: impl FnOnce(String) -> WorkerOutbound) -> Result<WorkerControlReply, String> {
+        let request_id = format!("control-{}", random_hex(6)?);
         let (tx, rx) = mpsc::channel();
         {
             let mut state = self.lock();
@@ -191,32 +197,86 @@ impl WorkerPool {
             let worker_tx = worker.tx.clone();
             worker.status = WorkerStatus::Reserved;
             worker.last_ping_at = now_unix();
-            if worker_tx
-                .send(WorkerOutbound::Probe {
-                    request_id: request_id.clone(),
-                    path: path.to_owned(),
-                })
-                .is_err()
-            {
-                return Err("worker connection closed while sending probe".to_owned());
+            if worker_tx.send(make(request_id.clone())).is_err() {
+                return Err("worker connection closed while sending control request".to_owned());
             }
-            state.probes.insert(request_id.clone(), (worker_id, tx));
+            state.requests.insert(request_id.clone(), (worker_id, tx));
         }
         rx.recv_timeout(Duration::from_secs(5)).map_err(|_| {
             let mut state = self.lock();
-            if let Some((worker_id, _)) = state.probes.remove(&request_id)
+            if let Some((worker_id, _)) = state.requests.remove(&request_id)
                 && let Some(worker) = state.workers.get_mut(&worker_id)
                 && worker.status == WorkerStatus::Reserved
             {
                 worker.status = WorkerStatus::Idle;
             }
             dispatch_locked(&mut state);
-            "worker did not answer the access probe in time".to_owned()
+            "worker did not answer the control request in time".to_owned()
         })
     }
 
-    /// Complete a worker filesystem probe and release the worker.
-    pub fn on_probe_result(&self, worker_id: &str, request_id: &str, ok: bool, path: String, message: String) {
+    /// Ask an idle worker to create, write, read and delete a probe file under
+    /// `path`, exercising the worker's real process sandbox.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when no idle worker is available or none answers.
+    pub fn probe_path(&self, path: &str) -> Result<WorkerPathProbe, String> {
+        let path_owned = path.to_owned();
+        let reply = self.control_request(|request_id| WorkerOutbound::Probe {
+            request_id,
+            path: path_owned,
+        })?;
+        Ok(WorkerPathProbe {
+            worker_id: reply.worker_id,
+            ok: reply.ok,
+            path: reply.path,
+            message: reply.message,
+        })
+    }
+
+    /// Ask a worker for its persisted clone folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when no worker answers or reports a failure.
+    pub fn get_clone_root(&self) -> Result<String, String> {
+        let reply = self.control_request(|request_id| WorkerOutbound::GetCloneRoot { request_id })?;
+        if reply.ok {
+            Ok(reply.clone_root)
+        } else {
+            Err(reply.message)
+        }
+    }
+
+    /// Ask a worker to validate and persist its clone folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when no worker answers or rejects the path.
+    pub fn set_clone_root(&self, path: &str) -> Result<String, String> {
+        let path_owned = path.to_owned();
+        let reply = self.control_request(|request_id| WorkerOutbound::SetCloneRoot {
+            request_id,
+            path: path_owned,
+        })?;
+        if reply.ok {
+            Ok(reply.clone_root)
+        } else {
+            Err(reply.message)
+        }
+    }
+
+    /// Complete a worker control request and release the worker.
+    pub fn on_control_result(
+        &self,
+        worker_id: &str,
+        request_id: &str,
+        ok: bool,
+        clone_root: String,
+        path: String,
+        message: String,
+    ) {
         let waiter = {
             let mut state = self.lock();
             if let Some(worker) = state.workers.get_mut(worker_id)
@@ -225,14 +285,15 @@ impl WorkerPool {
                 worker.status = WorkerStatus::Idle;
                 worker.last_ping_at = now_unix();
             }
-            let waiter = state.probes.remove(request_id);
+            let waiter = state.requests.remove(request_id);
             dispatch_locked(&mut state);
             waiter
         };
         if let Some((_, tx)) = waiter {
-            let _ = tx.send(WorkerPathProbe {
+            let _ = tx.send(WorkerControlReply {
                 worker_id: worker_id.to_owned(),
                 ok,
+                clone_root,
                 path,
                 message,
             });
@@ -563,9 +624,12 @@ enum ClientMessage {
         attempt: u32,
         progress: WorkflowProgress,
     },
-    ProbeResult {
+    ControlResult {
         request_id: String,
         ok: bool,
+        #[serde(default)]
+        clone_root: String,
+        #[serde(default)]
         path: String,
         message: String,
     },
@@ -575,6 +639,8 @@ enum ClientMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ServerMessage {
     Job { job: WorkflowJob, attempt: u32 },
+    GetCloneRoot { request_id: String },
+    SetCloneRoot { request_id: String, path: String },
     Probe { request_id: String, path: String },
 }
 
@@ -626,6 +692,12 @@ fn handle_worker_connection(pool: Arc<WorkerPool>, stream: UnixStream) {
         while let Ok(command) = rx.try_recv() {
             let sent = match command {
                 WorkerOutbound::Job { job, attempt } => send_json(&mut ws, &ServerMessage::Job { job, attempt }),
+                WorkerOutbound::GetCloneRoot { request_id } => {
+                    send_json(&mut ws, &ServerMessage::GetCloneRoot { request_id })
+                }
+                WorkerOutbound::SetCloneRoot { request_id, path } => {
+                    send_json(&mut ws, &ServerMessage::SetCloneRoot { request_id, path })
+                }
                 WorkerOutbound::Probe { request_id, path } => {
                     send_json(&mut ws, &ServerMessage::Probe { request_id, path })
                 }
@@ -689,14 +761,15 @@ fn handle_worker_connection(pool: Arc<WorkerPool>, stream: UnixStream) {
                             pool.on_progress(id, &job_id, attempt, progress);
                         }
                     }
-                    Ok(ClientMessage::ProbeResult {
+                    Ok(ClientMessage::ControlResult {
                         request_id,
                         ok,
+                        clone_root,
                         path,
                         message,
                     }) => {
                         if let Some(id) = &worker_id {
-                            pool.on_probe_result(id, &request_id, ok, path, message);
+                            pool.on_control_result(id, &request_id, ok, clone_root, path, message);
                         }
                     }
                     Err(error) => log::warn!("source-stove: worker message: {error}"),
@@ -776,7 +849,9 @@ fn run_worker_connection(socket_path: &Path, worker_id: &str, name: &str) -> Res
                     continue;
                 };
                 match message {
-                    ServerMessage::Job { job, attempt } => {
+                    ServerMessage::Job { mut job, attempt } => {
+                        job.worker_clone_root =
+                            crate::config::load_worker_clone_root(&crate::config::resolve_state_dir(None));
                         let accepted = ClientMessage::Accepted {
                             job_id: job.job_id.clone(),
                             attempt,
@@ -809,11 +884,54 @@ fn run_worker_connection(socket_path: &Path, worker_id: &str, name: &str) -> Res
                             .map_err(|error| error.to_string())?;
                         ws.flush().map_err(|error| error.to_string())?;
                     }
-                    ServerMessage::Probe { request_id, path } => {
-                        let (ok, message) = probe_worker_path(&path);
-                        let reply = ClientMessage::ProbeResult {
+                    ServerMessage::GetCloneRoot { request_id } => {
+                        let state_dir = crate::config::resolve_state_dir(None);
+                        let clone_root = crate::config::load_worker_clone_root(&state_dir);
+                        let reply = ClientMessage::ControlResult {
+                            request_id,
+                            ok: true,
+                            clone_root,
+                            path: String::new(),
+                            message: "worker clone folder".to_owned(),
+                        };
+                        let reply = serde_json::to_string(&reply).map_err(|error| error.to_string())?;
+                        ws.send(Message::Text(reply.into()))
+                            .map_err(|error| error.to_string())?;
+                        ws.flush().map_err(|error| error.to_string())?;
+                    }
+                    ServerMessage::SetCloneRoot { request_id, path } => {
+                        let state_dir = crate::config::resolve_state_dir(None);
+                        let trimmed = path.trim();
+                        let valid = trimmed.is_empty()
+                            || (trimmed.starts_with('/')
+                                && trimmed.chars().count() <= 1024
+                                && !trimmed.chars().any(char::is_control));
+                        let (ok, clone_root, message) = if valid {
+                            match crate::config::save_worker_clone_root(&state_dir, trimmed) {
+                                Ok(root) => (true, root, "worker clone folder saved".to_owned()),
+                                Err(error) => (false, String::new(), error),
+                            }
+                        } else {
+                            (false, String::new(), "clone folder must be an absolute path".to_owned())
+                        };
+                        let reply = ClientMessage::ControlResult {
                             request_id,
                             ok,
+                            clone_root,
+                            path: path.clone(),
+                            message,
+                        };
+                        let reply = serde_json::to_string(&reply).map_err(|error| error.to_string())?;
+                        ws.send(Message::Text(reply.into()))
+                            .map_err(|error| error.to_string())?;
+                        ws.flush().map_err(|error| error.to_string())?;
+                    }
+                    ServerMessage::Probe { request_id, path } => {
+                        let (ok, message) = probe_worker_path(&path);
+                        let reply = ClientMessage::ControlResult {
+                            request_id,
+                            ok,
+                            clone_root: String::new(),
                             path,
                             message,
                         };
@@ -919,6 +1037,7 @@ mod tests {
             },
             inputs: BTreeMap::new(),
             ai_connector: None,
+            worker_clone_root: String::new(),
             resume: None,
             attempt: 0,
         }

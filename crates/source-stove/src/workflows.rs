@@ -341,14 +341,6 @@ const INTERNAL_REVIEW_INPUTS: &[WorkflowInputDescriptor] = &[
         help: "JSON map of currency to maximum spend for the selected prompt.",
     },
     WorkflowInputDescriptor {
-        name: "clone_root",
-        label: "Clone folder",
-        kind: "text",
-        required: false,
-        placeholder: "/path/to/repositories",
-        help: "Folder in the worker where local repository clones are kept.",
-    },
-    WorkflowInputDescriptor {
         name: "head_sha",
         label: "Head commit",
         kind: "text",
@@ -1208,6 +1200,9 @@ pub struct WorkflowJob {
     pub inputs: BTreeMap<String, String>,
     #[serde(default)]
     pub ai_connector: Option<AiConnector>,
+    /// Worker-host clone folder, injected by the worker process before execution.
+    #[serde(default)]
+    pub worker_clone_root: String,
     #[serde(default)]
     pub resume: Option<WorkflowResumeState>,
     #[serde(default)]
@@ -1295,8 +1290,13 @@ pub fn execute_workflow_job_with_progress(job: &WorkflowJob, progress: WorkflowP
         let outcome = failed_outcome(format!("unknown workflow `{}`", job.workflow_id), started_at);
         return into_job_result(outcome);
     };
+    let worker_clone_root = if job.worker_clone_root.trim().is_empty() {
+        crate::config::load_worker_clone_root(&crate::config::resolve_state_dir(None))
+    } else {
+        job.worker_clone_root.clone()
+    };
     let outcome = if let Some(resume) = job.resume.as_ref() {
-        execute_resumed_job(workflow, job, resume, started_at, progress)
+        execute_resumed_job(workflow, job, resume, started_at, progress, &worker_clone_root)
     } else {
         execute_job_definition(
             workflow,
@@ -1308,6 +1308,7 @@ pub fn execute_workflow_job_with_progress(job: &WorkflowJob, progress: WorkflowP
             started_at,
             None,
             progress,
+            &worker_clone_root,
         )
     };
     into_job_result(outcome)
@@ -1319,6 +1320,7 @@ fn execute_resumed_job(
     resume: &WorkflowResumeState,
     started_at: u64,
     progress: WorkflowProgressSink<'_>,
+    worker_clone_root: &str,
 ) -> JobOutcome {
     match resume {
         WorkflowResumeState::Approval { workflow_id, inputs } => {
@@ -1407,6 +1409,7 @@ fn execute_resumed_job(
                     approval_started_at: *approval_started_at,
                 }),
                 progress,
+                worker_clone_root,
             )
         }
     }
@@ -1465,6 +1468,7 @@ fn execute_job_definition(
     started_at: u64,
     resume: Option<&CompositeResume>,
     progress: WorkflowProgressSink<'_>,
+    worker_clone_root: &str,
 ) -> JobOutcome {
     if depth > 8 {
         return failed_outcome("workflow call depth exceeded".to_owned(), started_at);
@@ -1569,9 +1573,14 @@ fn execute_job_definition(
             }
         }
         WorkflowKind::CatbusReview => execute_catbus_review(inputs, ai_connector, started_at),
-        WorkflowKind::InternalPrReview => {
-            execute_internal_pr_review(inputs, ai_connector, started_at, progress, repository)
-        }
+        WorkflowKind::InternalPrReview => execute_internal_pr_review(
+            inputs,
+            ai_connector,
+            started_at,
+            progress,
+            repository,
+            worker_clone_root,
+        ),
         WorkflowKind::Composite { steps, outputs } => {
             let mut template_context = serde_json::json!({
                 "inputs": inputs,
@@ -1765,6 +1774,7 @@ fn execute_job_definition(
                     step_started,
                     None,
                     progress,
+                    worker_clone_root,
                 );
                 all_outbound.extend(outcome.outbound.clone());
                 let step_outputs = outcome.outputs.clone();
@@ -2115,10 +2125,11 @@ fn prepare_repository_checkout(
     inputs: &BTreeMap<String, String>,
     started_at: u64,
     progress: WorkflowProgressSink<'_>,
+    worker_clone_root: &str,
 ) -> Result<PathBuf, String> {
-    let clone_root = inputs.get("clone_root").map_or("", String::as_str).trim();
+    let clone_root = worker_clone_root.trim();
     if clone_root.is_empty() {
-        return Err("no repository clone folder is configured; set one in Settings".to_owned());
+        return Err("no repository clone folder is configured for workers; set one in Settings".to_owned());
     }
     let clone_url = repository_clone_url(repository);
     let host = url::Url::parse(&clone_url)
@@ -2195,6 +2206,7 @@ fn execute_internal_pr_review(
     started_at: u64,
     progress: WorkflowProgressSink<'_>,
     repository: &WorkflowJobRepository,
+    worker_clone_root: &str,
 ) -> JobOutcome {
     let diff = inputs.get("diff").map_or("", String::as_str);
     if diff.trim().is_empty() {
@@ -2267,7 +2279,7 @@ fn execute_internal_pr_review(
     }
     let mut spent: BTreeMap<String, f64> = BTreeMap::new();
     let repo_root = if connector_needs_repository_filesystem(connector) {
-        match prepare_repository_checkout(repository, inputs, started_at, progress) {
+        match prepare_repository_checkout(repository, inputs, started_at, progress, worker_clone_root) {
             Ok(root) => Some(root),
             Err(error) => {
                 progress(&WorkflowProgress {
