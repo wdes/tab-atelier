@@ -256,20 +256,24 @@ pub fn overview(user: AuthUser, state: Held<'_>) -> Reply {
             projects: Vec::new(),
             repositories: Vec::new(),
         },
-        |user_data| Overview {
-            projects: user_data
-                .projects
-                .iter()
-                .map(|project| service::project_view(user_data, project))
-                .collect(),
-            repositories: user_data
+        |user_data| {
+            let mut repositories = user_data
                 .repositories
                 .iter()
                 .filter(|repository| {
                     repository.setup && !repository.dismissed && repository.available && !repository.archived
                 })
                 .map(|repository| service::repository_view(&state, user_data, repository))
-                .collect(),
+                .collect::<Vec<_>>();
+            repositories.sort_by_key(|view| (!view.favorite, view.path.to_lowercase()));
+            Overview {
+                projects: user_data
+                    .projects
+                    .iter()
+                    .map(|project| service::project_view(user_data, project))
+                    .collect(),
+                repositories,
+            }
         },
     );
     reply(200, &overview)
@@ -287,7 +291,7 @@ pub fn repositories(user: AuthUser, state: Held<'_>) -> Reply {
             .map(|repository| service::repository_view(&state, user_data, repository))
             .collect::<Vec<_>>()
     });
-    views.sort_by_key(|view| view.path.to_lowercase());
+    views.sort_by_key(|view| (!view.favorite, view.path.to_lowercase()));
     reply(200, &views)
 }
 
@@ -335,6 +339,30 @@ pub async fn setup_repository(id: &str, user: AuthUser, state: Held<'_>) -> Repl
         Ok(Ok(view)) => reply(200, &view),
         Ok(Err(error)) | Err(error) => api_error(500, &error),
     }
+}
+
+#[post("/api/repositories/<id>/favorite")]
+pub fn toggle_favorite_repository(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let mut data = state.lock_data();
+    let user_data = data.user_mut(&user.username);
+    let Some(repository) = user_data.repositories.iter_mut().find(|repository| repository.id == id) else {
+        return api_error(404, "repository not found");
+    };
+    if !repository.available || repository.archived {
+        return api_error(400, "this repository is not available");
+    }
+    repository.favorite = !repository.favorite;
+    if let Err(error) = data.save() {
+        return api_error(500, &error);
+    }
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(404, "repository not found");
+    };
+    let Some(repository) = user_data.repositories.iter().find(|repository| repository.id == id) else {
+        return api_error(404, "repository not found");
+    };
+    reply(200, &service::repository_view(&state, user_data, repository))
 }
 
 #[post("/api/repositories/<id>/dismiss")]
@@ -1252,6 +1280,7 @@ pub fn all() -> Vec<rocket::Route> {
         repositories,
         dismissed_repositories,
         setup_repository,
+        toggle_favorite_repository,
         dismiss_repository,
         restore_repository,
         refresh_repository,

@@ -96,6 +96,13 @@ pub fn routes() -> Vec<Route> {
         Route::post("/api/repositories/{id}/setup", "Repositories", "Set up repository")
             .operation_id("repositories.setup")
             .ok::<RepositoryView>("Updated repository"),
+        Route::post(
+            "/api/repositories/{id}/favorite",
+            "Repositories",
+            "Toggle repository favorite",
+        )
+        .operation_id("repositories.favorite")
+        .ok::<RepositoryView>("Updated repository"),
         Route::post("/api/repositories/{id}/dismiss", "Repositories", "Dismiss repository")
             .operation_id("repositories.dismiss")
             .ok::<RepositoryView>("Updated repository"),

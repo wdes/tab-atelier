@@ -37,6 +37,7 @@ export const api = {
   repositories: () => generated.repositories.list(),
   dismissedRepositories: () => generated.repositories.dismissed(),
   setupRepository: (id: string) => generated.repositories.setup({ path: { id } }),
+  toggleFavoriteRepository: (id: string) => generated.repositories.favorite({ path: { id } }),
   dismissRepository: (id: string) => generated.repositories.dismiss({ path: { id } }),
   restoreRepository: (id: string) => generated.repositories.restore({ path: { id } }),
   refreshRepository: (id: string) => generated.repositories.refresh({ path: { id } }),

@@ -139,6 +139,7 @@ fn data_store_roundtrips_and_views_hide_secrets() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts {
             issues: Some(2),
@@ -640,6 +641,7 @@ fn update_github_actions_script_produces_diff_output() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -731,6 +733,7 @@ fn open_pr_workflow_opens_pull_requests_on_github_gitea_and_gitlab() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -983,6 +986,7 @@ fn validate_yaml_action_validates_text_and_repository_files() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -1155,6 +1159,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             available: true,
             setup: true,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -1177,6 +1182,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             available: true,
             setup: true,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -1710,6 +1716,7 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -1911,6 +1918,7 @@ fn http_api_repository_issues_pull_requests_and_icons() {
             available: true,
             setup: true,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -2002,6 +2010,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             available: true,
             setup: false,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -2190,6 +2199,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             available: true,
             setup: false,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -2387,6 +2397,7 @@ fn outbound_http_records_provider_routes_actors_and_errors() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -2551,6 +2562,7 @@ fn gitea_disabled_issues_counts_as_zero() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -2992,6 +3004,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -3035,6 +3048,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -3078,6 +3092,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -3118,6 +3133,7 @@ fn poll_all_imap_refreshes_counts_from_new_mail() {
             available: true,
             setup: true,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -3277,6 +3293,7 @@ fn apply_event_refreshes_only_enabled_repositories() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -3619,6 +3636,7 @@ fn gitea_pull_request_detail_reads_raw_diff_without_inline_patch() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -3735,6 +3753,7 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
             available: true,
             setup: true,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -4164,6 +4183,7 @@ fn http_api_refreshes_token_scopes_and_workflow_preflight_refuses() {
             available: true,
             setup: true,
             dismissed: false,
+            favorite: false,
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
@@ -4368,6 +4388,7 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
         available: true,
         setup: true,
         dismissed: false,
+        favorite: false,
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
@@ -4448,4 +4469,94 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
         .submit_pull_request_review(&gitlab_source, &repository, 7, "reject", "no", &actor)
         .unwrap_err();
     assert!(reject.to_string().contains("reject"), "{reject}");
+}
+
+#[test]
+fn repository_favorites_toggle_and_sort_first() {
+    let (_dir, state) = test_support::test_app("repo-favorites");
+    let make_repo = |id: &str, path: &str| Repository {
+        id: id.to_owned(),
+        source_id: "source".to_owned(),
+        provider: "github".to_owned(),
+        external_id: id.to_owned(),
+        path: path.to_owned(),
+        name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+        description: None,
+        web_url: format!("https://github.test/{path}"),
+        pull_requests_url: format!("https://github.test/{path}/pulls"),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.repositories.push(make_repo("repo-a", "acme/alpha"));
+        user.repositories.push(make_repo("repo-b", "acme/beta"));
+        data.save().unwrap();
+    }
+    let mut users = UserStore::load(&state.users_path).unwrap();
+    users.add("alice", "password123").unwrap();
+    users.save().unwrap();
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let response = client
+        .post("/api/auth/login")
+        .header(ContentType::JSON)
+        .body(json!({"username": "alice", "password": "password123"}).to_string())
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    let cookie = response
+        .headers()
+        .get_one("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let (_, list) = request_json(&client, &cookie, Method::Get, "/api/repositories", None);
+    let paths = |value: &Value| {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["path"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&list), vec!["acme/alpha", "acme/beta"]);
+
+    let (status, toggled) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/repositories/repo-b/favorite",
+        None,
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(toggled["favorite"], true);
+    let (_, list) = request_json(&client, &cookie, Method::Get, "/api/repositories", None);
+    assert_eq!(paths(&list), vec!["acme/beta", "acme/alpha"]);
+    let (_, overview) = request_json(&client, &cookie, Method::Get, "/api/overview", None);
+    assert_eq!(paths(&overview["repositories"]), vec!["acme/beta", "acme/alpha"]);
+
+    let (status, toggled) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/repositories/repo-b/favorite",
+        None,
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(toggled["favorite"], false);
+    let (_, list) = request_json(&client, &cookie, Method::Get, "/api/repositories", None);
+    assert_eq!(paths(&list), vec!["acme/alpha", "acme/beta"]);
 }

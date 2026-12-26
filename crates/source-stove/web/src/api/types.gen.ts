@@ -302,6 +302,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Toggle repository favorite */
+        post: operations["repositories.favorite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/issues": {
         parameters: {
             query?: never;
@@ -846,6 +863,7 @@ export interface components {
             default_branch?: string | null;
             description?: string | null;
             dismissed: boolean;
+            favorite: boolean;
             has_issues?: boolean | null;
             has_pull_requests?: boolean | null;
             id: string;
@@ -1604,6 +1622,7 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        favorite: boolean;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -1648,6 +1667,7 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        favorite: boolean;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -1752,6 +1772,52 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        favorite: boolean;
+                        has_issues?: boolean | null;
+                        has_pull_requests?: boolean | null;
+                        id: string;
+                        /** Format: uint64 */
+                        last_event_at?: number | null;
+                        name: string;
+                        path: string;
+                        project_id?: string | null;
+                        provider: string;
+                        provider_name: string;
+                        pull_requests_url: string;
+                        setup: boolean;
+                        source_id: string;
+                        source_label: string;
+                        web_url: string;
+                    };
+                };
+            };
+        };
+    };
+    "repositories.favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated repository */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        archived: boolean;
+                        counts: components["schemas"]["RepoCounts"];
+                        default_branch?: string | null;
+                        description?: string | null;
+                        dismissed: boolean;
+                        favorite: boolean;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -1962,6 +2028,7 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        favorite: boolean;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -2006,6 +2073,7 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        favorite: boolean;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -2050,6 +2118,7 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        favorite: boolean;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;

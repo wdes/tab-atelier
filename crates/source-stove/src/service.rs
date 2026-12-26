@@ -204,6 +204,7 @@ fn sync_source_repositories(
                         available: true,
                         setup: false,
                         dismissed: false,
+                        favorite: false,
                         project_id: None,
                         counts: RepoCounts::default(),
                         last_event_at: None,

@@ -553,6 +553,9 @@
           "dismissed": {
             "type": "boolean"
           },
+          "favorite": {
+            "type": "boolean"
+          },
           "has_issues": {
             "type": [
               "boolean",
@@ -614,6 +617,7 @@
           "archived",
           "counts",
           "dismissed",
+          "favorite",
           "id",
           "name",
           "path",
@@ -2227,6 +2231,9 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "favorite": {
+                      "type": "boolean"
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -2288,6 +2295,7 @@
                     "archived",
                     "counts",
                     "dismissed",
+                    "favorite",
                     "id",
                     "name",
                     "path",
@@ -2361,6 +2369,9 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "favorite": {
+                      "type": "boolean"
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -2422,6 +2433,7 @@
                     "archived",
                     "counts",
                     "dismissed",
+                    "favorite",
                     "id",
                     "name",
                     "path",
@@ -2560,6 +2572,9 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "favorite": {
+                      "type": "boolean"
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -2621,6 +2636,7 @@
                     "archived",
                     "counts",
                     "dismissed",
+                    "favorite",
                     "id",
                     "name",
                     "path",
@@ -2640,6 +2656,137 @@
           }
         },
         "summary": "Dismiss repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/favorite": {
+      "post": {
+        "operationId": "repositories.favorite",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public repository shape for cards and discovery rows.",
+                  "properties": {
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "counts": {
+                      "$ref": "#/components/schemas/RepoCounts"
+                    },
+                    "default_branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "dismissed": {
+                      "type": "boolean"
+                    },
+                    "favorite": {
+                      "type": "boolean"
+                    },
+                    "has_issues": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "has_pull_requests": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "last_event_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "project_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "pull_requests_url": {
+                      "type": "string"
+                    },
+                    "setup": {
+                      "type": "boolean"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "source_label": {
+                      "type": "string"
+                    },
+                    "web_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "archived",
+                    "counts",
+                    "dismissed",
+                    "favorite",
+                    "id",
+                    "name",
+                    "path",
+                    "provider",
+                    "provider_name",
+                    "pull_requests_url",
+                    "setup",
+                    "source_id",
+                    "source_label",
+                    "web_url"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated repository"
+          }
+        },
+        "summary": "Toggle repository favorite",
         "tags": [
           "Repositories"
         ]
@@ -3064,6 +3211,9 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "favorite": {
+                      "type": "boolean"
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -3125,6 +3275,7 @@
                     "archived",
                     "counts",
                     "dismissed",
+                    "favorite",
                     "id",
                     "name",
                     "path",
@@ -3191,6 +3342,9 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "favorite": {
+                      "type": "boolean"
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -3252,6 +3406,7 @@
                     "archived",
                     "counts",
                     "dismissed",
+                    "favorite",
                     "id",
                     "name",
                     "path",
@@ -3318,6 +3473,9 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "favorite": {
+                      "type": "boolean"
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -3379,6 +3537,7 @@
                     "archived",
                     "counts",
                     "dismissed",
+                    "favorite",
                     "id",
                     "name",
                     "path",

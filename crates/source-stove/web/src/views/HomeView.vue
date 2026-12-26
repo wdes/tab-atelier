@@ -11,6 +11,7 @@ const overview = ref<Overview | null>(null)
 const loading = ref(true)
 const error = ref('')
 const busyId = ref('')
+const favoriteBusyId = ref('')
 
 async function load(): Promise<void> {
   loading.value = true
@@ -21,6 +22,27 @@ async function load(): Promise<void> {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
+  }
+}
+
+async function toggleFavorite(repository: RepositoryView): Promise<void> {
+  favoriteBusyId.value = repository.id
+  error.value = ''
+  try {
+    const updated = await api.toggleFavoriteRepository(repository.id)
+    if (overview.value) {
+      const index = overview.value.repositories.findIndex((item) => item.id === updated.id)
+      if (index >= 0) {
+        overview.value.repositories[index] = updated
+        overview.value.repositories.sort(
+          (a, b) => Number(b.favorite) - Number(a.favorite) || a.path.localeCompare(b.path),
+        )
+      }
+    }
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    favoriteBusyId.value = ''
   }
 }
 
@@ -135,9 +157,22 @@ onMounted(load)
             <div class="card repo-card h-100">
               <div class="card-body">
                 <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-                  <div>
-                    <h3 class="h6 mb-0">{{ repository.name }}</h3>
-                    <span class="repo-path text-muted">{{ repository.path }}</span>
+                  <div class="d-flex align-items-start gap-2">
+                    <button
+                      type="button"
+                      class="btn btn-link p-0 favorite-star"
+                      :class="{ active: repository.favorite }"
+                      :disabled="favoriteBusyId === repository.id"
+                      :aria-label="repository.favorite ? 'Remove from favorites' : 'Add to favorites'"
+                      :title="repository.favorite ? 'Remove from favorites' : 'Add to favorites'"
+                      @click="toggleFavorite(repository)"
+                    >
+                      <MdIcon :name="repository.favorite ? 'star' : 'starOutline'" :size="20" />
+                    </button>
+                    <div>
+                      <h3 class="h6 mb-0">{{ repository.name }}</h3>
+                      <span class="repo-path text-muted">{{ repository.path }}</span>
+                    </div>
                   </div>
                   <span class="badge text-bg-dark">{{ repository.provider_name }}</span>
                 </div>

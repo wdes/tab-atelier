@@ -53,6 +53,7 @@ export function createApiFacade(client: BaseApiClient) {
         repositories: {
             dismiss: post('/api/repositories/{id}/dismiss'),
             dismissed: get('/api/repositories/dismissed'),
+            favorite: post('/api/repositories/{id}/favorite'),
             issues: get('/api/repositories/{id}/issues'),
             list: get('/api/repositories'),
             pullRequest: get('/api/repositories/{id}/pull-requests/{number}'),

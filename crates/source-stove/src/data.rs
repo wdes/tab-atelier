@@ -121,6 +121,9 @@ pub struct Repository {
     /// Hidden from the home and discovery lists; restored from the dismissed page.
     #[serde(default)]
     pub dismissed: bool,
+    /// Pinned above non-favorites on repository listings.
+    #[serde(default)]
+    pub favorite: bool,
     #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
@@ -683,6 +686,7 @@ impl SourceView {
 }
 
 /// Public repository shape for cards and discovery rows.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct RepositoryView {
     pub id: String,
@@ -701,6 +705,7 @@ pub struct RepositoryView {
     pub has_pull_requests: Option<bool>,
     pub setup: bool,
     pub dismissed: bool,
+    pub favorite: bool,
     pub project_id: Option<String>,
     pub counts: RepoCounts,
     pub last_event_at: Option<u64>,
@@ -740,6 +745,7 @@ impl RepositoryView {
             has_pull_requests: repository.has_pull_requests,
             setup: repository.setup,
             dismissed: repository.dismissed,
+            favorite: repository.favorite,
             project_id: repository.project_id.clone(),
             counts: repository.counts.clone(),
             last_event_at: repository.last_event_at,

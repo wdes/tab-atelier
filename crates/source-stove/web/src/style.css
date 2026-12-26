@@ -959,3 +959,20 @@ table.table {
   color: var(--stove-danger-ink);
   background-color: var(--stove-del-bg);
 }
+
+.btn.favorite-star {
+  color: var(--stove-muted);
+  line-height: 1;
+}
+
+.btn.favorite-star:hover {
+  color: var(--stove-warning);
+}
+
+.btn.favorite-star.active {
+  color: var(--stove-warning);
+}
+
+.btn.favorite-star:disabled {
+  opacity: 0.5;
+}
