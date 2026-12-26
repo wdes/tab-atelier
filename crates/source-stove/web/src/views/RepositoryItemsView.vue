@@ -20,30 +20,48 @@ const props = defineProps<{
 }>()
 
 const loading = ref(true)
+const refreshing = ref(false)
 const error = ref('')
 const repository = ref<RepositoryView | null>(null)
 const issues = ref<IssueItem[]>([])
 const pullRequests = ref<PullRequestItem[]>([])
 
+async function fetchListing(): Promise<void> {
+  if (props.kind === 'issues') {
+    const result = await api.repositoryIssues(props.repositoryId)
+    repository.value = result.repository
+    issues.value = result.issues
+    pullRequests.value = []
+  } else {
+    const result = await api.repositoryPullRequests(props.repositoryId)
+    repository.value = result.repository
+    pullRequests.value = result.pull_requests
+    issues.value = []
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    if (props.kind === 'issues') {
-      const result = await api.repositoryIssues(props.repositoryId)
-      repository.value = result.repository
-      issues.value = result.issues
-      pullRequests.value = []
-    } else {
-      const result = await api.repositoryPullRequests(props.repositoryId)
-      repository.value = result.repository
-      pullRequests.value = result.pull_requests
-      issues.value = []
-    }
+    await fetchListing()
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
+  }
+}
+
+async function refreshAll(): Promise<void> {
+  refreshing.value = true
+  error.value = ''
+  try {
+    await api.refreshRepository(props.repositoryId)
+    await fetchListing()
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -118,15 +136,34 @@ function initials(person: Person): string {
           </div>
         </div>
       </div>
-      <a
-        v-if="repository"
-        class="btn btn-outline-dark"
-        :href="repository.web_url"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <MdIcon name="openNew" :size="16" class="me-1" />Open repository
-      </a>
+      <div v-if="repository" class="d-flex flex-wrap align-items-center gap-2">
+        <button
+          type="button"
+          class="btn btn-outline-secondary"
+          :disabled="refreshing || loading"
+          @click="refreshAll"
+        >
+          <MdIcon name="refresh" :size="16" class="me-1" />{{ refreshing ? 'Refreshing...' : 'Refresh' }}
+        </button>
+        <a
+          v-if="kind === 'pull-requests' && repository.pull_requests_url"
+          class="btn btn-outline-dark"
+          :href="repository.pull_requests_url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <MdIcon name="openNew" :size="16" class="me-1" />See pull-requests
+        </a>
+        <a
+          v-else
+          class="btn btn-outline-dark"
+          :href="repository.web_url"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <MdIcon name="openNew" :size="16" class="me-1" />Open repository
+        </a>
+      </div>
     </div>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>

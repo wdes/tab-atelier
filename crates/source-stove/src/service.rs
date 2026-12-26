@@ -179,6 +179,7 @@ fn sync_source_repositories(
                     existing.name = remote.name;
                     existing.description = remote.description;
                     existing.web_url = remote.web_url;
+                    existing.pull_requests_url = remote.pull_requests_url;
                     existing.default_branch = remote.default_branch;
                     existing.archived = remote.archived;
                     existing.has_issues = remote.has_issues;
@@ -195,6 +196,7 @@ fn sync_source_repositories(
                         name: remote.name,
                         description: remote.description,
                         web_url: remote.web_url,
+                        pull_requests_url: remote.pull_requests_url,
                         default_branch: remote.default_branch,
                         archived: remote.archived,
                         has_issues: remote.has_issues,
@@ -338,6 +340,8 @@ pub(crate) fn refresh_counts(
             stored_repository.counts.error = Some(error.to_string());
         }
     }
+    // Burst every cached listing for this repository alongside the counts refresh.
+    user.listing_cache.remove(repository_id);
     data.save()?;
     let user = data.user(username).ok_or_else(|| "user not found".to_owned())?;
     let stored_repository = user

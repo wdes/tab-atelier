@@ -856,6 +856,7 @@ export interface components {
             project_id?: string | null;
             provider: string;
             provider_name: string;
+            pull_requests_url: string;
             setup: boolean;
             source_id: string;
             source_label: string;
@@ -1613,6 +1614,7 @@ export interface operations {
                         project_id?: string | null;
                         provider: string;
                         provider_name: string;
+                        pull_requests_url: string;
                         setup: boolean;
                         source_id: string;
                         source_label: string;
@@ -1656,6 +1658,7 @@ export interface operations {
                         project_id?: string | null;
                         provider: string;
                         provider_name: string;
+                        pull_requests_url: string;
                         setup: boolean;
                         source_id: string;
                         source_label: string;
@@ -1759,6 +1762,7 @@ export interface operations {
                         project_id?: string | null;
                         provider: string;
                         provider_name: string;
+                        pull_requests_url: string;
                         setup: boolean;
                         source_id: string;
                         source_label: string;
@@ -1968,6 +1972,7 @@ export interface operations {
                         project_id?: string | null;
                         provider: string;
                         provider_name: string;
+                        pull_requests_url: string;
                         setup: boolean;
                         source_id: string;
                         source_label: string;
@@ -2011,6 +2016,7 @@ export interface operations {
                         project_id?: string | null;
                         provider: string;
                         provider_name: string;
+                        pull_requests_url: string;
                         setup: boolean;
                         source_id: string;
                         source_label: string;
@@ -2054,6 +2060,7 @@ export interface operations {
                         project_id?: string | null;
                         provider: string;
                         provider_name: string;
+                        pull_requests_url: string;
                         setup: boolean;
                         source_id: string;
                         source_label: string;

@@ -133,6 +133,7 @@ fn data_store_roundtrips_and_views_hide_secrets() {
         name: "widget".to_owned(),
         description: Some("A widget".to_owned()),
         web_url: "https://github.com/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -633,6 +634,7 @@ fn update_github_actions_script_produces_diff_output() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -723,6 +725,7 @@ fn open_pr_workflow_opens_pull_requests_on_github_gitea_and_gitlab() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -974,6 +977,7 @@ fn validate_yaml_action_validates_text_and_repository_files() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -1145,6 +1149,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             name: "widget".to_owned(),
             description: None,
             web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -1166,6 +1171,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             name: "app".to_owned(),
             description: None,
             web_url: "https://gitlab.example/team/app".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -1698,6 +1704,7 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -1898,6 +1905,7 @@ fn http_api_repository_issues_pull_requests_and_icons() {
             name: "widget".to_owned(),
             description: None,
             web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -1988,6 +1996,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             name: "widget".to_owned(),
             description: None,
             web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -2094,6 +2103,20 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
     assert_eq!(after_expiry.len(), 2);
     assert_eq!(mock.requests().len(), before_expired + 1);
 
+    // Refreshing the repository bursts all listing cache entries.
+    {
+        let data = state.lock_data();
+        let cache = data.user("alice").unwrap().listing_cache.get("repo-widget").unwrap();
+        assert!(cache.issues.is_some() || cache.pull_requests.is_some());
+    }
+    service::refresh_counts(&state, "alice", "repo-widget", &crate::audit::AuditActor::user("alice")).unwrap();
+    {
+        let data = state.lock_data();
+        let cache = data.user("alice").unwrap().listing_cache.get("repo-widget");
+        let cache_cleared = cache.is_none_or(|cache| cache.issues.is_none() && cache.pull_requests.is_none());
+        assert!(cache_cleared, "refresh must clear the listing cache");
+    }
+
     // Known zero counts bypass fetching and caching entirely.
     {
         let mut data = state.lock_data();
@@ -2161,6 +2184,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             name: "widget".to_owned(),
             description: None,
             web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -2357,6 +2381,7 @@ fn outbound_http_records_provider_routes_actors_and_errors() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -2520,6 +2545,7 @@ fn gitea_disabled_issues_counts_as_zero() {
         name: "tool".to_owned(),
         description: None,
         web_url: "https://gitea.test/org/tool".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -2960,6 +2986,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -3002,6 +3029,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         name: "app".to_owned(),
         description: None,
         web_url: "https://gitlab.test/team/app".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -3044,6 +3072,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         name: "tool".to_owned(),
         description: None,
         web_url: "https://gitea.test/org/tool".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -3083,6 +3112,7 @@ fn poll_all_imap_refreshes_counts_from_new_mail() {
             name: "widget".to_owned(),
             description: None,
             web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -3241,6 +3271,7 @@ fn apply_event_refreshes_only_enabled_repositories() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -3582,6 +3613,7 @@ fn gitea_pull_request_detail_reads_raw_diff_without_inline_patch() {
         name: "tool".to_owned(),
         description: None,
         web_url: "https://gitea.test/org/tool".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,
@@ -3697,6 +3729,7 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
             name: "widget".to_owned(),
             description: None,
             web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -4125,6 +4158,7 @@ fn http_api_refreshes_token_scopes_and_workflow_preflight_refuses() {
             name: "widget".to_owned(),
             description: None,
             web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
             default_branch: Some("main".to_owned()),
             archived: false,
             available: true,
@@ -4328,6 +4362,7 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
         name: "widget".to_owned(),
         description: None,
         web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
         default_branch: Some("main".to_owned()),
         archived: false,
         available: true,

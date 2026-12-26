@@ -139,6 +139,7 @@ pub struct RemoteRepository {
     pub name: String,
     pub description: Option<String>,
     pub web_url: String,
+    pub pull_requests_url: String,
     pub default_branch: Option<String>,
     pub archived: bool,
     pub has_issues: Option<bool>,

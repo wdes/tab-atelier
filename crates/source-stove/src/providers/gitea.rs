@@ -662,6 +662,7 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         .unwrap_or_else(|| path.clone());
     let web_url =
         optional_str(item, "html_url").unwrap_or_else(|| format!("{}/{}", source.base_url.trim_end_matches('/'), path));
+    let pull_requests_url = format!("{}/pulls", web_url.trim_end_matches('/'));
     let archived = item
         .get("archived")
         .and_then(Value::as_bool)
@@ -675,6 +676,7 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         name,
         description: optional_str(item, "description"),
         web_url,
+        pull_requests_url,
         default_branch: optional_str(item, "default_branch"),
         archived,
         has_issues,

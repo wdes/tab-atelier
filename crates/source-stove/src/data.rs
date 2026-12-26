@@ -101,6 +101,8 @@ pub struct Repository {
     pub description: Option<String>,
     pub web_url: String,
     #[serde(default)]
+    pub pull_requests_url: String,
+    #[serde(default)]
     pub default_branch: Option<String>,
     #[serde(default)]
     pub archived: bool,
@@ -692,6 +694,7 @@ pub struct RepositoryView {
     pub name: String,
     pub description: Option<String>,
     pub web_url: String,
+    pub pull_requests_url: String,
     pub default_branch: Option<String>,
     pub archived: bool,
     pub has_issues: Option<bool>,
@@ -701,6 +704,15 @@ pub struct RepositoryView {
     pub project_id: Option<String>,
     pub counts: RepoCounts,
     pub last_event_at: Option<u64>,
+}
+
+fn default_pull_requests_url(provider: &str, web_url: &str) -> String {
+    let base = web_url.trim_end_matches('/');
+    match provider {
+        "gitlab" => format!("{base}/-/merge_requests"),
+        "github" | "gitea" => format!("{base}/pulls"),
+        _ => base.to_owned(),
+    }
 }
 
 impl RepositoryView {
@@ -717,6 +729,11 @@ impl RepositoryView {
             name: repository.name.clone(),
             description: repository.description.clone(),
             web_url: repository.web_url.clone(),
+            pull_requests_url: if repository.pull_requests_url.is_empty() {
+                default_pull_requests_url(&repository.provider, &repository.web_url)
+            } else {
+                repository.pull_requests_url.clone()
+            },
             default_branch: repository.default_branch.clone(),
             archived: repository.archived,
             has_issues: repository.has_issues,

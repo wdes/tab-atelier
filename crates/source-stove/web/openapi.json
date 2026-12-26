@@ -594,6 +594,9 @@
           "provider_name": {
             "type": "string"
           },
+          "pull_requests_url": {
+            "type": "string"
+          },
           "setup": {
             "type": "boolean"
           },
@@ -616,6 +619,7 @@
           "path",
           "provider",
           "provider_name",
+          "pull_requests_url",
           "setup",
           "source_id",
           "source_label",
@@ -2264,6 +2268,9 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "pull_requests_url": {
+                      "type": "string"
+                    },
                     "setup": {
                       "type": "boolean"
                     },
@@ -2286,6 +2293,7 @@
                     "path",
                     "provider",
                     "provider_name",
+                    "pull_requests_url",
                     "setup",
                     "source_id",
                     "source_label",
@@ -2394,6 +2402,9 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "pull_requests_url": {
+                      "type": "string"
+                    },
                     "setup": {
                       "type": "boolean"
                     },
@@ -2416,6 +2427,7 @@
                     "path",
                     "provider",
                     "provider_name",
+                    "pull_requests_url",
                     "setup",
                     "source_id",
                     "source_label",
@@ -2589,6 +2601,9 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "pull_requests_url": {
+                      "type": "string"
+                    },
                     "setup": {
                       "type": "boolean"
                     },
@@ -2611,6 +2626,7 @@
                     "path",
                     "provider",
                     "provider_name",
+                    "pull_requests_url",
                     "setup",
                     "source_id",
                     "source_label",
@@ -3089,6 +3105,9 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "pull_requests_url": {
+                      "type": "string"
+                    },
                     "setup": {
                       "type": "boolean"
                     },
@@ -3111,6 +3130,7 @@
                     "path",
                     "provider",
                     "provider_name",
+                    "pull_requests_url",
                     "setup",
                     "source_id",
                     "source_label",
@@ -3212,6 +3232,9 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "pull_requests_url": {
+                      "type": "string"
+                    },
                     "setup": {
                       "type": "boolean"
                     },
@@ -3234,6 +3257,7 @@
                     "path",
                     "provider",
                     "provider_name",
+                    "pull_requests_url",
                     "setup",
                     "source_id",
                     "source_label",
@@ -3335,6 +3359,9 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "pull_requests_url": {
+                      "type": "string"
+                    },
                     "setup": {
                       "type": "boolean"
                     },
@@ -3357,6 +3384,7 @@
                     "path",
                     "provider",
                     "provider_name",
+                    "pull_requests_url",
                     "setup",
                     "source_id",
                     "source_label",
