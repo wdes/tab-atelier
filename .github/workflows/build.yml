@@ -144,7 +144,7 @@ jobs:
               run: cargo build --locked --all-targets
               env:
                   CARGO_INCREMENTAL: "0"
-                  RUSTFLAGS: "-Cinstrument-coverage"
+                  RUSTFLAGS: "-Cinstrument-coverage --cfg reqwest_unstable"
                   RUSTDOCFLAGS: "-Cinstrument-coverage"
             - name: Build headless
               run: cargo build --locked --no-default-features --features headless,energy
@@ -160,7 +160,7 @@ jobs:
               run: cargo test --workspace --locked --all-targets --no-fail-fast
               env:
                   CARGO_INCREMENTAL: "0"
-                  RUSTFLAGS: "-Cinstrument-coverage"
+                  RUSTFLAGS: "-Cinstrument-coverage --cfg reqwest_unstable"
                   RUSTDOCFLAGS: "-Cinstrument-coverage"
             # Feature set must match the build/clippy steps above (and
             # the shipped headless .deb) — a differing set compiles the

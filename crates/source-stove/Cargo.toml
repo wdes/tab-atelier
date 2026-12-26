@@ -40,7 +40,7 @@ tab-atelier-render = { path = "../tab-atelier-render" }
 tab-atelier-web = { path = "../tab-atelier-web" }
 tungstenite = "0.29"
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }
-ureq = { version = "3", features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots", "http2", "http3", "brotli", "gzip", "json"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 

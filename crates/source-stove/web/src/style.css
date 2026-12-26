@@ -989,10 +989,10 @@ table.table {
   border-left: 3px solid var(--stove-border-strong);
 }
 
-.pr-comment + .pr-comment {
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--stove-border-strong);
+.comment-separator {
+  width: 100%;
+  height: 1rem;
+  flex: 0 0 1rem;
 }
 
 .stove-container {

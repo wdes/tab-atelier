@@ -5,9 +5,15 @@
 //! All provider outbound HTTP goes through [`OutboundHttp`], which records an
 //! audit entry for every request.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::io::Read;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use reqwest::Version;
+use reqwest::blocking::Client;
+use reqwest::header::HeaderMap;
+use reqwest::redirect::Policy;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::Url;
@@ -17,10 +23,18 @@ use crate::audit::{AuditActor, AuditEntry, AuditLog};
 use crate::util::now_unix;
 
 const MAX_ERROR_DETAIL_CHARS: usize = 500;
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// User-Agent sent to every provider API.
+pub const USER_AGENT: &str = concat!(
+    "source-stove/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/wdes/tab-atelier)"
+);
 
 pub struct HttpResponse {
     pub status: u16,
-    pub headers: ureq::http::HeaderMap,
+    pub headers: HeaderMap,
     pub body: String,
 }
 
@@ -36,18 +50,49 @@ impl HttpResponse {
 
 struct RawHttpResponse {
     status: u16,
-    headers: ureq::http::HeaderMap,
+    headers: HeaderMap,
     body: Vec<u8>,
 }
 
-fn new_agent() -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .user_agent("source-stove")
-        .build();
-    ureq::Agent::new_with_config(config)
+fn new_client() -> Client {
+    let builder = Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(20))
+        .redirect(Policy::none())
+        .gzip(true)
+        .brotli(true)
+        .http3_max_idle_timeout(Duration::from_secs(5));
+    builder.build().unwrap_or_else(|error| {
+        log::warn!("source-stove: HTTP client build failed ({error}); using default client");
+        Client::new()
+    })
+}
+
+fn http3_host_key(url: &Url) -> Option<String> {
+    if url.scheme() != "https" {
+        return None;
+    }
+    let host = url.host_str()?;
+    Some(format!("{host}:{}", url.port_or_known_default().unwrap_or(443)))
+}
+
+fn alt_svc_supports_http3(value: &str) -> bool {
+    value.split(',').any(|part| {
+        let part = part.trim().to_ascii_lowercase();
+        part.starts_with("h3=") || part.starts_with("h3-")
+    })
+}
+
+fn read_limited_body(response: reqwest::blocking::Response, context: &str) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    response
+        .take((MAX_RESPONSE_BYTES + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|error| format!("{context}: read response: {error}"))?;
+    if body.len() > MAX_RESPONSE_BYTES {
+        return Err(format!("{context}: response exceeds 16 MiB limit"));
+    }
+    Ok(body)
 }
 
 /// Extract the human-readable error from GitHub, GitLab and Gitea JSON error
@@ -153,7 +198,8 @@ fn sanitize_error_detail(parts: &[String]) -> Option<String> {
 /// The single class used for provider outbound HTTP traffic.
 #[derive(Clone)]
 pub struct OutboundHttp {
-    agent: ureq::Agent,
+    client: Client,
+    http3_hosts: Arc<Mutex<HashSet<String>>>,
     provider: &'static str,
     audit: Arc<AuditLog>,
 }
@@ -163,7 +209,8 @@ impl OutboundHttp {
     #[must_use]
     pub fn new(provider: &'static str, audit: Arc<AuditLog>) -> Self {
         Self {
-            agent: new_agent(),
+            client: new_client(),
+            http3_hosts: Arc::new(Mutex::new(HashSet::new())),
             provider,
             audit,
         }
@@ -350,6 +397,49 @@ impl OutboundHttp {
         }))
     }
 
+    fn remember_http3_host(&self, url: &Url, response: &reqwest::blocking::Response) {
+        let Some(key) = http3_host_key(url) else {
+            return;
+        };
+        let mut hosts = self
+            .http3_hosts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if response.version() == Version::HTTP_3 {
+            hosts.insert(key);
+            return;
+        }
+        let Some(alt_svc) = response.headers().get("alt-svc").and_then(|value| value.to_str().ok()) else {
+            return;
+        };
+        if alt_svc.trim().eq_ignore_ascii_case("clear") {
+            hosts.remove(&key);
+        } else if alt_svc_supports_http3(alt_svc) {
+            hosts.insert(key);
+        }
+    }
+
+    fn send_http_request(
+        &self,
+        method: reqwest::Method,
+        url: &Url,
+        headers: &[(&str, &str)],
+        payload: Option<&Value>,
+        version: Option<Version>,
+    ) -> Result<reqwest::blocking::Response, reqwest::Error> {
+        let mut builder = self.client.request(method, url.clone());
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        if let Some(payload) = payload {
+            builder = builder.json(payload);
+        }
+        if let Some(version) = version {
+            builder = builder.version(version);
+        }
+        builder.send()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn send(
         &self,
@@ -361,33 +451,42 @@ impl OutboundHttp {
         context: &str,
     ) -> Result<RawHttpResponse, ProviderError> {
         let route = format!("{method} {}", url.path());
-        let mut builder = ureq::http::Request::builder().method(method).uri(url.as_str());
-        for (name, value) in headers {
-            builder = builder.header(*name, *value);
-        }
-        let body_bytes = match payload {
-            Some(value) => match serde_json::to_vec(value) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    let message = format!("{context}: encode request: {error}");
-                    self.record(actor, route, None, "error", Some(message.clone()));
-                    return Err(ProviderError(message));
-                }
-            },
-            None => Vec::new(),
-        };
-        if payload.is_some() {
-            builder = builder.header("Content-Type", "application/json");
-        }
-        let request = match builder.body(body_bytes) {
-            Ok(request) => request,
+        let http_method = match reqwest::Method::from_bytes(method.as_bytes()) {
+            Ok(value) => value,
             Err(error) => {
                 let message = format!("{context}: build request: {error}");
                 self.record(actor, route, None, "error", Some(message.clone()));
                 return Err(ProviderError(message));
             }
         };
-        let mut response = match self.agent.run(request) {
+        let host_key = http3_host_key(url);
+        let http3_known = host_key.as_ref().is_some_and(|key| {
+            self.http3_hosts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(key)
+        });
+        let response = if http3_known {
+            match self.send_http_request(http_method.clone(), url, headers, payload, Some(Version::HTTP_3)) {
+                Ok(response) => Ok(response),
+                Err(error) => {
+                    log::warn!(
+                        "source-stove: HTTP/3 request to {} failed, falling back to HTTP/2: {error}",
+                        url.host_str().unwrap_or("provider")
+                    );
+                    if let Some(key) = host_key.as_ref() {
+                        self.http3_hosts
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .remove(key);
+                    }
+                    self.send_http_request(http_method, url, headers, payload, None)
+                }
+            }
+        } else {
+            self.send_http_request(http_method, url, headers, payload, None)
+        };
+        let response = match response {
             Ok(response) => response,
             Err(error) => {
                 let message = format!("{context}: request failed: {error}");
@@ -395,12 +494,12 @@ impl OutboundHttp {
                 return Err(ProviderError(message));
             }
         };
+        self.remember_http3_host(url, &response);
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = match response.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec() {
+        let body = match read_limited_body(response, context) {
             Ok(body) => body,
-            Err(error) => {
-                let message = format!("{context}: read response: {error}");
+            Err(message) => {
                 self.record(actor, route, Some(status), "error", Some(message.clone()));
                 return Err(ProviderError(message));
             }

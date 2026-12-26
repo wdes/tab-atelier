@@ -1,0 +1,4 @@
+[target.'cfg(all())']
+# reqwest gates its HTTP/3 client behind an unstable cfg; enable it so the
+# provider transport builds HTTP/2 and HTTP/3 support together.
+rustflags = ["--cfg", "reqwest_unstable"]

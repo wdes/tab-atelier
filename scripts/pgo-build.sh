@@ -50,7 +50,7 @@ fi
 
 echo "==> 1/4 instrumented build"
 rm -rf "$PROF_DIR" && mkdir -p "$PROF_DIR"
-RUSTFLAGS="-Cprofile-generate=$PROF_DIR" \
+RUSTFLAGS="-Cprofile-generate=$PROF_DIR --cfg reqwest_unstable" \
   cargo build --release --no-default-features --features "$FEATURES"
 
 echo "==> 2/4 generating profile (bench --mb $PGO_MB)"
@@ -61,7 +61,7 @@ echo "==> 3/4 merging profiles"
 echo "    merged: $(wc -c <"$PROF_MERGED") bytes"
 
 echo "==> 4/4 PGO-optimized build"
-RUSTFLAGS="-Cprofile-use=$PROF_MERGED -Cllvm-args=-pgo-warn-missing-function" \
+RUSTFLAGS="-Cprofile-use=$PROF_MERGED -Cllvm-args=-pgo-warn-missing-function --cfg reqwest_unstable" \
   cargo build --release --no-default-features --features "$FEATURES"
 
 echo "==> done: target/release/tab-atelier-headless (LTO + PGO)"

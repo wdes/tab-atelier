@@ -419,6 +419,26 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
         .unwrap()
         .fetch_pull_request_detail(&source, &repository, 20, &actor)
         .unwrap();
+    let requests = mock.requests();
+    let meta_request = requests
+        .iter()
+        .find(|request| request.path == "/api/v3/repos/acme/widget/pulls/20")
+        .unwrap();
+    assert_eq!(
+        meta_request.headers.get("user-agent").map(String::as_str),
+        Some(concat!(
+            "source-stove/",
+            env!("CARGO_PKG_VERSION"),
+            " (+https://github.com/wdes/tab-atelier)"
+        ))
+    );
+    let accept_encoding = meta_request
+        .headers
+        .get("accept-encoding")
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert!(accept_encoding.contains("gzip"));
+    assert!(accept_encoding.contains("br"));
     assert_eq!(detail.comments.len(), 2);
     assert_eq!(detail.comments[0].kind, "comment");
     assert_eq!(detail.comments[0].body, "**General** comment <!-- hidden -->");

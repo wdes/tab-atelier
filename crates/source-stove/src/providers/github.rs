@@ -36,7 +36,7 @@ impl GitHubProvider {
             ("Authorization", format!("Bearer {}", source.token.trim())),
             ("Accept", "application/vnd.github+json".to_owned()),
             ("X-GitHub-Api-Version", "2022-11-28".to_owned()),
-            ("User-Agent", "source-stove".to_owned()),
+            ("User-Agent", crate::providers::http::USER_AGENT.to_owned()),
         ]
     }
 

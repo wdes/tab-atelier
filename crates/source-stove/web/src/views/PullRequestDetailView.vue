@@ -648,41 +648,45 @@ function labelStyle(label: LabelItem): Record<string, string> {
           <strong>Conversation</strong>
           <span class="badge text-bg-light">{{ detail.comments.length }}</span>
         </div>
-        <div class="card-body d-flex flex-column gap-3">
-          <article
-            v-for="comment in detail.comments"
+        <div class="card-body d-flex flex-column">
+          <template
+            v-for="(comment, commentIndex) in detail.comments"
             :key="`${comment.kind}-${comment.id}`"
-            class="pr-comment"
-            :class="{
-              'pr-comment-reply':
-                comment.reply_to_id !== null && comment.reply_to_id !== undefined,
-            }"
           >
-            <div class="d-flex flex-wrap align-items-center gap-2 mb-1 small">
-              <strong>{{ comment.author?.name || comment.author?.username || 'Unknown' }}</strong>
-              <span v-if="comment.author?.username" class="text-muted">@{{ comment.author.username }}</span>
-              <span
-                v-if="comment.kind === 'review'"
-                class="badge"
-                :class="reviewStateClass(comment.state)"
-              >
-                {{ reviewStateLabel(comment.state) }}
-              </span>
-              <span v-if="comment.created_at" class="text-muted">
-                {{ formatDateTime(comment.created_at) }}
-              </span>
-              <a
-                v-if="comment.web_url"
-                :href="comment.web_url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="ms-auto small"
-              >
-                Open
-              </a>
-            </div>
-            <div class="markdown-body" v-html="comment.body_html"></div>
-          </article>
+            <div v-if="commentIndex > 0" class="comment-separator" aria-hidden="true"></div>
+            <article
+              class="pr-comment"
+              :class="{
+                'pr-comment-reply':
+                  comment.reply_to_id !== null && comment.reply_to_id !== undefined,
+              }"
+            >
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-1 small">
+                <strong>{{ comment.author?.name || comment.author?.username || 'Unknown' }}</strong>
+                <span v-if="comment.author?.username" class="text-muted">@{{ comment.author.username }}</span>
+                <span
+                  v-if="comment.kind === 'review'"
+                  class="badge"
+                  :class="reviewStateClass(comment.state)"
+                >
+                  {{ reviewStateLabel(comment.state) }}
+                </span>
+                <span v-if="comment.created_at" class="text-muted">
+                  {{ formatDateTime(comment.created_at) }}
+                </span>
+                <a
+                  v-if="comment.web_url"
+                  :href="comment.web_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="ms-auto small"
+                >
+                  Open
+                </a>
+              </div>
+              <div class="markdown-body" v-html="comment.body_html"></div>
+            </article>
+          </template>
         </div>
       </section>
 
