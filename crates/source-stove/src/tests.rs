@@ -3856,6 +3856,8 @@ fn catbus_review_action_runs_configured_connector_and_skips_without_one() {
     assert_eq!(tools, json!({"allow": ["Read", "Grep"]}));
     let prompt = std::fs::read_to_string(&prompt_capture).unwrap();
     assert!(prompt.contains("Work through this checklist"), "{prompt}");
+    assert!(prompt.contains("Do not tell a story"), "{prompt}");
+    assert!(prompt.contains("No narrative arc"), "{prompt}");
     assert!(prompt.contains("VERDICT: clean"), "{prompt}");
     assert!(!prompt.contains("You are a careful reviewer."), "{prompt}");
     let args = std::fs::read_to_string(&args_capture).unwrap();

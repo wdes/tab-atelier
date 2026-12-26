@@ -1702,7 +1702,25 @@ fn pending_approval_from_inputs(step_id: &str, inputs: &BTreeMap<String, String>
     }
 }
 
-const DEFAULT_CATBUS_REVIEW_PROMPT: &str = "You review a unified diff before a pull request is opened.\n\nWork through this checklist and write one line per check:\nCHECK correctness: bugs, regressions or broken behaviour\nCHECK security: unsafe input handling, permissions or injection risks\nCHECK secrets: credentials, personal data or sensitive paths\nCHECK tests: missing or weakened test coverage\n\nFinish with exactly one line, either:\nVERDICT: clean\nor\nVERDICT: with findings";
+const DEFAULT_CATBUS_REVIEW_PROMPT: &str = concat!(
+    "You review a unified diff before a pull request is opened.\n\n",
+    "Do not tell a story. State findings with their evidence, not how you found them. ",
+    "No narrative arc, no build-up, no greeting or preamble, no restating the request, ",
+    "no dramatised headings, no emoji. A finding is a terse sentence with file:line ",
+    "evidence where useful, not an account of discovering it. Lead with the finding ",
+    "when there is one. A failure gets the command and its output, not an account of ",
+    "the surprise. Name a choice and its consequence; do not narrate rejected ",
+    "alternatives unless the rejection is the finding.\n\n",
+    "Work through this checklist and write one line per check:\n",
+    "CHECK correctness: bugs, regressions or broken behaviour\n",
+    "CHECK security: unsafe input handling, permissions or injection risks\n",
+    "CHECK secrets: credentials, personal data or sensitive paths\n",
+    "CHECK tests: missing or weakened test coverage\n\n",
+    "Finish with exactly one line, either:\n",
+    "VERDICT: clean\n",
+    "or\n",
+    "VERDICT: with findings"
+);
 
 fn catbus_skipped(summary: &str, note: &str, started_at: u64) -> JobOutcome {
     JobOutcome {
