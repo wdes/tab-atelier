@@ -1087,14 +1087,13 @@ impl Provider for GitHubProvider {
     }
 
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
-        let has_github_header = headers.iter().any(|(name, _)| name.starts_with("x-github-"));
         if headers
             .iter()
             .any(|(name, _)| name.starts_with("x-gitea-") || name.starts_with("x-gitlab-"))
-            && !has_github_header
         {
             return None;
         }
+        let has_github_header = headers.iter().any(|(name, _)| name.starts_with("x-github-"));
         let message_id = headers.get("message-id");
         let message_parts = message_id.and_then(parse_github_message_id);
         let has_github_message = message_parts.as_ref().is_some_and(|parts| parts.kind.is_some());

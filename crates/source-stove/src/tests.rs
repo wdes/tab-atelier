@@ -201,7 +201,13 @@ fn email_headers_unfold_and_provider_headers_are_recognised() {
     assert_eq!(headers.get("missing"), None);
 
     let registry = ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
-    let github = registry.match_email(&headers).unwrap();
+    let gitea_wins = registry.match_email(&headers).unwrap();
+    assert_eq!(gitea_wins.provider, "gitea");
+    assert_eq!(gitea_wins.repo_path, "acme/widget");
+
+    let github_headers =
+        EmailHeaders::parse(b"List-ID: acme/widget <widget.acme.github.com>\r\nX-GitHub-Event: pull_request\r\n");
+    let github = registry.match_email(&github_headers).unwrap();
     assert_eq!(github.provider, "github");
     assert_eq!(github.repo_path, "acme/widget");
     assert_eq!(github.event_type.as_deref(), Some("pull_request"));
@@ -258,7 +264,7 @@ fn provider_email_headers_extract_instance_kind_and_number() {
     assert_eq!(gitea.number, Some(1522));
 
     let gitea_comment = EmailHeaders::parse(
-        b"X-Gitea-Repository-Path: acme/widget\r\nX-Gitea-Repository-Link: https://git.example.test/acme/widget\r\nX-Gitea-Issue-ID: 1521\r\nX-Gitea-Issue-Link: https://git.example.test/acme/widget/pulls/1521\r\nX-Gitea-Reason: pull\r\nMessage-ID: <acme/widget/pulls/1521/comment/16198\x40git.example.test>\r\nList-ID: acme/widget <widget.acme.git.example.test>\r\n",
+        b"X-GitHub-Reason: pull\r\nX-GitHub-Recipient: alice\r\nX-Gitea-Repository-Path: acme/widget\r\nX-Gitea-Repository-Link: https://git.example.test/acme/widget\r\nX-Gitea-Issue-ID: 1521\r\nX-Gitea-Issue-Link: https://git.example.test/acme/widget/pulls/1521\r\nX-Gitea-Reason: pull\r\nMessage-ID: <acme/widget/pulls/1521/comment/16198\x40git.example.test>\r\nList-ID: acme/widget <widget.acme.git.example.test>\r\n",
     );
     let gitea_comment = registry.match_email(&gitea_comment).unwrap();
     assert_eq!(gitea_comment.provider, "gitea");

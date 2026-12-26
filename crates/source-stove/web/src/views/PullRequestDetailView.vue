@@ -396,18 +396,21 @@ async function applyLabels(names: string[]): Promise<void> {
   )
   labelSaveError.value = ''
   labelSaveSuccess.value = false
+  let saved = false
   try {
     const response = await api.setPullRequestLabels(
       props.repositoryId,
       props.number,
       names,
     )
+    saved = true
     if (detail.value) {
       detail.value.labels = response.labels
     }
+    await refreshDetailFromProvider()
     labelSaveSuccess.value = true
   } catch (caught) {
-    if (detail.value) {
+    if (!saved && detail.value) {
       detail.value.labels = previous
     }
     labelSaveError.value = errorMessage(caught instanceof Error ? caught : String(caught))

@@ -661,9 +661,9 @@ impl ProviderRegistry {
             providers: Vec::new(),
             descriptors: BTreeMap::new(),
         };
-        registry.register(Box::new(GitHubProvider::new(Arc::clone(&audit))));
+        registry.register(Box::new(GiteaProvider::new(Arc::clone(&audit))));
         registry.register(Box::new(GitLabProvider::new(Arc::clone(&audit))));
-        registry.register(Box::new(GiteaProvider::new(audit)));
+        registry.register(Box::new(GitHubProvider::new(audit)));
         registry
     }
 
