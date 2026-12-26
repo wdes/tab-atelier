@@ -917,6 +917,8 @@ pub(crate) fn get_pull_request_detail(
         base_sha: detail.base_sha,
         head_sha: detail.head_sha,
         files,
+        comments: detail.comments,
+        threads: detail.threads,
         reviewed_count,
         total_count,
     })

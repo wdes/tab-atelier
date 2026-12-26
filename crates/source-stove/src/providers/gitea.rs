@@ -11,9 +11,11 @@ use url::Url;
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
     EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, format_scopes, host_from_list_id,
-    host_from_value, id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field,
-    parse_u64_field, require_known_scopes, required_str, string_field, trailing_path_number,
+    PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
+    build_pull_request_file, format_scopes, host_from_list_id, host_from_value, id_string, json_array,
+    optional_id_string, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field, parse_u64_field,
+    require_known_scopes, required_str, sort_pull_request_comments, sort_pull_request_threads, string_field,
+    trailing_path_number,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -172,6 +174,107 @@ impl GiteaProvider {
             0
         };
         Ok(ProviderCounts { issues, open_prs })
+    }
+}
+
+impl GiteaProvider {
+    fn fetch_gitea_pages(
+        &self,
+        api: &Url,
+        repository: &Repository,
+        tail: &[&str],
+        context: &str,
+        headers: &[(&str, &str)],
+        actor: &AuditActor,
+    ) -> Result<Vec<Value>, ProviderError> {
+        let mut items = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::repo_api_url(api, repository, tail)?;
+            url.query_pairs_mut()
+                .append_pair("limit", "50")
+                .append_pair("page", &page.to_string());
+            let Some(response) = self.http.get_optional(&url, headers, actor, context, &[403, 404])? else {
+                break;
+            };
+            let page_items = json_array(&response.body, context)?;
+            let count = page_items.len();
+            items.extend(page_items);
+            if count < 50 || page >= 30 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(items)
+    }
+
+    fn fetch_gitea_threads(
+        &self,
+        api: &Url,
+        repository: &Repository,
+        number: u64,
+        reviews: &[Value],
+        headers: &[(&str, &str)],
+        actor: &AuditActor,
+    ) -> Result<Vec<PullRequestThread>, ProviderError> {
+        let number_text = number.to_string();
+        let mut groups = BTreeMap::<String, PullRequestThread>::new();
+        for review in reviews {
+            let Some(review_id) = optional_id_string(review) else {
+                continue;
+            };
+            if review.get("comments_count").and_then(Value::as_u64) == Some(0) {
+                continue;
+            }
+            let items = self.fetch_gitea_pages(
+                api,
+                repository,
+                &["pulls", &number_text, "reviews", &review_id, "comments"],
+                "Gitea pull request review comments",
+                headers,
+                actor,
+            )?;
+            for item in &items {
+                let Some(path) = string_field(item, "path").filter(|path| !path.is_empty()) else {
+                    continue;
+                };
+                let Some(comment) = parse_gitea_comment(item, "review_comment", None) else {
+                    continue;
+                };
+                let position = parse_u64_field(item, "position");
+                let original_position = parse_u64_field(item, "original_position");
+                let line = position
+                    .filter(|line| *line > 0)
+                    .or_else(|| original_position.filter(|line| *line > 0));
+                let resolved = item.get("resolver").is_some_and(|value| !value.is_null())
+                    || item.get("resolved").and_then(Value::as_bool).unwrap_or(false);
+                let outdated =
+                    position.is_none_or(|value| value == 0) && original_position.is_some_and(|value| value > 0);
+                let key = format!("gitea-{review_id}-{path}-{line:?}");
+                let thread = groups.entry(key.clone()).or_insert_with(|| PullRequestThread {
+                    id: key,
+                    resolved,
+                    outdated,
+                    path,
+                    line,
+                    side: line.map(|_| "new".to_owned()),
+                    diff_hunk: string_field(item, "diff_hunk"),
+                    comments: Vec::new(),
+                });
+                thread.resolved |= resolved;
+                thread.outdated |= outdated;
+                if thread.diff_hunk.is_none() {
+                    thread.diff_hunk = string_field(item, "diff_hunk");
+                }
+                thread.comments.push(comment);
+            }
+        }
+        let mut threads = groups.into_values().collect::<Vec<_>>();
+        for thread in &mut threads {
+            sort_pull_request_comments(&mut thread.comments);
+        }
+        sort_pull_request_threads(&mut threads);
+        Ok(threads)
     }
 }
 
@@ -509,6 +612,25 @@ impl Provider for GiteaProvider {
         } else {
             string_field(&meta, "state").unwrap_or_else(|| "open".to_owned())
         };
+        let number_text = number.to_string();
+        let reviews = self.fetch_gitea_pages(
+            &api,
+            repository,
+            &["pulls", &number_text, "reviews"],
+            "Gitea pull request reviews",
+            &borrowed,
+            actor,
+        )?;
+        let issue_comments = self.fetch_gitea_pages(
+            &api,
+            repository,
+            &["issues", &number_text, "comments"],
+            "Gitea pull request comments",
+            &borrowed,
+            actor,
+        )?;
+        let comments = build_gitea_comments(&issue_comments, &reviews);
+        let threads = self.fetch_gitea_threads(&api, repository, number, &reviews, &borrowed, actor)?;
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
@@ -541,6 +663,8 @@ impl Provider for GiteaProvider {
                 .and_then(|value| string_field(value, "sha"))
                 .unwrap_or_default(),
             files,
+            comments,
+            threads,
         })
     }
 
@@ -684,6 +808,49 @@ impl GiteaProvider {
             .decode(compact.as_bytes())
             .map_err(|error| ProviderError(format!("Gitea repository file content: invalid base64: {error}")))
     }
+}
+
+fn build_gitea_comments(issue_comments: &[Value], reviews: &[Value]) -> Vec<PullRequestComment> {
+    let mut comments = Vec::new();
+    for item in issue_comments {
+        if let Some(comment) = parse_gitea_comment(item, "comment", None) {
+            comments.push(comment);
+        }
+    }
+    for item in reviews {
+        let state = string_field(item, "state").unwrap_or_default();
+        if state.eq_ignore_ascii_case("PENDING") {
+            continue;
+        }
+        if string_field(item, "body").is_none_or(|body| body.trim().is_empty()) {
+            continue;
+        }
+        if let Some(comment) = parse_gitea_comment(item, "review", Some(state.to_ascii_lowercase())) {
+            comments.push(comment);
+        }
+    }
+    sort_pull_request_comments(&mut comments);
+    comments
+}
+
+fn parse_gitea_comment(item: &Value, kind: &str, state: Option<String>) -> Option<PullRequestComment> {
+    let id = optional_id_string(item)?;
+    let body = string_field(item, "body").unwrap_or_default();
+    if body.trim().is_empty() {
+        return None;
+    }
+    Some(PullRequestComment {
+        id,
+        author: item
+            .get("user")
+            .and_then(|user| parse_person(user, &["login"], &["full_name", "login"])),
+        body,
+        created_at: string_field(item, "submitted_at").or_else(|| string_field(item, "created_at")),
+        updated_at: string_field(item, "updated_at"),
+        web_url: string_field(item, "html_url"),
+        kind: kind.to_owned(),
+        state,
+    })
 }
 
 fn gitea_link_kind(link: &str) -> Option<EmailEventKind> {

@@ -832,6 +832,28 @@ table.table {
   resize: vertical;
 }
 
+.comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thread-diff-hunk {
+  padding: 0.5rem 0.65rem;
+  background: var(--stove-elevated);
+  color: var(--stove-ink);
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  max-height: 9rem;
+  overflow: auto;
+  white-space: pre;
+}
+
+.pr-thread-reply {
+  margin-left: 1.25rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--stove-border);
+}
+
 .text-bg-merged {
   background-color: #a333c8 !important;
   color: #fff !important;

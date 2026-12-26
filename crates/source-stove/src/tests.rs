@@ -316,6 +316,345 @@ fn realtime_hub_delivers_messages_only_to_the_subscribed_user() {
 }
 
 #[test]
+fn github_pull_request_detail_includes_comments_and_resolved_threads() {
+    let mock = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if request.method == "POST" && path == "/api/graphql" {
+            return MockResponse::json(json!({
+                "data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+                    {"isResolved": true, "isOutdated": false, "comments": {"nodes": [{"databaseId": 101}, {"databaseId": 102}]}},
+                    {"isResolved": false, "isOutdated": true, "comments": {"nodes": [{"databaseId": 201}]}}
+                ]}}}}
+            }));
+        }
+        if path == "/api/v3/repos/acme/widget/pulls/20" {
+            return MockResponse::json(json!({
+                "number": 20, "title": "Widget", "state": "open", "draft": false,
+                "user": {"login": "alice", "name": "Alice"},
+                "head": {"ref": "feature", "sha": "head-sha"},
+                "base": {"ref": "main", "sha": "base-sha"},
+                "html_url": "https://github.test/acme/widget/pull/20",
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:05:00Z"
+            }));
+        }
+        if path.starts_with("/api/v3/repos/acme/widget/pulls/20/files?") {
+            return MockResponse::json(json!([]));
+        }
+        if path.starts_with("/api/v3/repos/acme/widget/issues/20/comments?") {
+            return MockResponse::json(json!([{
+                "id": 10, "body": "General comment", "html_url": "https://github.test/acme/widget/pull/20#issuecomment-10",
+                "user": {"login": "alice", "name": "Alice"},
+                "created_at": "2026-01-01T00:01:00Z", "updated_at": "2026-01-01T00:01:00Z"
+            }]));
+        }
+        if path.starts_with("/api/v3/repos/acme/widget/pulls/20/reviews?") {
+            return MockResponse::json(json!([{
+                "id": 30, "state": "CHANGES_REQUESTED", "body": "Please adjust",
+                "html_url": "https://github.test/acme/widget/pull/20#pullrequestreview-30",
+                "user": {"login": "bob", "name": "Bob"},
+                "submitted_at": "2026-01-01T00:02:00Z"
+            }]));
+        }
+        if path.starts_with("/api/v3/repos/acme/widget/pulls/20/comments?") {
+            return MockResponse::json(json!([
+                {
+                    "id": 101, "body": "Root line note", "path": "src/lib.rs", "line": 12,
+                    "original_line": 12, "side": "RIGHT", "diff_hunk": "@@ -10 +10 @@",
+                    "html_url": "https://github.test/acme/widget/pull/20#discussion_r101",
+                    "user": {"login": "alice", "name": "Alice"},
+                    "created_at": "2026-01-01T00:03:00Z", "updated_at": "2026-01-01T00:03:00Z"
+                },
+                {
+                    "id": 102, "body": "Reply note", "path": "src/lib.rs", "line": 12,
+                    "original_line": 12, "side": "RIGHT", "in_reply_to_id": 101,
+                    "user": {"login": "bob", "name": "Bob"},
+                    "created_at": "2026-01-01T00:04:00Z", "updated_at": "2026-01-01T00:04:00Z"
+                },
+                {
+                    "id": 201, "body": "Old line note", "path": "src/old.rs", "line": null,
+                    "original_line": 5, "side": "LEFT",
+                    "user": {"login": "bob", "name": "Bob"},
+                    "created_at": "2026-01-01T00:05:00Z", "updated_at": "2026-01-01T00:05:00Z"
+                }
+            ]));
+        }
+        MockResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: "{}".to_owned(),
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let source = source_for("github", &mock.base_url);
+    let repository = Repository {
+        id: "repo-github".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "101".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    let detail = registry
+        .get("github")
+        .unwrap()
+        .fetch_pull_request_detail(&source, &repository, 20, &actor)
+        .unwrap();
+    assert_eq!(detail.comments.len(), 2);
+    assert_eq!(detail.comments[0].kind, "comment");
+    assert_eq!(detail.comments[0].body, "General comment");
+    assert_eq!(detail.comments[1].kind, "review");
+    assert_eq!(detail.comments[1].state.as_deref(), Some("changes_requested"));
+    assert_eq!(detail.comments[1].body, "Please adjust");
+    assert_eq!(detail.threads.len(), 2);
+    let resolved = detail
+        .threads
+        .iter()
+        .find(|thread| thread.path == "src/lib.rs")
+        .unwrap();
+    assert!(resolved.resolved);
+    assert!(!resolved.outdated);
+    assert_eq!(resolved.line, Some(12));
+    assert_eq!(resolved.side.as_deref(), Some("new"));
+    assert_eq!(resolved.comments.len(), 2);
+    assert_eq!(resolved.comments[0].id, "101");
+    assert_eq!(resolved.comments[1].id, "102");
+    let unresolved = detail
+        .threads
+        .iter()
+        .find(|thread| thread.path == "src/old.rs")
+        .unwrap();
+    assert!(!unresolved.resolved);
+    assert!(unresolved.outdated);
+    assert_eq!(unresolved.line, Some(5));
+    assert_eq!(unresolved.side.as_deref(), Some("old"));
+}
+
+#[test]
+fn gitea_pull_request_detail_includes_comments_and_resolved_threads() {
+    let mock = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path == "/api/v1/repos/acme/widget/pulls/5" {
+            return MockResponse::json(json!({
+                "number": 5, "title": "Widget", "state": "open", "draft": false,
+                "user": {"login": "alice", "full_name": "Alice"},
+                "head": {"ref": "feature", "sha": "head-sha"},
+                "base": {"ref": "main", "sha": "base-sha"},
+                "html_url": "https://git.test/acme/widget/pulls/5",
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:05:00Z"
+            }));
+        }
+        if path.starts_with("/api/v1/repos/acme/widget/pulls/5/files?") {
+            return MockResponse::json(json!([]));
+        }
+        if path.starts_with("/api/v1/repos/acme/widget/pulls/5/reviews?") {
+            return MockResponse::json(json!([
+                {"id": 7, "state": "COMMENT", "body": "Review summary", "comments_count": 2,
+                 "html_url": "https://git.test/acme/widget/pulls/5#review-7",
+                 "user": {"login": "alice", "full_name": "Alice"}, "created_at": "2026-01-01T00:01:00Z"},
+                {"id": 8, "state": "COMMENT", "body": "", "comments_count": 1,
+                 "user": {"login": "bob", "full_name": "Bob"}, "created_at": "2026-01-01T00:02:00Z"}
+            ]));
+        }
+        if path.starts_with("/api/v1/repos/acme/widget/pulls/5/reviews/7/comments?") {
+            return MockResponse::json(json!([
+                {"id": 71, "body": "Line note", "path": "public/logo.svg", "position": 3,
+                 "original_position": 3, "diff_hunk": "@@ -1 +1 @@", "resolver": {"login": "bob"},
+                 "html_url": "https://git.test/acme/widget/pulls/5#comment-71",
+                 "user": {"login": "alice", "full_name": "Alice"}, "created_at": "2026-01-01T00:03:00Z"},
+                {"id": 72, "body": "Reply note", "path": "public/logo.svg", "position": 3,
+                 "original_position": 3, "resolver": {"login": "bob"},
+                 "user": {"login": "bob", "full_name": "Bob"}, "created_at": "2026-01-01T00:04:00Z"}
+            ]));
+        }
+        if path.starts_with("/api/v1/repos/acme/widget/pulls/5/reviews/8/comments?") {
+            return MockResponse::json(json!([{
+                "id": 81, "body": "Old line note", "path": "src/app.ts", "position": 0,
+                "original_position": 4, "resolver": null,
+                "user": {"login": "bob", "full_name": "Bob"}, "created_at": "2026-01-01T00:05:00Z"
+            }]));
+        }
+        if path.starts_with("/api/v1/repos/acme/widget/issues/5/comments?") {
+            return MockResponse::json(json!([{
+                "id": 9, "body": "General comment",
+                "html_url": "https://git.test/acme/widget/pulls/5#issuecomment-9",
+                "user": {"login": "alice", "full_name": "Alice"}, "created_at": "2026-01-01T00:00:30Z"
+            }]));
+        }
+        MockResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: "{}".to_owned(),
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let source = source_for("gitea", &mock.base_url);
+    let repository = Repository {
+        id: "repo-gitea".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "9".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://git.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    let detail = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_pull_request_detail(&source, &repository, 5, &actor)
+        .unwrap();
+    assert_eq!(detail.comments.len(), 2);
+    assert_eq!(detail.comments[0].kind, "comment");
+    assert_eq!(detail.comments[0].body, "General comment");
+    assert_eq!(detail.comments[1].kind, "review");
+    assert_eq!(detail.comments[1].body, "Review summary");
+    assert_eq!(detail.threads.len(), 2);
+    let resolved = detail
+        .threads
+        .iter()
+        .find(|thread| thread.path == "public/logo.svg")
+        .unwrap();
+    assert!(resolved.resolved);
+    assert_eq!(resolved.line, Some(3));
+    assert_eq!(resolved.comments.len(), 2);
+    let unresolved = detail
+        .threads
+        .iter()
+        .find(|thread| thread.path == "src/app.ts")
+        .unwrap();
+    assert!(!unresolved.resolved);
+    assert!(unresolved.outdated);
+    assert_eq!(unresolved.line, Some(4));
+}
+
+#[test]
+fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
+    let mock = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path == "/api/v4/projects/42/merge_requests/9" {
+            return MockResponse::json(json!({
+                "title": "Widget", "state": "opened", "draft": false,
+                "author": {"name": "Alice", "username": "alice"},
+                "source_branch": "feature", "target_branch": "main",
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:05:00Z",
+                "web_url": "https://gitlab.test/acme/widget/-/merge_requests/9",
+                "diff_refs": {"base_sha": "base-sha", "head_sha": "head-sha"},
+                "sha": "head-sha"
+            }));
+        }
+        if path.starts_with("/api/v4/projects/42/merge_requests/9/diffs?") {
+            return MockResponse::json(json!([]));
+        }
+        if path.starts_with("/api/v4/projects/42/merge_requests/9/discussions?") {
+            return MockResponse::json(json!([
+                {"id": "disc-general", "notes": [{
+                    "id": 1, "body": "General note", "system": false, "resolvable": false,
+                    "author": {"name": "Alice", "username": "alice"}, "created_at": "2026-01-01T00:01:00Z"
+                }]},
+                {"id": "disc-open", "notes": [
+                    {"id": 2, "body": "Line note", "system": false, "resolvable": true, "resolved": false,
+                     "author": {"name": "Alice", "username": "alice"}, "created_at": "2026-01-01T00:02:00Z",
+                     "position": {"position_type": "text", "new_path": "src/lib.rs", "old_path": "src/lib.rs", "new_line": 7, "old_line": null}},
+                    {"id": 3, "body": "Reply note", "system": false, "resolvable": true, "resolved": false,
+                     "author": {"name": "Bob", "username": "bob"}, "created_at": "2026-01-01T00:03:00Z",
+                     "position": null}
+                ]},
+                {"id": "disc-resolved", "notes": [{
+                    "id": 4, "body": "Fixed note", "system": false, "resolvable": true, "resolved": true,
+                    "author": {"name": "Bob", "username": "bob"}, "created_at": "2026-01-01T00:04:00Z",
+                    "position": {"position_type": "text", "new_path": "README.md", "old_path": "README.md", "new_line": 2, "old_line": null}
+                }]}
+            ]));
+        }
+        MockResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: "{}".to_owned(),
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let source = source_for("gitlab", &mock.base_url);
+    let repository = Repository {
+        id: "repo-gitlab".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitlab".to_owned(),
+        external_id: "42".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://gitlab.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    let detail = registry
+        .get("gitlab")
+        .unwrap()
+        .fetch_pull_request_detail(&source, &repository, 9, &actor)
+        .unwrap();
+    assert_eq!(detail.comments.len(), 1);
+    assert_eq!(detail.comments[0].body, "General note");
+    assert_eq!(
+        detail.comments[0].web_url.as_deref(),
+        Some("https://gitlab.test/acme/widget/-/merge_requests/9#note_1")
+    );
+    assert_eq!(detail.threads.len(), 2);
+    let resolved = detail
+        .threads
+        .iter()
+        .find(|thread| thread.id == "disc-resolved")
+        .unwrap();
+    assert!(resolved.resolved);
+    assert_eq!(resolved.path, "README.md");
+    assert_eq!(resolved.line, Some(2));
+    let unresolved = detail.threads.iter().find(|thread| thread.id == "disc-open").unwrap();
+    assert!(!unresolved.resolved);
+    assert_eq!(unresolved.path, "src/lib.rs");
+    assert_eq!(unresolved.line, Some(7));
+    assert_eq!(unresolved.comments.len(), 2);
+    assert_eq!(unresolved.comments[0].body, "Line note");
+    assert_eq!(unresolved.comments[1].body, "Reply note");
+}
+
+#[test]
 fn realtime_websocket_requires_authentication() {
     let (_dir, state) = test_support::test_app("realtime-auth");
     let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());

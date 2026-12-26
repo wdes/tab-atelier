@@ -836,6 +836,23 @@ export interface components {
             supports_email: boolean;
             token_label: string;
         };
+        /** @description One conversation comment or review summary on a pull/merge request. */
+        PullRequestComment: {
+            /** @default null */
+            author: components["schemas"]["Person"] | null;
+            body: string;
+            /** @default null */
+            created_at: string | null;
+            id: string;
+            /** @default  */
+            kind: string;
+            /** @default null */
+            state: string | null;
+            /** @default null */
+            updated_at: string | null;
+            /** @default null */
+            web_url: string | null;
+        };
         /** @description One pull request file with its current review state. */
         PullRequestFileView: {
             /** Format: uint64 */
@@ -869,6 +886,26 @@ export interface components {
             target_branch: string;
             title: string;
             web_url: string;
+        };
+        /** @description One inline review thread on a pull/merge request file. */
+        PullRequestThread: {
+            /** @default [] */
+            comments: components["schemas"]["PullRequestComment"][];
+            /** @default null */
+            diff_hunk: string | null;
+            id: string;
+            /**
+             * Format: uint64
+             * @default null
+             */
+            line: number | null;
+            /** @default false */
+            outdated: boolean;
+            path: string;
+            /** @default false */
+            resolved: boolean;
+            /** @default null */
+            side: string | null;
         };
         /** @description Counts shown on an enabled repository card. */
         RepoCounts: {
@@ -1946,6 +1983,7 @@ export interface operations {
                     "application/json": {
                         author?: components["schemas"]["Person"] | null;
                         base_sha: string;
+                        comments: components["schemas"]["PullRequestComment"][];
                         created_at?: string | null;
                         draft: boolean;
                         files: components["schemas"]["PullRequestFileView"][];
@@ -1958,6 +1996,7 @@ export interface operations {
                         source_branch: string;
                         state: string;
                         target_branch: string;
+                        threads: components["schemas"]["PullRequestThread"][];
                         title: string;
                         /** Format: uint */
                         total_count: number;

@@ -380,6 +380,65 @@
         ],
         "type": "object"
       },
+      "PullRequestComment": {
+        "description": "One conversation comment or review summary on a pull/merge request.",
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "default": "",
+            "type": "string"
+          },
+          "state": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "web_url": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "body",
+          "id"
+        ],
+        "type": "object"
+      },
       "PullRequestFileView": {
         "description": "One pull request file with its current review state.",
         "properties": {
@@ -486,6 +545,60 @@
           "number",
           "title",
           "web_url"
+        ],
+        "type": "object"
+      },
+      "PullRequestThread": {
+        "description": "One inline review thread on a pull/merge request file.",
+        "properties": {
+          "comments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PullRequestComment"
+            },
+            "type": "array"
+          },
+          "diff_hunk": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "outdated": {
+            "default": false,
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "resolved": {
+            "default": false,
+            "type": "boolean"
+          },
+          "side": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "path"
         ],
         "type": "object"
       },
@@ -2929,6 +3042,12 @@
                     "base_sha": {
                       "type": "string"
                     },
+                    "comments": {
+                      "items": {
+                        "$ref": "#/components/schemas/PullRequestComment"
+                      },
+                      "type": "array"
+                    },
                     "created_at": {
                       "type": [
                         "string",
@@ -2969,6 +3088,12 @@
                     "target_branch": {
                       "type": "string"
                     },
+                    "threads": {
+                      "items": {
+                        "$ref": "#/components/schemas/PullRequestThread"
+                      },
+                      "type": "array"
+                    },
                     "title": {
                       "type": "string"
                     },
@@ -2989,6 +3114,7 @@
                   },
                   "required": [
                     "base_sha",
+                    "comments",
                     "draft",
                     "files",
                     "head_sha",
@@ -2998,6 +3124,7 @@
                     "source_branch",
                     "state",
                     "target_branch",
+                    "threads",
                     "title",
                     "total_count",
                     "web_url"

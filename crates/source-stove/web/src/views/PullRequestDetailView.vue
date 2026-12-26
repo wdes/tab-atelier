@@ -473,6 +473,34 @@ function fileTitle(file: PullRequestFileView): string {
     ? `${file.old_path} -> ${file.path}`
     : file.path
 }
+
+function reviewStateLabel(state: string | null | undefined): string {
+  const value = (state ?? '').toLowerCase()
+  if (value === 'approved') {
+    return 'Approved'
+  }
+  if (value.includes('change') || value.includes('reject')) {
+    return 'Changes requested'
+  }
+  if (value === 'commented') {
+    return 'Commented'
+  }
+  if (value === 'pending') {
+    return 'Pending'
+  }
+  return state && state.length > 0 ? state : 'Review'
+}
+
+function reviewStateClass(state: string | null | undefined): string {
+  const value = (state ?? '').toLowerCase()
+  if (value === 'approved') {
+    return 'text-bg-success'
+  }
+  if (value.includes('change') || value.includes('reject')) {
+    return 'text-bg-danger'
+  }
+  return 'text-bg-secondary'
+}
 </script>
 
 <template>
@@ -539,6 +567,100 @@ function fileTitle(file: PullRequestFileView): string {
           Each approval is stored with the file diff hash; changing the file resets its approval.
         </span>
       </div>
+
+      <section v-if="detail.comments.length > 0" class="card repo-card mb-3">
+        <div class="card-header bg-transparent d-flex align-items-center gap-2">
+          <strong>Conversation</strong>
+          <span class="badge text-bg-light">{{ detail.comments.length }}</span>
+        </div>
+        <div class="card-body d-flex flex-column gap-3">
+          <article
+            v-for="comment in detail.comments"
+            :key="`${comment.kind}-${comment.id}`"
+            class="pr-comment"
+          >
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1 small">
+              <strong>{{ comment.author?.name || comment.author?.username || 'Unknown' }}</strong>
+              <span v-if="comment.author?.username" class="text-muted">@{{ comment.author.username }}</span>
+              <span
+                v-if="comment.kind === 'review'"
+                class="badge"
+                :class="reviewStateClass(comment.state)"
+              >
+                {{ reviewStateLabel(comment.state) }}
+              </span>
+              <span v-if="comment.created_at" class="text-muted">
+                {{ formatDateTime(comment.created_at) }}
+              </span>
+              <a
+                v-if="comment.web_url"
+                :href="comment.web_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ms-auto small"
+              >
+                Open
+              </a>
+            </div>
+            <div class="comment-body">{{ comment.body }}</div>
+          </article>
+        </div>
+      </section>
+
+      <section v-if="detail.threads.length > 0" class="card repo-card mb-3">
+        <div class="card-header bg-transparent d-flex align-items-center gap-2">
+          <strong>Review threads</strong>
+          <span class="badge text-bg-light">{{ detail.threads.length }}</span>
+        </div>
+        <div class="card-body d-flex flex-column gap-3">
+          <article v-for="thread in detail.threads" :key="`thread-${thread.id}`" class="review-thread">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">
+              <code>{{ thread.path }}</code>
+              <span v-if="thread.line !== null && thread.line !== undefined" class="text-muted">
+                line {{ thread.line }}{{
+                  thread.side === 'old' ? ' (before)' : thread.side === 'new' ? ' (after)' : ''
+                }}
+              </span>
+              <span v-if="thread.outdated" class="badge text-bg-secondary">Outdated</span>
+              <span
+                class="badge"
+                :class="thread.resolved ? 'text-bg-success' : 'text-bg-warning'"
+              >
+                {{ thread.resolved ? 'Resolved' : 'Unresolved' }}
+              </span>
+            </div>
+            <pre v-if="thread.diff_hunk" class="thread-diff-hunk mb-2">{{ thread.diff_hunk }}</pre>
+            <div class="d-flex flex-column gap-2">
+              <div
+                v-for="(comment, commentIndex) in thread.comments"
+                :key="`${thread.id}-${comment.id}`"
+                class="pr-thread-comment"
+                :class="{ 'pr-thread-reply': commentIndex > 0 }"
+              >
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1 small">
+                  <strong>{{ comment.author?.name || comment.author?.username || 'Unknown' }}</strong>
+                  <span v-if="comment.author?.username" class="text-muted">
+                    @{{ comment.author.username }}
+                  </span>
+                  <span v-if="comment.created_at" class="text-muted">
+                    {{ formatDateTime(comment.created_at) }}
+                  </span>
+                  <a
+                    v-if="comment.web_url"
+                    :href="comment.web_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="ms-auto small"
+                  >
+                    Open
+                  </a>
+                </div>
+                <div class="comment-body">{{ comment.body }}</div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
 
       <div ref="filesContainer">
         <div v-if="detail.files.length === 0" class="card repo-card">

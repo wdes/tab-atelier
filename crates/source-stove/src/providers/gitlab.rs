@@ -10,9 +10,11 @@ use url::Url;
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
     EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, count_patch_lines, format_scopes,
-    host_from_list_id, host_from_message_id, host_from_value, id_string, json_array, optional_str, parse_labels,
-    parse_people, parse_person, parse_scopes_field, parse_u64_field, require_known_scopes, required_str, string_field,
+    PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
+    build_pull_request_file, count_patch_lines, format_scopes, host_from_list_id, host_from_message_id,
+    host_from_value, id_string, json_array, optional_id_string, optional_str, parse_labels, parse_people, parse_person,
+    parse_scopes_field, parse_u64_field, require_known_scopes, required_str, sort_pull_request_comments,
+    sort_pull_request_threads, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -103,6 +105,126 @@ impl GitLabProvider {
             .header("x-total")
             .and_then(|value| value.trim().parse::<u64>().ok())
             .ok_or_else(|| ProviderError(format!("{context}: missing X-Total header")))
+    }
+}
+
+impl GitLabProvider {
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn fetch_gitlab_discussions(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        repository: &Repository,
+        number: u64,
+        mr_web_url: &str,
+        actor: &AuditActor,
+    ) -> Result<(Vec<PullRequestComment>, Vec<PullRequestThread>), ProviderError> {
+        let number_text = number.to_string();
+        let mut comments = Vec::new();
+        let mut threads = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::project_api_url(api, repository, &["merge_requests", &number_text, "discussions"])?;
+            url.query_pairs_mut()
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let Some(response) =
+                self.http
+                    .get_optional(&url, headers, actor, "GitLab merge request discussions", &[403, 404])?
+            else {
+                break;
+            };
+            let discussions = json_array(&response.body, "GitLab merge request discussions")?;
+            let count = discussions.len();
+            for (index, discussion) in discussions.iter().enumerate() {
+                let discussion_id =
+                    string_field(discussion, "id").unwrap_or_else(|| format!("gitlab-discussion-{page}-{index}"));
+                let notes = discussion
+                    .get("notes")
+                    .and_then(Value::as_array)
+                    .map_or(&[][..], Vec::as_slice);
+                let active_notes = notes
+                    .iter()
+                    .filter(|note| {
+                        !note.get("system").and_then(Value::as_bool).unwrap_or(false)
+                            && string_field(note, "body").is_some_and(|body| !body.trim().is_empty())
+                    })
+                    .collect::<Vec<_>>();
+                if active_notes.is_empty() {
+                    continue;
+                }
+                let is_thread = active_notes
+                    .iter()
+                    .any(|note| note.get("position").is_some_and(Value::is_object));
+                if !is_thread {
+                    for note in active_notes {
+                        if let Some(comment) = parse_gitlab_note(note, "comment", None, mr_web_url) {
+                            comments.push(comment);
+                        }
+                    }
+                    continue;
+                }
+                let mut thread_comments = Vec::new();
+                let mut path = String::new();
+                let mut line = None;
+                let mut side = None;
+                for note in &active_notes {
+                    if let Some(comment) = parse_gitlab_note(note, "review_comment", None, mr_web_url) {
+                        thread_comments.push(comment);
+                    }
+                    if let Some(position) = note.get("position").filter(|value| value.is_object()) {
+                        if path.is_empty() {
+                            path = string_field(position, "new_path")
+                                .or_else(|| string_field(position, "old_path"))
+                                .unwrap_or_default();
+                        }
+                        let new_line = parse_u64_field(position, "new_line").filter(|value| *value > 0);
+                        let old_line = parse_u64_field(position, "old_line").filter(|value| *value > 0);
+                        if line.is_none() {
+                            line = new_line.or(old_line);
+                        }
+                        if side.is_none() {
+                            side = if new_line.is_some() {
+                                Some("new".to_owned())
+                            } else if old_line.is_some() {
+                                Some("old".to_owned())
+                            } else {
+                                None
+                            };
+                        }
+                    }
+                }
+                if thread_comments.is_empty() {
+                    continue;
+                }
+                let resolvable = active_notes
+                    .iter()
+                    .filter(|note| note.get("resolvable").and_then(Value::as_bool) == Some(true))
+                    .collect::<Vec<_>>();
+                let resolved = !resolvable.is_empty()
+                    && resolvable
+                        .iter()
+                        .all(|note| note.get("resolved").and_then(Value::as_bool).unwrap_or(false));
+                sort_pull_request_comments(&mut thread_comments);
+                threads.push(PullRequestThread {
+                    id: discussion_id,
+                    resolved,
+                    outdated: false,
+                    path: if path.is_empty() { "(file)".to_owned() } else { path },
+                    line,
+                    side,
+                    diff_hunk: None,
+                    comments: thread_comments,
+                });
+            }
+            if count < 100 || page >= 30 {
+                break;
+            }
+            page += 1;
+        }
+        sort_pull_request_comments(&mut comments);
+        sort_pull_request_threads(&mut threads);
+        Ok((comments, threads))
     }
 }
 
@@ -429,6 +551,9 @@ impl Provider for GitLabProvider {
             .and_then(|diff_refs| string_field(diff_refs, "head_sha"))
             .or_else(|| string_field(&meta, "sha"))
             .unwrap_or_default();
+        let web_url = string_field(&meta, "web_url").unwrap_or_default();
+        let (comments, threads) =
+            self.fetch_gitlab_discussions(&api, &borrowed, repository, number, &web_url, actor)?;
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
@@ -441,10 +566,12 @@ impl Provider for GitLabProvider {
             target_branch: string_field(&meta, "target_branch").unwrap_or_default(),
             created_at: string_field(&meta, "created_at"),
             updated_at: string_field(&meta, "updated_at"),
-            web_url: string_field(&meta, "web_url").unwrap_or_default(),
+            web_url,
             base_sha,
             head_sha,
             files,
+            comments,
+            threads,
         })
     }
 
@@ -556,6 +683,33 @@ impl Provider for GitLabProvider {
             number,
         })
     }
+}
+
+fn parse_gitlab_note(note: &Value, kind: &str, state: Option<String>, mr_web_url: &str) -> Option<PullRequestComment> {
+    let id = optional_id_string(note)?;
+    let body = string_field(note, "body").unwrap_or_default();
+    if body.trim().is_empty() {
+        return None;
+    }
+    let web_url = string_field(note, "web_url").or_else(|| {
+        if mr_web_url.is_empty() {
+            None
+        } else {
+            Some(format!("{mr_web_url}#note_{id}"))
+        }
+    });
+    Some(PullRequestComment {
+        id,
+        author: note
+            .get("author")
+            .and_then(|author| parse_person(author, &["username"], &["name", "username"])),
+        body,
+        created_at: string_field(note, "created_at"),
+        updated_at: string_field(note, "updated_at"),
+        web_url,
+        kind: kind.to_owned(),
+        state,
+    })
 }
 
 fn gitlab_header<'a>(headers: &'a EmailHeaders, names: &[&str]) -> Option<&'a str> {

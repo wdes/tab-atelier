@@ -108,6 +108,44 @@ pub struct PullRequestFile {
     pub binary: bool,
 }
 
+/// One conversation comment or review summary on a pull/merge request.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestComment {
+    pub id: String,
+    #[serde(default)]
+    pub author: Option<Person>,
+    pub body: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub web_url: Option<String>,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// One inline review thread on a pull/merge request file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestThread {
+    pub id: String,
+    #[serde(default)]
+    pub resolved: bool,
+    #[serde(default)]
+    pub outdated: bool,
+    pub path: String,
+    #[serde(default)]
+    pub line: Option<u64>,
+    #[serde(default)]
+    pub side: Option<String>,
+    #[serde(default)]
+    pub diff_hunk: Option<String>,
+    #[serde(default)]
+    pub comments: Vec<PullRequestComment>,
+}
+
 /// Pull/merge request metadata and changed files.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct PullRequestDetail {
@@ -133,6 +171,10 @@ pub struct PullRequestDetail {
     pub head_sha: String,
     #[serde(default)]
     pub files: Vec<PullRequestFile>,
+    #[serde(default)]
+    pub comments: Vec<PullRequestComment>,
+    #[serde(default)]
+    pub threads: Vec<PullRequestThread>,
 }
 
 /// A repository as reported by a provider's API.
@@ -808,6 +850,32 @@ pub(crate) fn id_string(value: &Value, context: &str) -> Result<String, Provider
         Some(Value::String(text)) => Ok(text.clone()),
         _ => Err(ProviderError(format!("{context}: response is missing identifier"))),
     }
+}
+
+pub(crate) fn optional_id_string(value: &Value) -> Option<String> {
+    match value.get("id") {
+        Some(Value::Number(number)) => Some(number.to_string()),
+        Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+
+pub(crate) fn sort_pull_request_comments(comments: &mut [PullRequestComment]) {
+    comments.sort_by(|left, right| {
+        left.created_at
+            .cmp(&right.created_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+}
+
+pub(crate) fn sort_pull_request_threads(threads: &mut [PullRequestThread]) {
+    threads.sort_by(|left, right| {
+        left.path
+            .to_ascii_lowercase()
+            .cmp(&right.path.to_ascii_lowercase())
+            .then_with(|| left.line.cmp(&right.line))
+            .then_with(|| left.id.cmp(&right.id))
+    });
 }
 
 pub(crate) fn json_array(body: &str, context: &str) -> Result<Vec<Value>, ProviderError> {

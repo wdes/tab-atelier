@@ -2,7 +2,7 @@
 
 //! GitHub provider layer, including GitHub Enterprise hosts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -11,9 +11,10 @@ use url::Url;
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
     EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, format_scopes, host_from_list_id,
-    host_from_message_id, id_string, json_array, normalize_scopes, optional_str, parse_labels, parse_people,
-    parse_person, parse_u64_field, require_known_scopes, required_str, string_field,
+    PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
+    build_pull_request_file, format_scopes, host_from_list_id, host_from_message_id, id_string, json_array,
+    normalize_scopes, optional_id_string, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
+    require_known_scopes, required_str, sort_pull_request_comments, sort_pull_request_threads, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -214,6 +215,296 @@ impl GitHubProvider {
             Ok(vec!["contents:write".to_owned()])
         }
     }
+}
+
+impl GitHubProvider {
+    fn fetch_github_pages(
+        &self,
+        api: &Url,
+        repository: &Repository,
+        tail: &[&str],
+        context: &str,
+        headers: &[(&str, &str)],
+        actor: &AuditActor,
+    ) -> Result<Vec<Value>, ProviderError> {
+        let mut items = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::repo_api_url(api, repository, tail)?;
+            url.query_pairs_mut()
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let Some(response) = self.http.get_optional(&url, headers, actor, context, &[403, 404])? else {
+                break;
+            };
+            let page_items = json_array(&response.body, context)?;
+            let count = page_items.len();
+            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            items.extend(page_items);
+            if !has_next || count == 0 || page >= 30 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(items)
+    }
+
+    fn fetch_pull_request_comments(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<PullRequestComment>, ProviderError> {
+        let number_text = number.to_string();
+        let mut comments = Vec::new();
+        for item in self.fetch_github_pages(
+            api,
+            repository,
+            &["issues", &number_text, "comments"],
+            "GitHub pull request comments",
+            headers,
+            actor,
+        )? {
+            if let Some(comment) = parse_github_comment(&item, "comment", None) {
+                comments.push(comment);
+            }
+        }
+        for item in self.fetch_github_pages(
+            api,
+            repository,
+            &["pulls", &number_text, "reviews"],
+            "GitHub pull request reviews",
+            headers,
+            actor,
+        )? {
+            let state = string_field(&item, "state").unwrap_or_default();
+            if state.eq_ignore_ascii_case("PENDING") {
+                continue;
+            }
+            if string_field(&item, "body").is_none_or(|body| body.trim().is_empty()) {
+                continue;
+            }
+            if let Some(comment) = parse_github_comment(&item, "review", Some(state.to_ascii_lowercase())) {
+                comments.push(comment);
+            }
+        }
+        sort_pull_request_comments(&mut comments);
+        Ok(comments)
+    }
+
+    fn fetch_pull_request_threads(
+        &self,
+        source: &Source,
+        api: &Url,
+        headers: &[(&str, &str)],
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<PullRequestThread>, ProviderError> {
+        let number_text = number.to_string();
+        let items = self.fetch_github_pages(
+            api,
+            repository,
+            &["pulls", &number_text, "comments"],
+            "GitHub pull request review comments",
+            headers,
+            actor,
+        )?;
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut parsed = Vec::new();
+        for item in &items {
+            let Some(id) = optional_id_string(item) else {
+                continue;
+            };
+            let Some(path) = string_field(item, "path").filter(|path| !path.is_empty()) else {
+                continue;
+            };
+            let Some(comment) = parse_github_comment(item, "review_comment", None) else {
+                continue;
+            };
+            let line = parse_u64_field(item, "line").or_else(|| parse_u64_field(item, "original_line"));
+            let side = string_field(item, "side").map(|value| {
+                if value.eq_ignore_ascii_case("LEFT") {
+                    "old".to_owned()
+                } else {
+                    "new".to_owned()
+                }
+            });
+            let outdated = parse_u64_field(item, "line").is_none()
+                && parse_u64_field(item, "original_line").is_some_and(|line| line > 0);
+            let in_reply_to = parse_u64_field(item, "in_reply_to_id").map(|value| value.to_string());
+            parsed.push(ParsedGitHubReviewComment {
+                id,
+                in_reply_to,
+                path,
+                line,
+                side,
+                diff_hunk: string_field(item, "diff_hunk"),
+                outdated,
+                comment,
+            });
+        }
+        let parents = parsed
+            .iter()
+            .map(|item| (item.id.clone(), item.in_reply_to.clone()))
+            .collect::<HashMap<_, _>>();
+        let mut groups = BTreeMap::<String, Vec<ParsedGitHubReviewComment>>::new();
+        for item in parsed {
+            let root_id = root_comment_id(&item.id, &parents);
+            groups.entry(root_id).or_default().push(item);
+        }
+        let resolutions = self.fetch_thread_resolutions(source, repository, number, actor);
+        let mut threads = Vec::new();
+        for (root_id, mut group) in groups {
+            group.sort_by(|left, right| {
+                left.comment
+                    .created_at
+                    .cmp(&right.comment.created_at)
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+            if let Some(index) = group.iter().position(|item| item.id == root_id)
+                && index > 0
+            {
+                let root = group.remove(index);
+                group.insert(0, root);
+            }
+            let Some(root) = group.first() else {
+                continue;
+            };
+            let (resolved, outdated) = resolutions.get(&root_id).copied().unwrap_or((false, false));
+            let comments = group.iter().map(|item| item.comment.clone()).collect::<Vec<_>>();
+            threads.push(PullRequestThread {
+                id: root_id,
+                resolved,
+                outdated: outdated || group.iter().any(|item| item.outdated),
+                path: root.path.clone(),
+                line: root.line,
+                side: root.side.clone(),
+                diff_hunk: root.diff_hunk.clone(),
+                comments,
+            });
+        }
+        sort_pull_request_threads(&mut threads);
+        Ok(threads)
+    }
+
+    fn fetch_thread_resolutions(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> BTreeMap<String, (bool, bool)> {
+        let Some((owner, name)) = repository.path.split_once('/') else {
+            return BTreeMap::new();
+        };
+        let Ok(base) = parse_base(&source.base_url, "GitHub") else {
+            return BTreeMap::new();
+        };
+        let graphql_url = if matches!(
+            base.host_str(),
+            Some("api.github.com" | "github.com" | "www.github.com")
+        ) {
+            Url::parse("https://api.github.com/graphql")
+        } else {
+            Ok(http::api_base(&base, "/api/graphql"))
+        };
+        let Ok(url) = graphql_url else {
+            return BTreeMap::new();
+        };
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(header, value)| (*header, value.as_str()))
+            .collect::<Vec<_>>();
+        let payload = serde_json::json!({
+            "query": "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved isOutdated comments(first: 100) { nodes { databaseId } } } } } } }",
+            "variables": {"owner": owner, "name": name, "number": number},
+        });
+        let response =
+            match self
+                .http
+                .post_json_accepted(&url, &borrowed, &payload, actor, "GitHub review thread resolution", &[])
+            {
+                Ok(response) => response,
+                Err(error) => {
+                    log::warn!("source-stove: GitHub review thread resolution unavailable: {error}");
+                    return BTreeMap::new();
+                }
+            };
+        let Ok(value) = response.json::<Value>("GitHub review thread resolution") else {
+            return BTreeMap::new();
+        };
+        let mut resolutions = BTreeMap::new();
+        let Some(nodes) = value
+            .pointer("/data/repository/pullRequest/reviewThreads/nodes")
+            .and_then(Value::as_array)
+        else {
+            return resolutions;
+        };
+        for node in nodes {
+            let resolved = node.get("isResolved").and_then(Value::as_bool).unwrap_or(false);
+            let outdated = node.get("isOutdated").and_then(Value::as_bool).unwrap_or(false);
+            let Some(comments) = node.pointer("/comments/nodes").and_then(Value::as_array) else {
+                continue;
+            };
+            for comment in comments {
+                if let Some(id) = comment.get("databaseId").and_then(Value::as_u64) {
+                    resolutions.insert(id.to_string(), (resolved, outdated));
+                }
+            }
+        }
+        resolutions
+    }
+}
+
+struct ParsedGitHubReviewComment {
+    id: String,
+    in_reply_to: Option<String>,
+    path: String,
+    line: Option<u64>,
+    side: Option<String>,
+    diff_hunk: Option<String>,
+    outdated: bool,
+    comment: PullRequestComment,
+}
+
+fn root_comment_id(id: &str, parents: &HashMap<String, Option<String>>) -> String {
+    let mut current = id.to_owned();
+    for _ in 0..20 {
+        let Some(Some(parent)) = parents.get(&current) else {
+            break;
+        };
+        if parent == &current || !parents.contains_key(parent) {
+            break;
+        }
+        parent.clone_into(&mut current);
+    }
+    current
+}
+
+fn parse_github_comment(item: &Value, kind: &str, state: Option<String>) -> Option<PullRequestComment> {
+    let id = optional_id_string(item)?;
+    let body = string_field(item, "body").unwrap_or_default();
+    if body.trim().is_empty() {
+        return None;
+    }
+    Some(PullRequestComment {
+        id,
+        author: item
+            .get("user")
+            .and_then(|user| parse_person(user, &["login"], &["name", "login"])),
+        body,
+        created_at: string_field(item, "created_at").or_else(|| string_field(item, "submitted_at")),
+        updated_at: string_field(item, "updated_at"),
+        web_url: string_field(item, "html_url"),
+        kind: kind.to_owned(),
+        state,
+    })
 }
 
 impl Provider for GitHubProvider {
@@ -584,6 +875,8 @@ impl Provider for GitHubProvider {
         } else {
             string_field(&meta, "state").unwrap_or_else(|| "open".to_owned())
         };
+        let comments = self.fetch_pull_request_comments(&api, &borrowed, repository, number, actor)?;
+        let threads = self.fetch_pull_request_threads(source, &api, &borrowed, repository, number, actor)?;
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
@@ -616,6 +909,8 @@ impl Provider for GitHubProvider {
                 .and_then(|value| string_field(value, "sha"))
                 .unwrap_or_default(),
             files,
+            comments,
+            threads,
         })
     }
 
