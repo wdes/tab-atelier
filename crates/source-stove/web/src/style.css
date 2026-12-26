@@ -1,44 +1,542 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 
-:root {
-  --stove-bg: #f4f1ec;
-  --stove-ink: #2b2118;
-  --stove-accent: #b45309;
+/* Tomorrow Night Blue (dark) / Tomorrow (light) palettes, based on Zed's
+   Tomorrow theme family. */
+:root,
+[data-bs-theme='dark'] {
+  color-scheme: dark;
+  --stove-bg: #002451;
+  --stove-panel: #001c40;
+  --stove-elevated: #001733;
+  --stove-title: #001126;
+  --stove-border: #001c40;
+  --stove-border-strong: #001733;
+  --stove-ink: #ffffff;
+  --stove-muted: rgba(255, 255, 255, 0.63);
+  --stove-hint: #7285b7;
+  --stove-placeholder: #818da1;
+  --stove-accent: #80baff;
+  --stove-link-hover: #bbdaff;
+  --stove-text-accent: #ffc58f;
+  --stove-success: #d1f1a9;
+  --stove-success-ink: #d1f1a9;
+  --stove-danger: #ff7882;
+  --stove-danger-ink: #ff7882;
+  --stove-warning: #ffeead;
+  --stove-warning-ink: #ffeead;
+  --stove-info: #80baff;
+  --stove-info-ink: #80baff;
+  --stove-modified: #e2c08d;
+  --stove-add: #74c991;
+  --stove-del: #ff9da4;
+  --stove-on-accent: #001126;
+  --stove-on-bright: #001126;
+  --stove-warning-on: #001126;
+  --stove-active-line: #00346e;
+  --stove-hover: #ffffff2e;
+  --stove-selected: rgba(0, 69, 149, 0.62);
+  --stove-ghost-hover: #324764;
+  --stove-ghost-selected: #415570;
+  --stove-search: rgba(83, 55, 65, 0.94);
+  --stove-info-bg: rgba(128, 186, 255, 0.16);
+  --stove-success-bg: rgba(209, 241, 169, 0.13);
+  --stove-danger-bg: rgba(255, 120, 130, 0.14);
+  --stove-warning-bg: rgba(255, 238, 173, 0.13);
+  --stove-add-bg: rgba(116, 201, 145, 0.17);
+  --stove-del-bg: rgba(255, 120, 130, 0.24);
+  --stove-shadow: rgba(0, 15, 35, 0.36);
+  --stove-nav-bg: #001126;
+  --stove-nav-ink: #ffffff;
+  --stove-nav-muted: rgba(255, 255, 255, 0.63);
+  --stove-nav-active: #80baff;
+  --stove-nav-border: rgba(255, 255, 255, 0.28);
+  --stove-nav-hover: rgba(255, 255, 255, 0.12);
+  --stove-syntax-keyword: #ebbbff;
+  --stove-syntax-string: #d1f1a9;
+  --stove-syntax-comment: #7285b7;
+  --stove-syntax-function: #bbdaff;
+  --stove-syntax-constant: #ffc58f;
+  --stove-syntax-tag: #ff9da4;
+  --stove-syntax-plain: #ffffff;
+
+  --bs-body-bg: var(--stove-bg);
+  --bs-body-color: var(--stove-ink);
+  --bs-body-color-rgb: 255, 255, 255;
+  --bs-secondary-color: var(--stove-muted);
+  --bs-secondary-bg: var(--stove-panel);
+  --bs-secondary-bg-rgb: 0, 28, 64;
+  --bs-tertiary-bg: var(--stove-elevated);
+  --bs-tertiary-bg-rgb: 0, 23, 51;
+  --bs-emphasis-color: #ffffff;
+  --bs-border-color: var(--stove-border);
+  --bs-border-color-translucent: rgba(0, 28, 64, 0.8);
+  --bs-link-color: var(--stove-accent);
+  --bs-link-color-rgb: 128, 186, 255;
+  --bs-link-hover-color: var(--stove-link-hover);
+  --bs-link-hover-color-rgb: 187, 218, 255;
+  --bs-primary: var(--stove-accent);
+  --bs-primary-rgb: 128, 186, 255;
+  --bs-success: var(--stove-success-ink);
+  --bs-success-rgb: 209, 241, 169;
+  --bs-danger: var(--stove-danger-ink);
+  --bs-danger-rgb: 255, 120, 130;
+  --bs-warning: var(--stove-warning-ink);
+  --bs-warning-rgb: 255, 238, 173;
+  --bs-info: var(--stove-info-ink);
+  --bs-info-rgb: 128, 186, 255;
+  --bs-code-color: var(--stove-text-accent);
+  --bs-highlight-color: var(--stove-ink);
+  --bs-highlight-bg: var(--stove-search);
+  --bs-focus-ring-color: rgba(128, 186, 255, 0.35);
+  --bs-form-valid-color: var(--stove-success-ink);
+  --bs-form-valid-border-color: var(--stove-success);
+  --bs-form-invalid-color: var(--stove-danger-ink);
+  --bs-form-invalid-border-color: var(--stove-danger);
+}
+
+[data-bs-theme='light'] {
+  color-scheme: light;
+  --stove-bg: #ffffff;
+  --stove-panel: #f2f2f2;
+  --stove-elevated: #f2f2f2;
+  --stove-title: #f2f2f2;
+  --stove-border: #f2f2f2;
+  --stove-border-strong: #dedede;
+  --stove-ink: #60605f;
+  --stove-muted: rgba(0, 0, 0, 0.45);
+  --stove-hint: #63666e;
+  --stove-placeholder: rgba(0, 0, 0, 0.35);
+  --stove-accent: #5286bc;
+  --stove-link-hover: #3e6c9b;
+  --stove-text-accent: #5286bc;
+  --stove-success: #849b00;
+  --stove-success-ink: #5c6b00;
+  --stove-danger: #d43e36;
+  --stove-danger-ink: #b33028;
+  --stove-warning: #f0c674;
+  --stove-warning-ink: #8a6d00;
+  --stove-info: #5286bc;
+  --stove-info-ink: #3e6c9b;
+  --stove-modified: #5286bc;
+  --stove-add: #849b00;
+  --stove-del: #d43e36;
+  --stove-on-accent: #ffffff;
+  --stove-on-bright: #ffffff;
+  --stove-warning-on: #001126;
+  --stove-active-line: #f2f2f2;
+  --stove-hover: rgba(96, 96, 95, 0.12);
+  --stove-selected: rgba(222, 222, 222, 0.75);
+  --stove-ghost-hover: #e9e9e9;
+  --stove-ghost-selected: #dedede;
+  --stove-search: rgba(240, 198, 116, 0.56);
+  --stove-info-bg: rgba(82, 134, 188, 0.12);
+  --stove-success-bg: rgba(132, 155, 0, 0.12);
+  --stove-danger-bg: rgba(212, 62, 54, 0.11);
+  --stove-warning-bg: rgba(240, 198, 116, 0.25);
+  --stove-add-bg: rgba(132, 155, 0, 0.14);
+  --stove-del-bg: rgba(212, 62, 54, 0.13);
+  --stove-shadow: rgba(96, 96, 95, 0.16);
+  --stove-nav-bg: #f2f2f2;
+  --stove-nav-ink: #60605f;
+  --stove-nav-muted: rgba(0, 0, 0, 0.45);
+  --stove-nav-active: #5286bc;
+  --stove-nav-border: #dedede;
+  --stove-nav-hover: #dedede;
+  --stove-syntax-keyword: #9c71b7;
+  --stove-syntax-string: #849b00;
+  --stove-syntax-comment: #9fa19e;
+  --stove-syntax-function: #4ba9af;
+  --stove-syntax-constant: #f39929;
+  --stove-syntax-tag: #5286bc;
+  --stove-syntax-plain: #60605f;
+
+  --bs-body-bg: var(--stove-bg);
+  --bs-body-color: var(--stove-ink);
+  --bs-body-color-rgb: 96, 96, 95;
+  --bs-secondary-color: var(--stove-muted);
+  --bs-secondary-bg: var(--stove-panel);
+  --bs-secondary-bg-rgb: 242, 242, 242;
+  --bs-tertiary-bg: var(--stove-elevated);
+  --bs-tertiary-bg-rgb: 242, 242, 242;
+  --bs-emphasis-color: #60605f;
+  --bs-border-color: var(--stove-border-strong);
+  --bs-border-color-translucent: rgba(96, 96, 95, 0.16);
+  --bs-link-color: var(--stove-accent);
+  --bs-link-color-rgb: 82, 134, 188;
+  --bs-link-hover-color: var(--stove-link-hover);
+  --bs-link-hover-color-rgb: 62, 108, 155;
+  --bs-primary: var(--stove-accent);
+  --bs-primary-rgb: 82, 134, 188;
+  --bs-success: var(--stove-success-ink);
+  --bs-success-rgb: 92, 107, 0;
+  --bs-danger: var(--stove-danger-ink);
+  --bs-danger-rgb: 179, 48, 40;
+  --bs-warning: var(--stove-warning-ink);
+  --bs-warning-rgb: 138, 109, 0;
+  --bs-info: var(--stove-info-ink);
+  --bs-info-rgb: 62, 108, 155;
+  --bs-code-color: var(--stove-text-accent);
+  --bs-highlight-color: var(--stove-ink);
+  --bs-highlight-bg: var(--stove-search);
+  --bs-focus-ring-color: rgba(82, 134, 188, 0.3);
+  --bs-form-valid-color: var(--stove-success-ink);
+  --bs-form-valid-border-color: var(--stove-success);
+  --bs-form-invalid-color: var(--stove-danger-ink);
+  --bs-form-invalid-border-color: var(--stove-danger);
 }
 
 body {
-  background:
-    radial-gradient(circle at top left, rgba(180, 83, 9, 0.12), transparent 34rem),
-    var(--stove-bg);
+  background-color: var(--stove-bg);
   color: var(--stove-ink);
   min-height: 100vh;
+  scrollbar-color: var(--stove-ghost-selected) var(--stove-elevated);
+}
+
+::selection {
+  background: var(--stove-selected);
+  color: var(--stove-ink);
+}
+
+a {
+  color: var(--bs-link-color);
+}
+
+a:hover {
+  color: var(--bs-link-hover-color);
+}
+
+mark {
+  background: var(--stove-search);
+  color: var(--stove-ink);
+  padding: 0 0.1em;
+  border-radius: 0.15rem;
 }
 
 .navbar-stove {
-  background: #241a12;
+  background: var(--stove-nav-bg);
+  border-bottom: 1px solid var(--stove-nav-border);
 }
 
 .navbar-stove .navbar-brand,
 .navbar-stove .nav-link,
 .navbar-stove .navbar-text {
-  color: #f5ede2;
+  color: var(--stove-nav-ink);
+}
+
+.navbar-stove .navbar-text {
+  color: var(--stove-nav-muted);
+}
+
+.navbar-stove .nav-link:hover,
+.navbar-stove .nav-link:focus {
+  color: var(--stove-nav-active);
 }
 
 .navbar-stove .nav-link.active {
-  color: #fbbf24;
+  color: var(--stove-nav-active);
   font-weight: 600;
 }
 
 .navbar-stove .navbar-toggler {
-  border-color: rgba(245, 237, 226, 0.45);
+  border-color: var(--stove-nav-border);
 }
 
 .navbar-stove .navbar-toggler:focus {
-  box-shadow: 0 0 0 0.2rem rgba(251, 191, 36, 0.25);
+  box-shadow: 0 0 0 0.2rem var(--stove-nav-hover);
 }
 
 .navbar-stove .navbar-toggler-icon {
-  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3e%3cpath stroke='rgba%28245, 237, 226, 0.95%29' stroke-linecap='round' stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/%3e%3c/svg%3e");
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3e%3cpath stroke='rgba%28255, 255, 255, 0.9%29' stroke-linecap='round' stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/%3e%3c/svg%3e");
+}
+
+[data-bs-theme='light'] .navbar-stove .navbar-toggler-icon {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3e%3cpath stroke='rgba%2896, 96, 95, 0.9%29' stroke-linecap='round' stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/%3e%3c/svg%3e");
+}
+
+.navbar-stove .btn-outline-light {
+  --bs-btn-color: var(--stove-nav-ink);
+  --bs-btn-border-color: var(--stove-nav-border);
+  --bs-btn-hover-color: var(--stove-nav-ink);
+  --bs-btn-hover-bg: var(--stove-nav-hover);
+  --bs-btn-hover-border-color: var(--stove-nav-active);
+  --bs-btn-active-color: var(--stove-nav-ink);
+  --bs-btn-active-bg: var(--stove-nav-hover);
+  --bs-btn-active-border-color: var(--stove-nav-active);
+}
+
+.card,
+.modal-content,
+.dropdown-menu {
+  --bs-card-bg: var(--stove-panel);
+  --bs-card-border-color: var(--stove-border);
+  --bs-card-cap-bg: transparent;
+  --bs-card-cap-color: var(--stove-ink);
+  background-color: var(--stove-panel);
+  color: var(--stove-ink);
+  border-color: var(--stove-border);
+}
+
+.card-header,
+.card-footer {
+  border-color: var(--stove-border);
+}
+
+.form-control,
+.form-select {
+  background-color: var(--stove-elevated);
+  color: var(--stove-ink);
+  border-color: var(--stove-border-strong);
+}
+
+.form-control::placeholder {
+  color: var(--stove-placeholder);
+}
+
+.form-control:focus,
+.form-select:focus,
+.form-control:disabled,
+.form-select:disabled {
+  background-color: var(--stove-elevated);
+  color: var(--stove-ink);
+  border-color: var(--stove-accent);
+  box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
+}
+
+.form-control:disabled,
+.form-select:disabled,
+.form-control[readonly] {
+  opacity: 0.65;
+}
+
+.form-check-input {
+  background-color: var(--stove-elevated);
+  border-color: var(--stove-border-strong);
+}
+
+.form-check-input:checked {
+  background-color: var(--stove-accent);
+  border-color: var(--stove-accent);
+}
+
+.form-check-input:focus {
+  border-color: var(--stove-accent);
+  box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
+}
+
+.form-text {
+  color: var(--stove-muted);
+}
+
+table.table {
+  --bs-table-color: var(--stove-ink);
+  --bs-table-bg: transparent;
+  --bs-table-border-color: var(--stove-border);
+  --bs-table-striped-bg: var(--stove-elevated);
+  --bs-table-striped-color: var(--stove-ink);
+  --bs-table-hover-bg: var(--stove-ghost-hover);
+  --bs-table-hover-color: var(--stove-ink);
+  color: var(--stove-ink);
+}
+
+.list-group {
+  --bs-list-group-color: var(--stove-ink);
+  --bs-list-group-bg: var(--stove-panel);
+  --bs-list-group-border-color: var(--stove-border);
+  --bs-list-group-action-color: var(--stove-ink);
+  --bs-list-group-action-hover-bg: var(--stove-ghost-hover);
+  --bs-list-group-action-hover-color: var(--stove-ink);
+  --bs-list-group-action-active-bg: var(--stove-selected);
+  --bs-list-group-action-active-color: var(--stove-ink);
+  --bs-list-group-active-bg: var(--stove-selected);
+  --bs-list-group-active-color: var(--stove-ink);
+  --bs-list-group-active-border-color: var(--stove-accent);
+}
+
+.list-group-item {
+  border-color: var(--stove-border);
+}
+
+.alert-success {
+  --bs-alert-color: var(--stove-success-ink);
+  --bs-alert-bg: var(--stove-success-bg);
+  --bs-alert-border-color: var(--stove-success);
+  --bs-alert-link-color: var(--stove-success-ink);
+}
+
+.alert-danger {
+  --bs-alert-color: var(--stove-danger-ink);
+  --bs-alert-bg: var(--stove-danger-bg);
+  --bs-alert-border-color: var(--stove-danger);
+  --bs-alert-link-color: var(--stove-danger-ink);
+}
+
+.alert-warning {
+  --bs-alert-color: var(--stove-warning-ink);
+  --bs-alert-bg: var(--stove-warning-bg);
+  --bs-alert-border-color: var(--stove-warning);
+  --bs-alert-link-color: var(--stove-warning-ink);
+}
+
+.alert-info {
+  --bs-alert-color: var(--stove-info-ink);
+  --bs-alert-bg: var(--stove-info-bg);
+  --bs-alert-border-color: var(--stove-info);
+  --bs-alert-link-color: var(--stove-info-ink);
+}
+
+.btn-primary {
+  --bs-btn-color: var(--stove-on-accent);
+  --bs-btn-bg: var(--stove-accent);
+  --bs-btn-border-color: var(--stove-accent);
+  --bs-btn-hover-color: var(--stove-on-accent);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--stove-accent) 84%, var(--stove-bg));
+  --bs-btn-hover-border-color: var(--stove-accent);
+  --bs-btn-active-color: var(--stove-on-accent);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-accent) 72%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-accent);
+  --bs-btn-disabled-color: var(--stove-on-accent);
+  --bs-btn-disabled-bg: var(--stove-accent);
+  --bs-btn-disabled-border-color: var(--stove-accent);
+}
+
+.btn-success {
+  --bs-btn-color: var(--stove-on-bright);
+  --bs-btn-bg: var(--stove-success);
+  --bs-btn-border-color: var(--stove-success);
+  --bs-btn-hover-color: var(--stove-on-bright);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--stove-success) 85%, var(--stove-bg));
+  --bs-btn-hover-border-color: var(--stove-success);
+  --bs-btn-active-color: var(--stove-on-bright);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-success) 72%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-success);
+  --bs-btn-disabled-color: var(--stove-on-bright);
+  --bs-btn-disabled-bg: var(--stove-success);
+  --bs-btn-disabled-border-color: var(--stove-success);
+}
+
+.btn-warning {
+  --bs-btn-color: var(--stove-warning-on);
+  --bs-btn-bg: var(--stove-warning);
+  --bs-btn-border-color: var(--stove-warning);
+  --bs-btn-hover-color: var(--stove-warning-on);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--stove-warning) 85%, var(--stove-bg));
+  --bs-btn-hover-border-color: var(--stove-warning);
+  --bs-btn-active-color: var(--stove-warning-on);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-warning) 72%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-warning);
+  --bs-btn-disabled-color: var(--stove-warning-on);
+  --bs-btn-disabled-bg: var(--stove-warning);
+  --bs-btn-disabled-border-color: var(--stove-warning);
+}
+
+.btn-danger {
+  --bs-btn-color: var(--stove-on-bright);
+  --bs-btn-bg: var(--stove-danger);
+  --bs-btn-border-color: var(--stove-danger);
+  --bs-btn-hover-color: var(--stove-on-bright);
+  --bs-btn-hover-bg: color-mix(in srgb, var(--stove-danger) 85%, var(--stove-bg));
+  --bs-btn-hover-border-color: var(--stove-danger);
+  --bs-btn-active-color: var(--stove-on-bright);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-danger) 72%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-danger);
+  --bs-btn-disabled-color: var(--stove-on-bright);
+  --bs-btn-disabled-bg: var(--stove-danger);
+  --bs-btn-disabled-border-color: var(--stove-danger);
+}
+
+.btn-outline-secondary,
+.btn-outline-dark {
+  --bs-btn-color: var(--stove-ink);
+  --bs-btn-border-color: var(--stove-border-strong);
+  --bs-btn-hover-color: var(--stove-ink);
+  --bs-btn-hover-bg: var(--stove-ghost-hover);
+  --bs-btn-hover-border-color: var(--stove-accent);
+  --bs-btn-active-color: var(--stove-ink);
+  --bs-btn-active-bg: var(--stove-ghost-selected);
+  --bs-btn-active-border-color: var(--stove-accent);
+  --bs-btn-disabled-color: var(--stove-muted);
+  --bs-btn-disabled-border-color: var(--stove-border-strong);
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--stove-accent);
+  --bs-btn-border-color: var(--stove-accent);
+  --bs-btn-hover-color: var(--stove-on-accent);
+  --bs-btn-hover-bg: var(--stove-accent);
+  --bs-btn-hover-border-color: var(--stove-accent);
+  --bs-btn-active-color: var(--stove-on-accent);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-accent) 82%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-accent);
+  --bs-btn-disabled-color: var(--stove-accent);
+  --bs-btn-disabled-border-color: var(--stove-accent);
+}
+
+.btn-outline-success {
+  --bs-btn-color: var(--stove-success-ink);
+  --bs-btn-border-color: var(--stove-success);
+  --bs-btn-hover-color: var(--stove-on-bright);
+  --bs-btn-hover-bg: var(--stove-success);
+  --bs-btn-hover-border-color: var(--stove-success);
+  --bs-btn-active-color: var(--stove-on-bright);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-success) 82%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-success);
+  --bs-btn-disabled-color: var(--stove-success-ink);
+  --bs-btn-disabled-border-color: var(--stove-success);
+}
+
+.btn-outline-danger {
+  --bs-btn-color: var(--stove-danger-ink);
+  --bs-btn-border-color: var(--stove-danger);
+  --bs-btn-hover-color: var(--stove-on-bright);
+  --bs-btn-hover-bg: var(--stove-danger);
+  --bs-btn-hover-border-color: var(--stove-danger);
+  --bs-btn-active-color: var(--stove-on-bright);
+  --bs-btn-active-bg: color-mix(in srgb, var(--stove-danger) 82%, var(--stove-bg));
+  --bs-btn-active-border-color: var(--stove-danger);
+  --bs-btn-disabled-color: var(--stove-danger-ink);
+  --bs-btn-disabled-border-color: var(--stove-danger);
+}
+
+.btn-link {
+  --bs-btn-color: var(--stove-accent);
+  --bs-btn-hover-color: var(--stove-link-hover);
+}
+
+.text-bg-success {
+  background-color: var(--stove-success) !important;
+  color: var(--stove-on-bright) !important;
+}
+
+.text-bg-danger {
+  background-color: var(--stove-danger) !important;
+  color: var(--stove-on-bright) !important;
+}
+
+.text-bg-warning {
+  background-color: var(--stove-warning) !important;
+  color: var(--stove-warning-on) !important;
+}
+
+.text-bg-info {
+  background-color: var(--stove-info) !important;
+  color: var(--stove-on-bright) !important;
+}
+
+.text-bg-secondary {
+  background-color: var(--stove-ghost-selected) !important;
+  color: var(--stove-ink) !important;
+}
+
+.text-bg-dark {
+  background-color: var(--stove-elevated) !important;
+  color: var(--stove-ink) !important;
+  border: 1px solid var(--stove-border-strong) !important;
+}
+
+.text-bg-light {
+  background-color: var(--stove-active-line) !important;
+  color: var(--stove-ink) !important;
+  border: 1px solid var(--stove-border-strong) !important;
 }
 
 .avatar-bubble {
@@ -61,26 +559,26 @@ body {
 }
 
 .avatar-bubble.avatar-approval {
-  border: 2px solid #198754;
-  background: #e8f5ed;
-  color: #146c43;
+  border: 2px solid var(--stove-success);
+  background: color-mix(in srgb, var(--stove-success) 18%, transparent);
+  color: var(--stove-success-ink);
 }
 
 .avatar-bubble.avatar-assignee {
-  border: 2px solid #fd7e14;
-  background: #fff4e5;
-  color: #9a4a00;
+  border: 2px solid var(--stove-warning);
+  background: color-mix(in srgb, var(--stove-warning) 18%, transparent);
+  color: var(--stove-warning-ink);
 }
 
 .repo-card {
-  border: 0;
-  box-shadow: 0 0.25rem 1rem rgba(43, 33, 24, 0.08);
+  border: 1px solid var(--stove-border);
+  box-shadow: 0 0.25rem 1rem var(--stove-shadow);
   transition: transform 120ms ease, box-shadow 120ms ease;
 }
 
 .repo-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 0.5rem 1.4rem rgba(43, 33, 24, 0.14);
+  box-shadow: 0 0.5rem 1.4rem var(--stove-shadow);
 }
 
 .repo-path {
@@ -89,9 +587,9 @@ body {
 }
 
 .stat-pill {
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-  color: #9a3412;
+  background: var(--stove-info-bg);
+  border: 1px solid var(--stove-info);
+  color: var(--stove-info-ink);
 }
 
 .page-narrow {
@@ -107,7 +605,7 @@ body {
   height: 2rem;
   border-radius: 0.5rem;
   background: var(--stove-accent);
-  color: #fff;
+  color: var(--stove-on-accent);
   font-weight: 700;
 }
 
@@ -123,7 +621,7 @@ body {
 
 .action-choice.selected {
   border-color: var(--stove-accent);
-  box-shadow: 0 0 0 0.2rem rgba(180, 83, 9, 0.2);
+  box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
 }
 
 .workflow-output {
@@ -131,10 +629,90 @@ body {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
+  background-color: var(--stove-elevated) !important;
+  color: var(--stove-ink) !important;
+  border: 1px solid var(--stove-border-strong);
 }
 
 .workflow-diff {
   max-height: 40rem;
   overflow: auto;
+  border: 1px solid var(--stove-border-strong);
   border-radius: 0.5rem;
+  background: var(--stove-bg);
+}
+
+/* Diff viewer palette overrides */
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-style-root {
+  --diff-border--: var(--stove-border-strong);
+  --diff-add-content--: var(--stove-add-bg);
+  --diff-del-content--: var(--stove-del-bg);
+  --diff-add-lineNumber--: color-mix(in srgb, var(--stove-add) 28%, var(--stove-bg));
+  --diff-del-lineNumber--: color-mix(in srgb, var(--stove-del) 28%, var(--stove-bg));
+  --diff-plain-content--: var(--stove-bg);
+  --diff-expand-content--: var(--stove-elevated);
+  --diff-plain-lineNumber--: var(--stove-elevated);
+  --diff-expand-lineNumber--: var(--stove-elevated);
+  --diff-plain-lineNumber-color--: var(--stove-hint);
+  --diff-expand-lineNumber-color--: var(--stove-hint);
+  --diff-hunk-content--: var(--stove-active-line);
+  --diff-hunk-lineNumber--: var(--stove-active-line);
+  --diff-hunk-lineNumber-hover--: var(--stove-accent);
+  --diff-add-content-highlight--: color-mix(in srgb, var(--stove-add) 34%, var(--stove-bg));
+  --diff-del-content-highlight--: color-mix(in srgb, var(--stove-del) 34%, var(--stove-bg));
+  --diff-add-widget--: var(--stove-accent);
+  --diff-add-widget-color--: var(--stove-on-accent);
+  --diff-empty-content--: var(--stove-elevated);
+  --diff-hunk-content-color--: var(--stove-hint);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) [data-state='diff'] {
+  color: var(--stove-ink);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw .hljs {
+  background: transparent;
+  color: var(--stove-syntax-plain);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-keyword, .hljs-doctag, .hljs-meta .hljs-keyword, .hljs-template-tag, .hljs-template-variable, .hljs-type, .hljs-variable.language_) {
+  color: var(--stove-syntax-keyword);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_) {
+  color: var(--stove-syntax-function);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number, .hljs-operator, .hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id) {
+  color: var(--stove-syntax-constant);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-regexp, .hljs-string, .hljs-meta .hljs-string) {
+  color: var(--stove-syntax-string);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-built_in, .hljs-symbol) {
+  color: var(--stove-syntax-constant);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-comment, .hljs-code, .hljs-formula) {
+  color: var(--stove-syntax-comment);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo) {
+  color: var(--stove-syntax-tag);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw :is(.hljs-subst, .hljs-char\.escape, .hljs-link, .hljs-params, .hljs-property, .hljs-punctuation, .hljs-section, .hljs-tag) {
+  color: var(--stove-syntax-plain);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw .hljs-addition {
+  color: var(--stove-success-ink);
+  background-color: var(--stove-add-bg);
+}
+
+:is(.diff-tailwindcss-wrapper[data-theme='dark'], .diff-tailwindcss-wrapper[data-theme='light']) .diff-line-syntax-raw .hljs-deletion {
+  color: var(--stove-danger-ink);
+  background-color: var(--stove-del-bg);
 }

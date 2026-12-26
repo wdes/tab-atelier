@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, errorMessage } from './api'
+import AppFooter from './components/AppFooter.vue'
 import MdIcon from './components/MdIcon.vue'
 import { loadIcons } from './icons'
 import { setTimeZone } from './datetime'
@@ -84,83 +85,91 @@ async function signOut(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="!checked" class="container py-5 text-center text-muted">Loading...</div>
+  <div class="app-shell d-flex flex-column min-vh-100">
+    <div v-if="!checked" class="container py-5 text-center text-muted flex-grow-1">Loading...</div>
 
-  <LoginView v-else-if="!username" @signed-in="signedIn" />
+    <template v-else-if="!username">
+      <div class="flex-grow-1">
+        <LoginView @signed-in="signedIn" />
+      </div>
+    </template>
 
-  <template v-else>
-    <nav class="navbar navbar-expand-lg navbar-stove">
-      <div class="container">
-        <a class="navbar-brand d-flex align-items-center gap-2" href="/" @click.prevent="navigate('/')">
-          <span class="brand-mark"><MdIcon name="workflows" :size="16" /></span>
-          Source Stove
-        </a>
-        <button
-          class="navbar-toggler"
-          type="button"
-          data-bs-toggle="collapse"
-          data-bs-target="#stove-nav"
-          aria-controls="stove-nav"
-          aria-expanded="false"
-          aria-label="Toggle navigation"
-        >
-          <span class="navbar-toggler-icon"></span>
-        </button>
-        <div id="stove-nav" class="collapse navbar-collapse">
-          <ul class="navbar-nav me-auto mb-2 mb-lg-0">
-            <li v-for="link in links" :key="link.path" class="nav-item">
-              <a
-                class="nav-link"
-                :class="{
-                  active:
-                    link.path === '/projects'
-                      ? currentPath === '/projects' || projectRoute !== null
-                      : currentPath === link.path,
-                }"
-                :href="link.path"
-                @click.prevent="navigate(link.path)"
-              >
-                <MdIcon :name="link.icon" :size="16" class="me-1" />{{ link.label }}
-              </a>
-            </li>
-          </ul>
-          <div class="d-flex align-items-center gap-2">
-            <span class="navbar-text small">{{ username }}</span>
-            <button class="btn btn-sm btn-outline-light" @click="signOut">Sign out</button>
+    <template v-else>
+      <nav class="navbar navbar-expand-lg navbar-stove">
+        <div class="container">
+          <a class="navbar-brand d-flex align-items-center gap-2" href="/" @click.prevent="navigate('/')">
+            <span class="brand-mark"><MdIcon name="workflows" :size="16" /></span>
+            Source Stove
+          </a>
+          <button
+            class="navbar-toggler"
+            type="button"
+            data-bs-toggle="collapse"
+            data-bs-target="#stove-nav"
+            aria-controls="stove-nav"
+            aria-expanded="false"
+            aria-label="Toggle navigation"
+          >
+            <span class="navbar-toggler-icon"></span>
+          </button>
+          <div id="stove-nav" class="collapse navbar-collapse">
+            <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+              <li v-for="link in links" :key="link.path" class="nav-item">
+                <a
+                  class="nav-link"
+                  :class="{
+                    active:
+                      link.path === '/projects'
+                        ? currentPath === '/projects' || projectRoute !== null
+                        : currentPath === link.path,
+                  }"
+                  :href="link.path"
+                  @click.prevent="navigate(link.path)"
+                >
+                  <MdIcon :name="link.icon" :size="16" class="me-1" />{{ link.label }}
+                </a>
+              </li>
+            </ul>
+            <div class="d-flex align-items-center gap-2">
+              <span class="navbar-text small">{{ username }}</span>
+              <button class="btn btn-sm btn-outline-light" @click="signOut">Sign out</button>
+            </div>
           </div>
         </div>
-      </div>
-    </nav>
+      </nav>
 
-    <main class="container py-4">
-      <div v-if="authError" class="alert alert-warning">{{ authError }}</div>
-      <HomeView v-if="currentPath === '/'" />
-      <RepositoriesView v-else-if="currentPath === '/repositories'" />
-      <ProjectsView v-else-if="currentPath === '/projects'" />
-      <ProjectDetailView
-        v-else-if="projectRoute"
-        :key="projectRoute"
-        :project-id="projectRoute"
-      />
-      <WorkflowsView v-else-if="currentPath === '/workflows'" />
-      <ApprovalView v-else-if="currentPath === '/approvals'" />
-      <DismissedView v-else-if="currentPath === '/dismissed'" />
-      <SourcesView v-else-if="currentPath === '/sources'" />
-      <EmailView v-else-if="currentPath === '/email'" />
-      <SettingsView v-else-if="currentPath === '/settings'" />
-      <AuditView v-else-if="currentPath === '/audit'" />
-      <PullRequestDetailView
-        v-else-if="pullRequestRoute"
-        :key="`${pullRequestRoute.id}:${pullRequestRoute.number}`"
-        :repository-id="pullRequestRoute.id"
-        :number="pullRequestRoute.number"
-      />
-      <RepositoryItemsView
-        v-else-if="itemRoute"
-        :key="`${itemRoute.kind}:${itemRoute.id}`"
-        :repository-id="itemRoute.id"
-        :kind="itemRoute.kind"
-      />
-    </main>
-  </template>
+      <main class="container py-4 flex-grow-1">
+        <div v-if="authError" class="alert alert-warning">{{ authError }}</div>
+        <HomeView v-if="currentPath === '/'" />
+        <RepositoriesView v-else-if="currentPath === '/repositories'" />
+        <ProjectsView v-else-if="currentPath === '/projects'" />
+        <ProjectDetailView
+          v-else-if="projectRoute"
+          :key="projectRoute"
+          :project-id="projectRoute"
+        />
+        <WorkflowsView v-else-if="currentPath === '/workflows'" />
+        <ApprovalView v-else-if="currentPath === '/approvals'" />
+        <DismissedView v-else-if="currentPath === '/dismissed'" />
+        <SourcesView v-else-if="currentPath === '/sources'" />
+        <EmailView v-else-if="currentPath === '/email'" />
+        <SettingsView v-else-if="currentPath === '/settings'" />
+        <AuditView v-else-if="currentPath === '/audit'" />
+        <PullRequestDetailView
+          v-else-if="pullRequestRoute"
+          :key="`${pullRequestRoute.id}:${pullRequestRoute.number}`"
+          :repository-id="pullRequestRoute.id"
+          :number="pullRequestRoute.number"
+        />
+        <RepositoryItemsView
+          v-else-if="itemRoute"
+          :key="`${itemRoute.kind}:${itemRoute.id}`"
+          :repository-id="itemRoute.id"
+          :kind="itemRoute.kind"
+        />
+      </main>
+    </template>
+
+    <AppFooter />
+  </div>
 </template>

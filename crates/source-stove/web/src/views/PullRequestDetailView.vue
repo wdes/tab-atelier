@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, defineAsyncComponent } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, defineAsyncComponent } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
 const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
@@ -15,33 +15,103 @@ const props = defineProps<{
   number: number
 }>()
 
+const LARGE_DIFF_LINE_THRESHOLD = 500
+
 const loading = ref(true)
 const error = ref('')
 const detail = ref<PullRequestDetailView | null>(null)
 const expanded = ref<Record<string, boolean>>({})
 const busy = ref<Record<string, boolean>>({})
+const filesContainer = ref<HTMLElement | null>(null)
+let largeDiffObserver: IntersectionObserver | null = null
 
 const reviewedCount = computed(
   () => detail.value?.files.filter((file) => file.reviewed).length ?? 0,
 )
 
+function isLargeDiff(file: PullRequestFileView): boolean {
+  return file.additions + file.deletions > LARGE_DIFF_LINE_THRESHOLD
+}
+
+function disconnectLargeDiffObserver(): void {
+  if (largeDiffObserver !== null) {
+    largeDiffObserver.disconnect()
+    largeDiffObserver = null
+  }
+}
+
+async function observeLargeDiffs(): Promise<void> {
+  disconnectLargeDiffObserver()
+  await nextTick()
+  const container = filesContainer.value
+  if (!container) {
+    return
+  }
+  const cards = Array.from(container.querySelectorAll<HTMLElement>('[data-large-diff="true"]'))
+  if (cards.length === 0) {
+    return
+  }
+  if (typeof IntersectionObserver === 'undefined') {
+    const next = { ...expanded.value }
+    for (const card of cards) {
+      const path = card.dataset.filePath
+      if (path) {
+        next[path] = true
+      }
+    }
+    expanded.value = next
+    return
+  }
+  largeDiffObserver = new IntersectionObserver(
+    (entries) => {
+      const next = { ...expanded.value }
+      let changed = false
+      for (const entry of entries) {
+        if (!entry.isIntersecting) {
+          continue
+        }
+        const target = entry.target as HTMLElement
+        const path = target.dataset.filePath
+        if (path && next[path] !== true) {
+          next[path] = true
+          changed = true
+        }
+        largeDiffObserver?.unobserve(entry.target)
+      }
+      if (changed) {
+        expanded.value = next
+      }
+    },
+    { root: null, rootMargin: '400px 0px', threshold: 0 },
+  )
+  for (const card of cards) {
+    largeDiffObserver.observe(card)
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
+  disconnectLargeDiffObserver()
   try {
     const result = await api.repositoryPullRequest(props.repositoryId, props.number)
     detail.value = result
-    const first = result.files[0]
-    expanded.value = first ? { [first.path]: true } : {}
+    const nextExpanded: Record<string, boolean> = {}
+    for (const file of result.files) {
+      nextExpanded[file.path] = !isLargeDiff(file)
+    }
+    expanded.value = nextExpanded
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     loading.value = false
   }
+  await observeLargeDiffs()
 }
 
 watch(() => [props.repositoryId, props.number], load)
 onMounted(load)
+onBeforeUnmount(disconnectLargeDiffObserver)
 
 function toggleExpanded(file: PullRequestFileView): void {
   expanded.value = { ...expanded.value, [file.path]: !expanded.value[file.path] }
@@ -145,11 +215,18 @@ function fileTitle(file: PullRequestFileView): string {
         </span>
       </div>
 
-      <div v-if="detail.files.length === 0" class="card repo-card">
-        <div class="card-body text-center text-muted py-5">No changed files.</div>
-      </div>
+      <div ref="filesContainer">
+        <div v-if="detail.files.length === 0" class="card repo-card">
+          <div class="card-body text-center text-muted py-5">No changed files.</div>
+        </div>
 
-      <article v-for="file in detail.files" :key="file.path" class="card repo-card mb-2">
+        <article
+          v-for="file in detail.files"
+          :key="file.path"
+          class="card repo-card mb-2"
+          :data-large-diff="isLargeDiff(file) ? 'true' : undefined"
+          :data-file-path="file.path"
+        >
         <div class="card-header bg-transparent d-flex flex-wrap align-items-center gap-2">
           <input
             class="form-check-input m-0"
@@ -176,16 +253,17 @@ function fileTitle(file: PullRequestFileView): string {
             Changed since approval
           </span>
         </div>
-        <div v-if="expanded[file.path]" class="card-body">
-          <div v-if="file.changed_since_review" class="alert alert-warning small py-2">
-            This file changed since it was approved; tick the box again to approve the new diff.
+          <div v-if="expanded[file.path]" class="card-body">
+            <div v-if="file.changed_since_review" class="alert alert-warning small py-2">
+              This file changed since it was approved; tick the box again to approve the new diff.
+            </div>
+            <p v-if="file.binary" class="text-muted small mb-0">
+              No text diff was provided for this file (binary, rename-only or too large).
+            </p>
+            <DiffBlock v-else :diff="file.diff" :path="file.path" />
           </div>
-          <p v-if="file.binary" class="text-muted small mb-0">
-            No text diff was provided for this file (binary, rename-only or too large).
-          </p>
-          <DiffBlock v-else :diff="file.diff" :path="file.path" />
-        </div>
-      </article>
+        </article>
+      </div>
     </template>
   </div>
 </template>

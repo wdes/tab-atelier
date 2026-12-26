@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { DiffModeEnum, DiffView } from '@git-diff-view/vue'
+import { resolvedTheme } from '../theme'
 
 const props = defineProps<{ diff: string; path?: string }>()
 
@@ -83,7 +84,7 @@ const prepared = computed(() => {
       v-if="prepared"
       :data="prepared"
       :diff-view-mode="DiffModeEnum.Unified"
-      diff-view-theme="dark"
+      :diff-view-theme="resolvedTheme"
       :diff-view-highlight="props.diff.length <= 120000"
       diff-view-wrap
     />
