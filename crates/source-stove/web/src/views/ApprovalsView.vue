@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, defineAsyncComponent } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
 import { navigate } from '../router'
-const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
+import DiffBlock from '../components/asyncDiffBlock'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import type { WorkflowApprovalView } from '../types'

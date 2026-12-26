@@ -1107,7 +1107,7 @@ table.table {
   text-decoration: none;
 }
 
-.label-save-success {
+.save-success {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;

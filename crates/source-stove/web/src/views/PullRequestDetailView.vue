@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, defineAsyncComponent } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
-const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
+import AsyncDiffBlock from '../components/asyncDiffBlock'
+const DiffBlock = AsyncDiffBlock
 import BackButton from '../components/BackButton.vue'
 import FormError from '../components/FormError.vue'
 import LabelEditor from '../components/LabelEditor.vue'
@@ -32,7 +33,7 @@ const reviewComment = ref('')
 const reviewModalOpen = ref(false)
 const reviewModalError = ref('')
 const reviewBusy = ref('')
-const reviewNotice = ref('')
+const reviewSaved = ref(false)
 const assignSelf = ref(false)
 const labelEditorOpen = ref(false)
 const labelSaveError = ref('')
@@ -326,6 +327,7 @@ async function observeLargeDiffs(): Promise<void> {
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
+  reviewSaved.value = false
   imageViewModes.value = {}
   imageErrors.value = {}
   imageAttempts.value = {}
@@ -536,6 +538,7 @@ async function openReviewModal(action: 'approve' | 'comment' | 'reject'): Promis
   reviewAction.value = reviewRestrictedToComments.value && action !== 'comment' ? 'comment' : action
   reviewComment.value = ''
   reviewModalError.value = ''
+  reviewSaved.value = false
   assignSelf.value = false
   reviewModalOpen.value = true
   await nextTick()
@@ -567,7 +570,7 @@ async function submitReviewAction(): Promise<void> {
   const action = reviewAction.value
   const comment = reviewComment.value.trim()
   reviewModalError.value = ''
-  reviewNotice.value = ''
+  reviewSaved.value = false
   if (reviewRestrictedToComments.value && action !== 'comment') {
     reviewModalError.value = reviewRestrictedReason.value
     return
@@ -587,13 +590,8 @@ async function submitReviewAction(): Promise<void> {
     )
     reviewModalOpen.value = false
     reviewComment.value = ''
-    reviewNotice.value =
-      action === 'approve'
-        ? 'Review approved.'
-        : action === 'comment'
-          ? 'Comment submitted.'
-          : 'Review rejected.'
     await refreshDetailFromProvider()
+    reviewSaved.value = true
   } catch (caught) {
     const message = errorMessage(caught instanceof Error ? caught : String(caught))
     if (reviewModalOpen.value) {
@@ -700,7 +698,7 @@ function labelStyle(label: LabelItem): Record<string, string> {
             >
               {{ detail.labels.length > 0 ? 'Edit labels' : 'Add labels' }}
             </button>
-            <SavedIndicator v-if="labelSaveSuccess" />
+            <SavedIndicator v-if="labelSaveSuccess" title="Labels saved" />
             <LabelEditor
               v-if="labelEditorOpen"
               :labels="detail.labels"
@@ -736,6 +734,7 @@ function labelStyle(label: LabelItem): Record<string, string> {
         </div>
       </div>
       <div v-if="detail" class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+        <SavedIndicator v-if="reviewSaved" title="Review saved" />
         <a
           class="btn btn-outline-dark"
           :href="detail.web_url"
@@ -755,7 +754,6 @@ function labelStyle(label: LabelItem): Record<string, string> {
     </div>
 
     <FormError :message="error" />
-    <div v-if="reviewNotice" class="alert alert-success py-2 small">{{ reviewNotice }}</div>
     <div v-if="loading" class="text-center py-5 text-muted">Loading pull request...</div>
 
     <template v-else-if="detail">
@@ -975,7 +973,7 @@ function labelStyle(label: LabelItem): Record<string, string> {
                 </div>
               </template>
             </div>
-            <template v-else-if="file.binary">
+            <template v-else-if="file.binary || file.diff.trim() === ''">
               <p class="text-muted small mb-0">
                 No text diff was provided for this file (binary, rename-only or too large).
               </p>
