@@ -71,6 +71,12 @@ pub struct Repository {
     pub default_branch: Option<String>,
     #[serde(default)]
     pub archived: bool,
+    /// False when the provider reported the issue tracker disabled.
+    #[serde(default)]
+    pub has_issues: Option<bool>,
+    /// False when the provider reported pull requests disabled.
+    #[serde(default)]
+    pub has_pull_requests: Option<bool>,
     /// False when the latest sync no longer returned this repository.
     #[serde(default = "default_true")]
     pub available: bool,
@@ -591,6 +597,8 @@ pub struct RepositoryView {
     pub web_url: String,
     pub default_branch: Option<String>,
     pub archived: bool,
+    pub has_issues: Option<bool>,
+    pub has_pull_requests: Option<bool>,
     pub setup: bool,
     pub dismissed: bool,
     pub project_id: Option<String>,
@@ -614,6 +622,8 @@ impl RepositoryView {
             web_url: repository.web_url.clone(),
             default_branch: repository.default_branch.clone(),
             archived: repository.archived,
+            has_issues: repository.has_issues,
+            has_pull_requests: repository.has_pull_requests,
             setup: repository.setup,
             dismissed: repository.dismissed,
             project_id: repository.project_id.clone(),

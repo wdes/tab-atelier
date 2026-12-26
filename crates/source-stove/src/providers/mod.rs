@@ -141,6 +141,8 @@ pub struct RemoteRepository {
     pub web_url: String,
     pub default_branch: Option<String>,
     pub archived: bool,
+    pub has_issues: Option<bool>,
+    pub has_pull_requests: Option<bool>,
 }
 
 /// Issue and open pull/merge request totals for one repository.

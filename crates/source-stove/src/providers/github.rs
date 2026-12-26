@@ -486,6 +486,8 @@ fn parse_github_repo(item: &Value, source: &Source) -> Result<RemoteRepository, 
         web_url,
         default_branch: optional_str(item, "default_branch"),
         archived: item.get("archived").and_then(Value::as_bool).unwrap_or(false),
+        has_issues: None,
+        has_pull_requests: None,
     })
 }
 

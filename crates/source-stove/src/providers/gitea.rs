@@ -124,7 +124,7 @@ impl GiteaProvider {
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
-        let Some(response) = self.http.get_optional(&url, &borrowed, actor, context, &[404])? else {
+        let Some(response) = self.http.get_optional(&url, &borrowed, actor, context, &[403, 404])? else {
             return Ok(None);
         };
         Ok(response
@@ -164,7 +164,12 @@ impl GiteaProvider {
                 ));
             }
         };
-        let open_prs = value.get("open_pr_counter").and_then(Value::as_u64).unwrap_or(0);
+        let has_pulls = value.get("has_pull_requests").and_then(Value::as_bool).unwrap_or(true);
+        let open_prs = if has_pulls {
+            value.get("open_pr_counter").and_then(Value::as_u64).unwrap_or(0)
+        } else {
+            0
+        };
         Ok(ProviderCounts { issues, open_prs })
     }
 }
@@ -214,8 +219,16 @@ impl Provider for GiteaProvider {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<ProviderCounts, ProviderError> {
-        let issues = self.open_counts(source, repository, "issues", "Gitea issue count", actor)?;
-        let open_prs = self.open_counts(source, repository, "pulls", "Gitea pull request count", actor)?;
+        let issues = if repository.has_issues == Some(false) {
+            Some(0)
+        } else {
+            self.open_counts(source, repository, "issues", "Gitea issue count", actor)?
+        };
+        let open_prs = if repository.has_pull_requests == Some(false) {
+            Some(0)
+        } else {
+            self.open_counts(source, repository, "pulls", "Gitea pull request count", actor)?
+        };
         if let (Some(issues), Some(open_prs)) = (issues, open_prs) {
             return Ok(ProviderCounts { issues, open_prs });
         }
@@ -236,6 +249,9 @@ impl Provider for GiteaProvider {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<Vec<IssueItem>, ProviderError> {
+        if repository.has_issues == Some(false) {
+            return Ok(Vec::new());
+        }
         let api = Self::api_base(source)?;
         let headers = Self::headers(source);
         let borrowed = headers
@@ -251,7 +267,12 @@ impl Provider for GiteaProvider {
                 .append_pair("type", "issues")
                 .append_pair("limit", "50")
                 .append_pair("page", &page.to_string());
-            let response = self.http.get(&url, &borrowed, actor, "Gitea list issues")?;
+            let Some(response) = self
+                .http
+                .get_optional(&url, &borrowed, actor, "Gitea list issues", &[403, 404])?
+            else {
+                break;
+            };
             let items = json_array(&response.body, "Gitea list issues")?;
             let count = items.len();
             for item in &items {
@@ -285,6 +306,9 @@ impl Provider for GiteaProvider {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<Vec<PullRequestItem>, ProviderError> {
+        if repository.has_pull_requests == Some(false) {
+            return Ok(Vec::new());
+        }
         let api = Self::api_base(source)?;
         let headers = Self::headers(source);
         let borrowed = headers
@@ -299,7 +323,12 @@ impl Provider for GiteaProvider {
                 .append_pair("state", "open")
                 .append_pair("limit", "50")
                 .append_pair("page", &page.to_string());
-            let response = self.http.get(&url, &borrowed, actor, "Gitea list pull requests")?;
+            let Some(response) =
+                self.http
+                    .get_optional(&url, &borrowed, actor, "Gitea list pull requests", &[403, 404])?
+            else {
+                break;
+            };
             let items = json_array(&response.body, "Gitea list pull requests")?;
             let count = items.len();
             for item in &items {
@@ -475,6 +504,8 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         .and_then(Value::as_bool)
         .or_else(|| item.get("is_archived").and_then(Value::as_bool))
         .unwrap_or(false);
+    let has_issues = item.get("has_issues").and_then(Value::as_bool);
+    let has_pull_requests = item.get("has_pull_requests").and_then(Value::as_bool);
     Ok(RemoteRepository {
         external_id: id_string(item, context)?,
         path,
@@ -483,5 +514,7 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         web_url,
         default_branch: optional_str(item, "default_branch"),
         archived,
+        has_issues,
+        has_pull_requests,
     })
 }

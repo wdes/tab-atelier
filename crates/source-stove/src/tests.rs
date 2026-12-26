@@ -146,6 +146,9 @@ fn data_store_roundtrips_and_views_hide_secrets() {
             error: None,
         },
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let user = store.user_mut("alice");
     user.sources.push(source);
@@ -627,6 +630,9 @@ fn update_github_actions_script_produces_diff_output() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let action = crate::workflows::find("update-gh-actions").unwrap();
     let inputs = BTreeMap::new();
@@ -714,6 +720,9 @@ fn open_pr_workflow_opens_pull_requests_on_github_gitea_and_gitlab() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let update_workflow = crate::workflows::find("update-gh-actions").unwrap();
     let no_inputs = BTreeMap::new();
@@ -962,6 +971,9 @@ fn validate_yaml_action_validates_text_and_repository_files() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let mut inputs = BTreeMap::new();
     inputs.insert(
@@ -1129,6 +1141,9 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
+
+            has_issues: None,
+            has_pull_requests: None,
         });
         user.repositories.push(Repository {
             id: "repo-gitlab".to_owned(),
@@ -1147,6 +1162,9 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
+
+            has_issues: None,
+            has_pull_requests: None,
         });
         data.save().unwrap();
     }
@@ -1676,6 +1694,9 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let provider = registry.get("github").unwrap();
     let mut issues = provider
@@ -1873,6 +1894,9 @@ fn http_api_repository_issues_pull_requests_and_icons() {
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
+
+            has_issues: None,
+            has_pull_requests: None,
         });
         data.save().unwrap();
     }
@@ -1960,6 +1984,9 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
+
+            has_issues: None,
+            has_pull_requests: None,
         });
         data.save().unwrap();
     }
@@ -2130,6 +2157,9 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
+
+            has_issues: None,
+            has_pull_requests: None,
         });
         data.save().unwrap();
     }
@@ -2283,6 +2313,9 @@ fn outbound_http_records_provider_routes_actors_and_errors() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let provider = registry.get("github").unwrap();
     provider
@@ -2377,16 +2410,19 @@ fn cli_state_directory_owner_guard_refuses_other_uid() {
 
 #[test]
 fn gitea_disabled_issues_counts_as_zero() {
-    let gitea = MockServer::start(|request| {
+    let issue_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let issue_requests_for_mock = Arc::clone(&issue_requests);
+    let gitea = MockServer::start(move |request| {
         let path = request.path.as_str();
         if path.starts_with("/api/v1/repos/org/tool/issues") {
             if path.contains("type=pulls") {
                 MockResponse::json(json!([])).with_header("X-Total-Count", "3")
             } else {
+                issue_requests_for_mock.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 MockResponse {
-                    status: 404,
+                    status: 403,
                     headers: Vec::new(),
-                    body: "{\"message\":\"issues are disabled\"}".to_owned(),
+                    body: "{\"message\":\"no permission to read issues or pulls\"}".to_owned(),
                 }
             }
         } else if path == "/api/v1/repos/org/tool" {
@@ -2395,6 +2431,17 @@ fn gitea_disabled_issues_counts_as_zero() {
                 "open_issues_count": 0,
                 "open_pr_counter": 2
             }))
+        } else if path.starts_with("/api/v1/user/repos") {
+            MockResponse::json(json!([{
+                "id": 9,
+                "full_name": "org/tool",
+                "name": "tool",
+                "html_url": "https://gitea.test/org/tool",
+                "default_branch": "main",
+                "archived": false,
+                "has_issues": false,
+                "has_pull_requests": true
+            }]))
         } else {
             MockResponse {
                 status: 404,
@@ -2405,7 +2452,14 @@ fn gitea_disabled_issues_counts_as_zero() {
     });
     let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
     let source = source_for("gitea", &gitea.base_url);
-    let repository = Repository {
+    let repositories = registry
+        .get("gitea")
+        .unwrap()
+        .list_repositories(&source, &AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(repositories[0].has_issues, Some(false));
+    assert_eq!(repositories[0].has_pull_requests, Some(true));
+    let mut repository = Repository {
         id: "repo-gitea".to_owned(),
         source_id: source.id.clone(),
         provider: "gitea".to_owned(),
@@ -2422,6 +2476,9 @@ fn gitea_disabled_issues_counts_as_zero() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let counts = registry
         .get("gitea")
@@ -2430,6 +2487,20 @@ fn gitea_disabled_issues_counts_as_zero() {
         .unwrap();
     assert_eq!(counts.issues, 0);
     assert_eq!(counts.open_prs, 3);
+
+    // Once the repository sync has recorded has_issues=false, the issues
+    // endpoint is not called at all.
+    assert!(issue_requests.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+    issue_requests.store(0, std::sync::atomic::Ordering::Relaxed);
+    repository.has_issues = Some(false);
+    let counts = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_counts(&source, &repository, &AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(counts.issues, 0);
+    assert_eq!(counts.open_prs, 3);
+    assert_eq!(issue_requests.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -2823,6 +2894,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     assert_eq!(
         provider
@@ -2862,6 +2936,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     assert_eq!(
         provider
@@ -2901,6 +2978,9 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     assert_eq!(
         provider
@@ -2937,6 +3017,9 @@ fn poll_all_imap_refreshes_counts_from_new_mail() {
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
+
+            has_issues: None,
+            has_pull_requests: None,
         });
         user.imap_accounts.push(ImapAccount {
             id: "imap-poll".to_owned(),
@@ -3092,6 +3175,9 @@ fn apply_event_refreshes_only_enabled_repositories() {
         project_id: None,
         counts: RepoCounts::default(),
         last_event_at: None,
+
+        has_issues: None,
+        has_pull_requests: None,
     };
     let disabled = Repository {
         id: "repo-disabled".to_owned(),
@@ -3460,6 +3546,9 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
             project_id: None,
             counts: RepoCounts::default(),
             last_event_at: None,
+
+            has_issues: None,
+            has_pull_requests: None,
         });
         data.save().unwrap();
     }

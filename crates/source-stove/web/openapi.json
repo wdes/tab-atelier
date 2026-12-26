@@ -546,6 +546,18 @@
           "dismissed": {
             "type": "boolean"
           },
+          "has_issues": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "has_pull_requests": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -2163,6 +2175,18 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "has_issues": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "has_pull_requests": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -2280,6 +2304,18 @@
                     },
                     "dismissed": {
                       "type": "boolean"
+                    },
+                    "has_issues": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "has_pull_requests": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "id": {
                       "type": "string"
@@ -2464,6 +2500,18 @@
                     },
                     "dismissed": {
                       "type": "boolean"
+                    },
+                    "has_issues": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "has_pull_requests": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "id": {
                       "type": "string"
@@ -2885,6 +2933,18 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "has_issues": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "has_pull_requests": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -2997,6 +3057,18 @@
                     "dismissed": {
                       "type": "boolean"
                     },
+                    "has_issues": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "has_pull_requests": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -3108,6 +3180,18 @@
                     },
                     "dismissed": {
                       "type": "boolean"
+                    },
+                    "has_issues": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "has_pull_requests": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "id": {
                       "type": "string"

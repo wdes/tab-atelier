@@ -127,8 +127,12 @@ onMounted(load)
                 </span>
                 <span class="badge text-bg-info">{{ project.name }}</span>
               </div>
-              <div v-if="repository.counts.issues !== null" class="d-flex flex-wrap gap-2">
+              <div
+                v-if="repository.counts.issues !== null || repository.counts.open_prs !== null"
+                class="d-flex flex-wrap gap-2"
+              >
                 <button
+                  v-if="repository.has_issues !== false && repository.counts.issues !== null"
                   type="button"
                   class="badge stat-pill stat-link"
                   @click="openItems(repository, 'issues')"
@@ -137,6 +141,9 @@ onMounted(load)
                   {{ repository.counts.issues }}
                 </button>
                 <button
+                  v-if="
+                    repository.has_pull_requests !== false && repository.counts.open_prs !== null
+                  "
                   type="button"
                   class="badge stat-pill stat-link"
                   @click="openItems(repository, 'pull-requests')"

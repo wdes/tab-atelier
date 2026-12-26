@@ -794,6 +794,8 @@ export interface components {
             default_branch?: string | null;
             description?: string | null;
             dismissed: boolean;
+            has_issues?: boolean | null;
+            has_pull_requests?: boolean | null;
             id: string;
             /** Format: uint64 */
             last_event_at?: number | null;
@@ -1526,6 +1528,8 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        has_issues?: boolean | null;
+                        has_pull_requests?: boolean | null;
                         id: string;
                         /** Format: uint64 */
                         last_event_at?: number | null;
@@ -1567,6 +1571,8 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        has_issues?: boolean | null;
+                        has_pull_requests?: boolean | null;
                         id: string;
                         /** Format: uint64 */
                         last_event_at?: number | null;
@@ -1668,6 +1674,8 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        has_issues?: boolean | null;
+                        has_pull_requests?: boolean | null;
                         id: string;
                         /** Format: uint64 */
                         last_event_at?: number | null;
@@ -1841,6 +1849,8 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        has_issues?: boolean | null;
+                        has_pull_requests?: boolean | null;
                         id: string;
                         /** Format: uint64 */
                         last_event_at?: number | null;
@@ -1882,6 +1892,8 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        has_issues?: boolean | null;
+                        has_pull_requests?: boolean | null;
                         id: string;
                         /** Format: uint64 */
                         last_event_at?: number | null;
@@ -1923,6 +1935,8 @@ export interface operations {
                         default_branch?: string | null;
                         description?: string | null;
                         dismissed: boolean;
+                        has_issues?: boolean | null;
+                        has_pull_requests?: boolean | null;
                         id: string;
                         /** Format: uint64 */
                         last_event_at?: number | null;

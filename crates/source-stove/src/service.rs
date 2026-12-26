@@ -109,6 +109,8 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
                     existing.web_url = remote.web_url;
                     existing.default_branch = remote.default_branch;
                     existing.archived = remote.archived;
+                    existing.has_issues = remote.has_issues;
+                    existing.has_pull_requests = remote.has_pull_requests;
                     existing.available = true;
                 } else {
                     let id = format!("{source_id}:{}", remote.external_id);
@@ -123,6 +125,8 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
                         web_url: remote.web_url,
                         default_branch: remote.default_branch,
                         archived: remote.archived,
+                        has_issues: remote.has_issues,
+                        has_pull_requests: remote.has_pull_requests,
                         available: true,
                         setup: false,
                         dismissed: false,
