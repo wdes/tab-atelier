@@ -13,11 +13,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -338,6 +339,22 @@ const INTERNAL_REVIEW_INPUTS: &[WorkflowInputDescriptor] = &[
         required: false,
         placeholder: "{\"EUR\":5.0}",
         help: "JSON map of currency to maximum spend for the selected prompt.",
+    },
+    WorkflowInputDescriptor {
+        name: "clone_root",
+        label: "Clone folder",
+        kind: "text",
+        required: false,
+        placeholder: "/path/to/repositories",
+        help: "Folder in the worker where local repository clones are kept.",
+    },
+    WorkflowInputDescriptor {
+        name: "head_sha",
+        label: "Head commit",
+        kind: "text",
+        required: false,
+        placeholder: "abc123",
+        help: "Pull request head commit SHA used when preparing the local checkout.",
     },
 ];
 
@@ -1552,7 +1569,9 @@ fn execute_job_definition(
             }
         }
         WorkflowKind::CatbusReview => execute_catbus_review(inputs, ai_connector, started_at),
-        WorkflowKind::InternalPrReview => execute_internal_pr_review(inputs, ai_connector, started_at, progress),
+        WorkflowKind::InternalPrReview => {
+            execute_internal_pr_review(inputs, ai_connector, started_at, progress, repository)
+        }
         WorkflowKind::Composite { steps, outputs } => {
             let mut template_context = serde_json::json!({
                 "inputs": inputs,
@@ -1973,12 +1992,209 @@ fn execute_catbus_review(
     }
 }
 
+fn sanitize_git_segment(segment: &str) -> String {
+    let cleaned = segment
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let trimmed = cleaned.trim_matches('.');
+    if trimmed.is_empty() {
+        "repository".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn repository_clone_url(repository: &WorkflowJobRepository) -> String {
+    let mut url = repository.web_url.trim().trim_end_matches('/').to_owned();
+    if url.is_empty() {
+        url = format!(
+            "{}/{}",
+            repository.source.base_url.trim_end_matches('/'),
+            repository.path.trim_matches('/')
+        );
+    }
+    if Path::new(&url)
+        .extension()
+        .is_none_or(|extension| !extension.eq_ignore_ascii_case("git"))
+    {
+        url.push_str(".git");
+    }
+    url
+}
+
+fn git_auth_header(repository: &WorkflowJobRepository) -> Option<String> {
+    let token = repository.source.token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    let username = match repository.provider.as_str() {
+        "gitlab" => "oauth2".to_owned(),
+        "github" => {
+            let configured = repository.source.username.trim();
+            if configured.is_empty() {
+                "x-access-token".to_owned()
+            } else {
+                configured.to_owned()
+            }
+        }
+        _ => {
+            let configured = repository.source.username.trim();
+            if configured.is_empty() {
+                "token".to_owned()
+            } else {
+                configured.to_owned()
+            }
+        }
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(format!("{username}:{token}"));
+    Some(format!("Authorization: Basic {encoded}"))
+}
+
+fn clone_with_gix(
+    repository: &WorkflowJobRepository,
+    clone_url: &str,
+    directory: &Path,
+    ref_name: Option<&str>,
+) -> Result<(), String> {
+    if directory.exists() {
+        fs::remove_dir_all(directory)
+            .map_err(|error| format!("clear clone folder {}: {error}", directory.display()))?;
+    }
+    if let Some(parent) = directory.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("create clone parent {}: {error}", parent.display()))?;
+    }
+    let url = gix::url::parse(clone_url.as_bytes().into()).map_err(|error| format!("parse clone url: {error}"))?;
+    let mut prepare = gix::prepare_clone(url, directory).map_err(|error| format!("prepare clone: {error}"))?;
+    let depth = std::num::NonZeroU32::try_from(1_u32).map_err(|error| error.to_string())?;
+    prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(depth));
+    if let Some(header) = git_auth_header(repository) {
+        prepare = prepare.with_in_memory_config_overrides([format!("http.extraHeader={header}")]);
+    }
+    if let Some(ref_name) = ref_name {
+        let refspec = format!("+{ref_name}:refs/remotes/origin/review-head");
+        prepare = prepare
+            .with_ref_name(Some(ref_name))
+            .map_err(|error| format!("invalid ref name `{ref_name}`: {error}"))?;
+        prepare = prepare.configure_remote(move |remote| {
+            remote
+                .with_refspecs(Some(refspec.as_str()), gix::remote::Direction::Fetch)
+                .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)
+        });
+    } else {
+        prepare = prepare.configure_remote(|remote| Ok(remote.with_fetch_tags(gix::remote::fetch::Tags::None)));
+    }
+    let (mut checkout, _fetch_outcome) = prepare
+        .fetch_then_checkout(gix::progress::Discard, &gix::interrupt::IS_INTERRUPTED)
+        .map_err(|error| format!("clone/fetch failed: {error}"))?;
+    checkout
+        .main_worktree(gix::progress::Discard, &gix::interrupt::IS_INTERRUPTED)
+        .map_err(|error| format!("checkout failed: {error}"))?;
+    Ok(())
+}
+
+fn connector_needs_repository_filesystem(connector: &AiConnector) -> bool {
+    const FILESYSTEM_TOOLS: &[&str] = &[
+        "Read", "FileTree", "Grep", "Write", "Edit", "Bash", "Git", "PHPUnit", "Composer", "Bun", "Plouf", "Delegate",
+        "Spawn",
+    ];
+    connector
+        .allowed_tools
+        .iter()
+        .any(|tool| FILESYSTEM_TOOLS.contains(&tool.as_str()))
+}
+
+fn prepare_repository_checkout(
+    repository: &WorkflowJobRepository,
+    inputs: &BTreeMap<String, String>,
+    started_at: u64,
+    progress: WorkflowProgressSink<'_>,
+) -> Result<PathBuf, String> {
+    let clone_root = inputs.get("clone_root").map_or("", String::as_str).trim();
+    if clone_root.is_empty() {
+        return Err("no repository clone folder is configured; set one in Settings".to_owned());
+    }
+    let clone_url = repository_clone_url(repository);
+    let host = url::Url::parse(&clone_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "provider".to_owned());
+    let mut directory = PathBuf::from(clone_root);
+    directory.push(sanitize_git_segment(&repository.provider));
+    directory.push(sanitize_git_segment(&host));
+    for segment in repository.path.split('/').filter(|segment| !segment.is_empty()) {
+        directory.push(sanitize_git_segment(segment));
+    }
+    progress(&WorkflowProgress {
+        step: "clone".to_owned(),
+        message: format!("Preparing repository checkout at {}", directory.display()),
+        percent: 1,
+    });
+    let number = inputs.get("pull_request_number").map_or("", String::as_str);
+    let mut candidates = Vec::new();
+    if !number.is_empty() {
+        if repository.provider == "gitlab" {
+            candidates.push(format!("refs/merge-requests/{number}/head"));
+        } else {
+            candidates.push(format!("refs/pull/{number}/head"));
+        }
+    }
+    if let Some(branch) = repository
+        .default_branch
+        .as_deref()
+        .filter(|branch| !branch.trim().is_empty())
+    {
+        candidates.push(branch.trim().to_owned());
+    }
+    let mut last_error = String::new();
+    let mut fetched = false;
+    for candidate in &candidates {
+        match clone_with_gix(repository, &clone_url, &directory, Some(candidate)) {
+            Ok(()) => {
+                fetched = true;
+                break;
+            }
+            Err(error) => last_error = error,
+        }
+    }
+    if !fetched {
+        match clone_with_gix(repository, &clone_url, &directory, None) {
+            Ok(()) => fetched = true,
+            Err(error) => {
+                if last_error.is_empty() {
+                    last_error = error;
+                }
+            }
+        }
+    }
+    if !fetched {
+        return Err(format!(
+            "could not prepare checkout in {} with gix: {last_error}",
+            directory.display()
+        ));
+    }
+    progress(&WorkflowProgress {
+        step: "clone".to_owned(),
+        message: format!("Checked out pull request head in {}", directory.display()),
+        percent: 2,
+    });
+    let _ = started_at;
+    Ok(directory)
+}
+
 #[allow(clippy::too_many_lines)]
 fn execute_internal_pr_review(
     inputs: &BTreeMap<String, String>,
     ai_connector: Option<&AiConnector>,
     started_at: u64,
     progress: WorkflowProgressSink<'_>,
+    repository: &WorkflowJobRepository,
 ) -> JobOutcome {
     let diff = inputs.get("diff").map_or("", String::as_str);
     if diff.trim().is_empty() {
@@ -2050,6 +2266,29 @@ fn execute_internal_pr_review(
         );
     }
     let mut spent: BTreeMap<String, f64> = BTreeMap::new();
+    let repo_root = if connector_needs_repository_filesystem(connector) {
+        match prepare_repository_checkout(repository, inputs, started_at, progress) {
+            Ok(root) => Some(root),
+            Err(error) => {
+                progress(&WorkflowProgress {
+                    step: "error".to_owned(),
+                    message: format!("AI review failed: {error}"),
+                    percent: 3,
+                });
+                return catbus_failed(&error, "", started_at);
+            }
+        }
+    } else {
+        progress(&WorkflowProgress {
+            step: "info".to_owned(),
+            message: "No repository filesystem tools are enabled; skipping local checkout".to_owned(),
+            percent: 3,
+        });
+        None
+    };
+    let repo_root_text = repo_root
+        .as_ref()
+        .map_or_else(String::new, |root| root.to_string_lossy().into_owned());
     let review_timeout = connector.timeout_secs.clamp(600, 3600);
     let mut answers = Vec::new();
     let mut findings = Vec::new();
@@ -2090,6 +2329,7 @@ fn execute_internal_pr_review(
                 &missing,
                 chunk_number,
                 chunks.len(),
+                &repo_root_text,
             );
             let baseline = spent.clone();
             let mut chunk_spent = BTreeMap::new();
@@ -2124,7 +2364,14 @@ fn execute_internal_pr_review(
                         percent: live_percent,
                     });
                 };
-                run_catbus_agent_prompt(connector, &prompt, review_timeout, &remaining, &mut emit_event)
+                run_catbus_agent_prompt(
+                    connector,
+                    &prompt,
+                    review_timeout,
+                    &remaining,
+                    repo_root.as_deref(),
+                    &mut emit_event,
+                )
             };
             for (currency, amount) in chunk_spent {
                 spent.insert(
@@ -2355,6 +2602,7 @@ fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) 
         &catbus_prompt(inputs),
         connector.timeout_secs.clamp(10, 600),
         &no_budgets,
+        None,
         &mut |_, _| {},
     )
 }
@@ -2364,6 +2612,7 @@ fn run_catbus_agent_prompt(
     prompt_text: &str,
     timeout_secs: u64,
     budgets: &BTreeMap<String, f64>,
+    working_dir: Option<&Path>,
     on_event: &mut dyn FnMut(&str, &str),
 ) -> Result<CatbusRun, String> {
     let timeout_secs = timeout_secs.clamp(10, 3600);
@@ -2400,7 +2649,6 @@ fn run_catbus_agent_prompt(
             .arg("open")
             .arg("--session-dir")
             .arg(&sessions_dir)
-            .current_dir(&dir)
             .env("CATBUS_RELAY_URL", &connector.relay_url)
             .env("CATBUS_RELAY_TOKEN", &connector.relay_token)
             .env("CATBUS_EVENT_STREAM", "1")
@@ -2408,6 +2656,11 @@ fn run_catbus_agent_prompt(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(work_dir) = working_dir {
+            command.arg("--cwd").arg(work_dir).current_dir(work_dir);
+        } else {
+            command.current_dir(&dir);
+        }
         if !budgets.is_empty() {
             let encoded =
                 serde_json::to_string(budgets).map_err(|error| format!("encode CATBUS_MAX_BUDGETS: {error}"))?;

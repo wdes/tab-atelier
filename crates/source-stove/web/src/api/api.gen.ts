@@ -82,6 +82,8 @@ export function createApiFacade(client: BaseApiClient) {
             reviewPrompts: get('/api/review-prompts'),
             saveAiConnector: put('/api/settings/ai-connector'),
             saveReviewPrompts: put('/api/review-prompts'),
+            setCloneRoot: put('/api/settings/clone-root'),
+            testCloneRoot: post('/api/settings/clone-root/test'),
             update: put('/api/settings'),
         },
         sources: {

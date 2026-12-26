@@ -12,15 +12,15 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 
 use crate::audit::AuditEntry;
 use crate::data::{
-    ImapAccountView, InternalReviewsResponse, LabelsResponse, ProjectView, PullRequestAssigneesResponse,
-    PullRequestDetailView, PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView,
-    ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView, WorkflowApproval, WorkflowApprovalView,
-    WorkflowRun,
+    CloneRootTestResponse, ImapAccountView, InternalReviewsResponse, LabelsResponse, ProjectView,
+    PullRequestAssigneesResponse, PullRequestDetailView, PullRequestReviewActionResponse, PullRequestReviewResponse,
+    RepositoryView, ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView, WorkflowApproval,
+    WorkflowApprovalView, WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
-    ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
-    ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
+    ApprovalDecisionRequest, CloneRootRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse,
+    Overview, ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
     RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetLabelsRequest,
     SetPullRequestReviewRequest, SetReviewPromptsRequest, SetTitleRequest, StartInternalReviewRequest,
     UpdateSettingsRequest, UpdateSource,
@@ -324,6 +324,18 @@ pub fn routes() -> Vec<Route> {
         Route::delete("/api/settings/ai-connector", "Settings", "Delete AI connector")
             .operation_id("settings.deleteAiConnector")
             .ok::<UserSettingsView>("Updated settings"),
+        Route::put("/api/settings/clone-root", "Settings", "Save clone folder")
+            .operation_id("settings.setCloneRoot")
+            .body::<CloneRootRequest>("Clone folder path")
+            .ok::<UserSettingsView>("Updated settings"),
+        Route::post(
+            "/api/settings/clone-root/test",
+            "Settings",
+            "Test worker clone folder access",
+        )
+        .operation_id("settings.testCloneRoot")
+        .body::<CloneRootRequest>("Clone folder path")
+        .ok::<CloneRootTestResponse>("Worker access probe"),
         Route::get("/api/review-prompts", "Settings", "List internal review prompts")
             .operation_id("settings.reviewPrompts")
             .ok::<ReviewPromptsResponse>("Internal review prompts"),

@@ -105,8 +105,18 @@ struct QueuedJob {
 
 enum WorkerOutbound {
     Job { job: WorkflowJob, attempt: u32 },
+    Probe { request_id: String, path: String },
     Ping,
     Disconnect,
+}
+
+/// Result of a worker filesystem access probe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerPathProbe {
+    pub worker_id: String,
+    pub ok: bool,
+    pub path: String,
+    pub message: String,
 }
 
 #[derive(Default)]
@@ -114,6 +124,7 @@ struct PoolState {
     workers: BTreeMap<String, WorkerState>,
     assignments: BTreeMap<String, Assignment>,
     queue: VecDeque<QueuedJob>,
+    probes: BTreeMap<String, (String, Sender<WorkerPathProbe>)>,
     balancer: Option<WeightedRoundRobinSelector<String>>,
     balancer_ids: Vec<String>,
 }
@@ -158,6 +169,74 @@ impl WorkerPool {
         let mut state = self.lock();
         state.queue.push_back(QueuedJob { job, last_worker: None });
         dispatch_locked(&mut state);
+    }
+
+    /// Ask an idle worker to create, write, read and delete a probe file under
+    /// `path`, exercising the worker's real process sandbox.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when no idle worker is available or none answers.
+    pub fn probe_path(&self, path: &str) -> Result<WorkerPathProbe, String> {
+        let request_id = format!("probe-{}", random_hex(6)?);
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut state = self.lock();
+            let Some(worker_id) = select_idle_worker(&mut state, None) else {
+                return Err("no idle worker is connected; start source-stove-worker".to_owned());
+            };
+            let Some(worker) = state.workers.get_mut(&worker_id) else {
+                return Err("selected worker disappeared".to_owned());
+            };
+            let worker_tx = worker.tx.clone();
+            worker.status = WorkerStatus::Reserved;
+            worker.last_ping_at = now_unix();
+            if worker_tx
+                .send(WorkerOutbound::Probe {
+                    request_id: request_id.clone(),
+                    path: path.to_owned(),
+                })
+                .is_err()
+            {
+                return Err("worker connection closed while sending probe".to_owned());
+            }
+            state.probes.insert(request_id.clone(), (worker_id, tx));
+        }
+        rx.recv_timeout(Duration::from_secs(5)).map_err(|_| {
+            let mut state = self.lock();
+            if let Some((worker_id, _)) = state.probes.remove(&request_id)
+                && let Some(worker) = state.workers.get_mut(&worker_id)
+                && worker.status == WorkerStatus::Reserved
+            {
+                worker.status = WorkerStatus::Idle;
+            }
+            dispatch_locked(&mut state);
+            "worker did not answer the access probe in time".to_owned()
+        })
+    }
+
+    /// Complete a worker filesystem probe and release the worker.
+    pub fn on_probe_result(&self, worker_id: &str, request_id: &str, ok: bool, path: String, message: String) {
+        let waiter = {
+            let mut state = self.lock();
+            if let Some(worker) = state.workers.get_mut(worker_id)
+                && worker.status == WorkerStatus::Reserved
+            {
+                worker.status = WorkerStatus::Idle;
+                worker.last_ping_at = now_unix();
+            }
+            let waiter = state.probes.remove(request_id);
+            dispatch_locked(&mut state);
+            waiter
+        };
+        if let Some((_, tx)) = waiter {
+            let _ = tx.send(WorkerPathProbe {
+                worker_id: worker_id.to_owned(),
+                ok,
+                path,
+                message,
+            });
+        }
     }
 
     /// Register a freshly connected worker.
@@ -484,12 +563,19 @@ enum ClientMessage {
         attempt: u32,
         progress: WorkflowProgress,
     },
+    ProbeResult {
+        request_id: String,
+        ok: bool,
+        path: String,
+        message: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ServerMessage {
     Job { job: WorkflowJob, attempt: u32 },
+    Probe { request_id: String, path: String },
 }
 
 /// Spawn the Unix-socket WebSocket server accepting worker connections.
@@ -540,6 +626,9 @@ fn handle_worker_connection(pool: Arc<WorkerPool>, stream: UnixStream) {
         while let Ok(command) = rx.try_recv() {
             let sent = match command {
                 WorkerOutbound::Job { job, attempt } => send_json(&mut ws, &ServerMessage::Job { job, attempt }),
+                WorkerOutbound::Probe { request_id, path } => {
+                    send_json(&mut ws, &ServerMessage::Probe { request_id, path })
+                }
                 WorkerOutbound::Ping => ws.send(Message::Ping(Vec::new().into())).is_ok() && ws.flush().is_ok(),
                 WorkerOutbound::Disconnect => {
                     let _ = ws.close(None);
@@ -598,6 +687,16 @@ fn handle_worker_connection(pool: Arc<WorkerPool>, stream: UnixStream) {
                     }) => {
                         if let Some(id) = &worker_id {
                             pool.on_progress(id, &job_id, attempt, progress);
+                        }
+                    }
+                    Ok(ClientMessage::ProbeResult {
+                        request_id,
+                        ok,
+                        path,
+                        message,
+                    }) => {
+                        if let Some(id) = &worker_id {
+                            pool.on_probe_result(id, &request_id, ok, path, message);
                         }
                     }
                     Err(error) => log::warn!("source-stove: worker message: {error}"),
@@ -710,6 +809,19 @@ fn run_worker_connection(socket_path: &Path, worker_id: &str, name: &str) -> Res
                             .map_err(|error| error.to_string())?;
                         ws.flush().map_err(|error| error.to_string())?;
                     }
+                    ServerMessage::Probe { request_id, path } => {
+                        let (ok, message) = probe_worker_path(&path);
+                        let reply = ClientMessage::ProbeResult {
+                            request_id,
+                            ok,
+                            path,
+                            message,
+                        };
+                        let reply = serde_json::to_string(&reply).map_err(|error| error.to_string())?;
+                        ws.send(Message::Text(reply.into()))
+                            .map_err(|error| error.to_string())?;
+                        ws.flush().map_err(|error| error.to_string())?;
+                    }
                 }
             }
             Ok(Message::Ping(payload)) => {
@@ -725,6 +837,44 @@ fn run_worker_connection(socket_path: &Path, worker_id: &str, name: &str) -> Res
     }
 }
 
+/// Create, write, read back and delete a temporary file under `path`.
+fn probe_worker_path(path: &str) -> (bool, String) {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return (false, "path is empty".to_owned());
+    }
+    let dir = Path::new(trimmed);
+    if let Err(error) = fs::create_dir_all(dir) {
+        return (false, format!("worker cannot create {}: {error}", dir.display()));
+    }
+    let Ok(token) = random_hex(6) else {
+        return (false, "could not generate probe file name".to_owned());
+    };
+    let probe = dir.join(format!(".source-stove-access-{}-{token}", std::process::id()));
+    let payload = b"source-stove worker access probe\n";
+    if let Err(error) = fs::write(&probe, payload) {
+        return (false, format!("worker cannot write {}: {error}", probe.display()));
+    }
+    let read = match fs::read(&probe) {
+        Ok(bytes) => bytes == payload,
+        Err(error) => {
+            let _ = fs::remove_file(&probe);
+            return (false, format!("worker cannot read back {}: {error}", probe.display()));
+        }
+    };
+    let removed = fs::remove_file(&probe).is_ok();
+    if !read {
+        return (false, "worker read back different probe bytes".to_owned());
+    }
+    if !removed {
+        return (false, format!("worker cannot delete {}", probe.display()));
+    }
+    (
+        true,
+        format!("worker can create, write, read and delete files in {}", dir.display()),
+    )
+}
+
 /// Generate a unique default worker id.
 ///
 /// # Errors
@@ -736,7 +886,7 @@ pub fn default_worker_id() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ACK_TIMEOUT_SECS, WorkerOutbound, WorkerPool, WorkerStatus};
+    use super::{ACK_TIMEOUT_SECS, WorkerOutbound, WorkerPool, WorkerStatus, probe_worker_path, random_hex};
     use crate::data::WorkflowTargetStatus;
     use crate::util::now_unix;
     use crate::workflows::{WorkflowJob, WorkflowJobRepository, WorkflowJobResult, WorkflowJobSource};
@@ -848,6 +998,17 @@ mod tests {
             pool.lock().workers.get("w2").map(|worker| worker.status),
             Some(WorkerStatus::Idle)
         );
+    }
+
+    #[test]
+    fn worker_path_probe_writes_reads_and_removes_a_file() {
+        let dir = std::env::temp_dir().join(format!("source-stove-probe-{}", random_hex(6).unwrap()));
+        let (ok, message) = probe_worker_path(&dir.to_string_lossy());
+        assert!(ok, "{message}");
+        assert!(dir.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!probe_worker_path("").0);
     }
 
     #[test]

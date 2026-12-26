@@ -23,6 +23,11 @@ chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 concurrent-round-robin = "0.1.0"
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "env"] }
 env_logger = "0.11"
+gix = { version = "0.73", default-features = false, features = [
+    "blocking-network-client",
+    "blocking-http-transport-reqwest-rust-tls",
+    "worktree-mutation",
+] }
 hmac = "0.12"
 # The IMAP connector only needs headers; full message bodies are never fetched.
 imap = { version = "3.0.0-alpha.15", default-features = false, features = ["rustls-tls"] }

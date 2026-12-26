@@ -779,6 +779,11 @@ table.table {
   flex: 0 0 auto;
 }
 
+.clone-root-input {
+  min-width: 16rem;
+  flex: 1 1 24rem;
+}
+
 .repo-card .project-link {
   color: var(--stove-accent);
 }

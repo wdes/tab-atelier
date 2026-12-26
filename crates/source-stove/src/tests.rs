@@ -4861,6 +4861,63 @@ fn workflow_test_job(workflow_id: &str, inputs: BTreeMap<String, String>) -> cra
 }
 
 #[test]
+fn internal_pr_review_skips_clone_without_filesystem_tools() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_support::ScratchDir::new("internal-review-no-fs");
+    let fake = dir.path().join("catbus-agent");
+    let prompt_capture = dir.path().join("prompt.txt");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\ncat > '{}'\nprintf '%s\\n' 'COVERAGE' '- src/a.php | clean' 'VERDICT: approve'\n",
+            prompt_capture.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let connector = crate::data::AiConnector {
+        id: "ai-1".to_owned(),
+        name: "Catbus".to_owned(),
+        kind: "catbus".to_owned(),
+        binary: fake.to_string_lossy().into_owned(),
+        relay_url: "https://relay.example".to_owned(),
+        relay_token: "relay-secret".to_owned(),
+        system_prompt: "Reviewer.".to_owned(),
+        allowed_tools: vec!["AskUserQuestion".to_owned()],
+        timeout_secs: 20,
+        updated_at: 1,
+    };
+    let clone_root = dir.path().join("must-not-be-created");
+    let diff =
+        "diff --git a/src/a.php b/src/a.php\n--- a/src/a.php\n+++ b/src/a.php\n@@ -1 +1,2 @@\n <?php\n+echo 1;\n";
+    let inputs = BTreeMap::from([
+        ("diff".to_owned(), diff.to_owned()),
+        ("review_prompt".to_owned(), "Check it.".to_owned()),
+        ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
+        ("clone_root".to_owned(), clone_root.to_string_lossy().into_owned()),
+        ("pull_request_number".to_owned(), "20".to_owned()),
+    ]);
+    let mut job = workflow_test_job("internal-pr-review", inputs);
+    job.ai_connector = Some(connector);
+    let mut progress = Vec::new();
+    let result = crate::workflows::execute_workflow_job_with_progress(&job, &mut |update| {
+        progress.push(update.clone());
+    });
+    assert_eq!(result.status, crate::data::WorkflowTargetStatus::Success, "{result:?}");
+    assert_eq!(result.outputs["verdict"], "approve");
+    assert_eq!(result.outputs["clean"], true);
+    assert!(!clone_root.exists());
+    assert!(
+        progress
+            .iter()
+            .any(|update| update.message.contains("skipping local checkout"))
+    );
+    let prompt = std::fs::read_to_string(&prompt_capture).unwrap();
+    assert!(!prompt.contains("Repository root:"));
+}
+
+#[test]
 fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -4885,20 +4942,57 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
         relay_url: "https://relay.example".to_owned(),
         relay_token: "relay-secret".to_owned(),
         system_prompt: "Reviewer.".to_owned(),
-        allowed_tools: Vec::new(),
+        allowed_tools: vec!["Read".to_owned()],
         timeout_secs: 20,
         updated_at: 1,
     };
     let diff =
         "diff --git a/src/a.php b/src/a.php\n--- a/src/a.php\n+++ b/src/a.php\n@@ -1 +1,2 @@\n <?php\n+echo 1;\n";
+    let source_dir = dir.path().join("source");
+    let bare_dir = dir.path().join("remote.git");
+    let clone_root = dir.path().join("clones");
+    std::fs::create_dir_all(source_dir.join("src")).unwrap();
+    std::fs::write(source_dir.join("src/a.php"), "<?php\n").unwrap();
+    let git = |cwd: &std::path::Path, args: &[&str]| -> String {
+        let output = std::process::Command::new("git")
+            .args([
+                "-c",
+                "safe.directory=*",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=Test",
+            ])
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    git(&source_dir, &["init", "--quiet"]);
+    git(&source_dir, &["add", "src/a.php"]);
+    git(&source_dir, &["commit", "--quiet", "--no-verify", "-m", "initial"]);
+    let head_sha = git(&source_dir, &["rev-parse", "HEAD"]);
+    git(dir.path(), &["clone", "--quiet", "--bare", "source", "remote.git"]);
+    git(&bare_dir, &["update-ref", "refs/pull/20/head", &head_sha]);
     let inputs = BTreeMap::from([
         ("diff".to_owned(), diff.to_owned()),
         ("review_prompt".to_owned(), "Find correctness bugs only.".to_owned()),
         ("title".to_owned(), "Fix widget".to_owned()),
         ("description".to_owned(), "Adds a line.".to_owned()),
         ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
+        ("clone_root".to_owned(), clone_root.to_string_lossy().into_owned()),
+        ("head_sha".to_owned(), head_sha),
+        ("pull_request_number".to_owned(), "20".to_owned()),
     ]);
     let mut job = workflow_test_job("internal-pr-review", inputs);
+    job.repository.web_url = format!("file://{}", bare_dir.display());
     job.ai_connector = Some(connector);
     let mut progress = Vec::new();
     let result = crate::workflows::execute_workflow_job_with_progress(&job, &mut |update| {
@@ -4932,6 +5026,9 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     assert_eq!(progress.last().unwrap().percent, 99);
     let prompt = std::fs::read_to_string(&prompt_capture).unwrap();
     assert!(prompt.starts_with("Find correctness bugs only."));
+    assert!(prompt.contains("Repository root:"));
+    assert!(prompt.contains(&clone_root.to_string_lossy().into_owned()));
+    assert!(prompt.contains("Never use / as the repository root."));
     assert!(prompt.contains("Expected COVERAGE entries"));
     assert!(prompt.contains("VERDICT: approve"));
     assert!(prompt.contains("diff --git a/src/a.php"));

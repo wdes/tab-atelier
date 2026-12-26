@@ -303,6 +303,27 @@ pub struct UserSettings {
     /// Selectable prompts for internal AI pull request reviews.
     #[serde(default = "crate::review::default_prompts")]
     pub review_prompts: Vec<ReviewPrompt>,
+    /// Folder where workers keep local repository clones. Empty means the
+    /// default `repositories` directory under the state directory.
+    #[serde(default)]
+    pub clone_root: String,
+}
+
+impl UserSettings {
+    /// Resolve the configured clone directory, falling back to the packaged
+    /// state directory's `repositories` folder.
+    #[must_use]
+    pub fn effective_clone_root(&self) -> String {
+        let configured = self.clone_root.trim();
+        if configured.is_empty() {
+            crate::config::resolve_state_dir(None)
+                .join("repositories")
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            configured.to_owned()
+        }
+    }
 }
 
 impl Default for UserSettings {
@@ -311,8 +332,18 @@ impl Default for UserSettings {
             timezone: default_timezone(),
             ai_connector: None,
             review_prompts: crate::review::default_prompts(),
+            clone_root: String::new(),
         }
     }
+}
+
+/// Worker read/write access probe result for the configured clone folder.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct CloneRootTestResponse {
+    pub ok: bool,
+    pub path: String,
+    pub worker_id: String,
+    pub message: String,
 }
 
 /// One saved review prompt offered when requesting an internal PR review.
@@ -352,6 +383,7 @@ pub struct UserSettingsView {
     /// Catbus built-in tools offered as checkboxes in the AI connector form.
     pub ai_tool_options: Vec<String>,
     pub review_prompts: Vec<ReviewPrompt>,
+    pub clone_root: String,
 }
 
 impl UserSettingsView {
@@ -363,6 +395,7 @@ impl UserSettingsView {
             ai_connector: settings.ai_connector.as_ref().map(AiConnectorView::new),
             ai_tool_options: CATBUS_TOOLS.iter().map(|name| (*name).to_owned()).collect(),
             review_prompts: settings.review_prompts.clone(),
+            clone_root: settings.effective_clone_root(),
         }
     }
 }

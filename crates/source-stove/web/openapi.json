@@ -4747,6 +4747,9 @@
                       },
                       "type": "array"
                     },
+                    "clone_root": {
+                      "type": "string"
+                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -4759,6 +4762,7 @@
                   },
                   "required": [
                     "ai_tool_options",
+                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -4819,6 +4823,9 @@
                       },
                       "type": "array"
                     },
+                    "clone_root": {
+                      "type": "string"
+                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -4831,6 +4838,7 @@
                   },
                   "required": [
                     "ai_tool_options",
+                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -4874,6 +4882,9 @@
                       },
                       "type": "array"
                     },
+                    "clone_root": {
+                      "type": "string"
+                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -4886,6 +4897,7 @@
                   },
                   "required": [
                     "ai_tool_options",
+                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -4980,6 +4992,9 @@
                       },
                       "type": "array"
                     },
+                    "clone_root": {
+                      "type": "string"
+                    },
                     "review_prompts": {
                       "items": {
                         "$ref": "#/components/schemas/ReviewPrompt"
@@ -4992,6 +5007,7 @@
                   },
                   "required": [
                     "ai_tool_options",
+                    "clone_root",
                     "review_prompts",
                     "timezone"
                   ],
@@ -5003,6 +5019,141 @@
           }
         },
         "summary": "Save AI connector",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
+    "/api/settings/clone-root": {
+      "put": {
+        "operationId": "settings.setCloneRoot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Clone folder path",
+              "schema": {
+                "properties": {
+                  "path": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public user settings shape; redacts the AI connector token.",
+                  "properties": {
+                    "ai_connector": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AiConnectorView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "ai_tool_options": {
+                      "description": "Catbus built-in tools offered as checkboxes in the AI connector form.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "clone_root": {
+                      "type": "string"
+                    },
+                    "review_prompts": {
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewPrompt"
+                      },
+                      "type": "array"
+                    },
+                    "timezone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ai_tool_options",
+                    "clone_root",
+                    "review_prompts",
+                    "timezone"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated settings"
+          }
+        },
+        "summary": "Save clone folder",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
+    "/api/settings/clone-root/test": {
+      "post": {
+        "operationId": "settings.testCloneRoot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Clone folder path",
+              "schema": {
+                "properties": {
+                  "path": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Worker read/write access probe result for the configured clone folder.",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "worker_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "ok",
+                    "path",
+                    "worker_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Worker access probe"
+          }
+        },
+        "summary": "Test worker clone folder access",
         "tags": [
           "Settings"
         ]

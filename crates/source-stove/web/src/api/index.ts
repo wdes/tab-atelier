@@ -149,6 +149,8 @@ export const api = {
   saveAiConnector: (payload: SaveAiConnectorPayload) =>
     generated.settings.saveAiConnector({ body: payload }),
   deleteAiConnector: () => generated.settings.deleteAiConnector(),
+  setCloneRoot: (path: string) => generated.settings.setCloneRoot({ body: { path } }),
+  testCloneRoot: (path: string) => generated.settings.testCloneRoot({ body: { path } }),
 
   icons: () => generated.icons.list(),
 

@@ -178,6 +178,12 @@ pub struct StartInternalReviewRequest {
     prompt_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CloneRootRequest {
+    #[serde(default)]
+    path: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RepositoryIssuesResponse {
     repository: RepositoryView,
@@ -1032,6 +1038,26 @@ pub fn delete_ai_connector(user: AuthUser, state: Held<'_>) -> Reply {
     }
 }
 
+#[put("/api/settings/clone-root", data = "<body>")]
+pub fn set_clone_root(body: Json<CloneRootRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    match service::set_clone_root(&state, &user.username, &body.path) {
+        Ok(settings) => reply(200, &settings),
+        Err(error) => api_error(400, &error),
+    }
+}
+
+#[post("/api/settings/clone-root/test", data = "<body>")]
+pub async fn test_clone_root(body: Json<CloneRootRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let path = body.path.clone();
+    let username = user.username.clone();
+    match blocking(move || service::test_clone_root(&state, &username, &path)).await {
+        Ok(response) => reply(200, &response),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Internal review prompts and pull request reviews
 // ---------------------------------------------------------------------------
@@ -1651,6 +1677,8 @@ pub fn all() -> Vec<rocket::Route> {
         update_settings,
         save_ai_connector,
         delete_ai_connector,
+        set_clone_root,
+        test_clone_root,
         audit_log,
         list_workers,
         repository_issues,

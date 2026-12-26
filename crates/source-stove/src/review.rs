@@ -217,6 +217,7 @@ pub fn split_diff_chunks(diff: &str, max_bytes: usize) -> Vec<DiffChunk> {
 /// Build the prompt for one chunk, including PR context and Mounch's coverage
 /// and verdict contract.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn build_chunk_prompt(
     review_prompt: &str,
     title: &str,
@@ -225,11 +226,21 @@ pub fn build_chunk_prompt(
     missing_coverage: &[String],
     chunk_index: usize,
     chunk_total: usize,
+    repository_root: &str,
 ) -> String {
     let mut prompt = review_prompt.trim().to_owned();
     prompt.push_str("\n\n");
     if chunk_total > 1 {
         let _ = writeln!(prompt, "Diff chunk {chunk_index} of {chunk_total}.");
+    }
+    if !repository_root.trim().is_empty() {
+        prompt.push_str("Repository root: ");
+        prompt.push_str(repository_root.trim());
+        prompt.push('\n');
+        prompt.push_str(
+            "The pull request is checked out in that directory. Use relative paths or that path for \
+             FileTree, Read, Grep and other repository tools. Never use / as the repository root.\n",
+        );
     }
     if !title.trim().is_empty() {
         prompt.push_str("Title: ");

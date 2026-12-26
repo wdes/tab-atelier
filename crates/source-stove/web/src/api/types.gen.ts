@@ -646,6 +646,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/clone-root": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save clone folder */
+        put: operations["settings.setCloneRoot"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/clone-root/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test worker clone folder access */
+        post: operations["settings.testCloneRoot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources": {
         parameters: {
             query?: never;
@@ -2847,6 +2881,7 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
@@ -2880,6 +2915,7 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
@@ -2931,6 +2967,7 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
@@ -2957,8 +2994,77 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        clone_root: string;
                         review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
+                    };
+                };
+            };
+        };
+    };
+    "settings.setCloneRoot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Clone folder path */
+                "application/json": {
+                    /** @default  */
+                    path?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated settings */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        ai_connector?: components["schemas"]["AiConnectorView"] | null;
+                        /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
+                        ai_tool_options: string[];
+                        clone_root: string;
+                        review_prompts: components["schemas"]["ReviewPrompt"][];
+                        timezone: string;
+                    };
+                };
+            };
+        };
+    };
+    "settings.testCloneRoot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Clone folder path */
+                "application/json": {
+                    /** @default  */
+                    path?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Worker access probe */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                        ok: boolean;
+                        path: string;
+                        worker_id: string;
                     };
                 };
             };

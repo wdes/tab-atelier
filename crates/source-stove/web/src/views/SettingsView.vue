@@ -6,7 +6,7 @@ import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { formatDateTime, getTimeZone, setTimeZone } from '../datetime'
-import type { AiConnectorView, PromptBudget, ReviewPrompt } from '../types'
+import type { AiConnectorView, CloneRootTestResponse, PromptBudget, ReviewPrompt } from '../types'
 
 const timezone = ref(getTimeZone())
 const loading = ref(true)
@@ -34,6 +34,12 @@ const reviewPrompts = ref<ReviewPrompt[]>([])
 const promptsSaving = ref(false)
 const promptsError = ref('')
 const promptsNotice = ref('')
+const cloneRoot = ref('')
+const cloneRootSaving = ref(false)
+const cloneRootTesting = ref(false)
+const cloneRootError = ref('')
+const cloneRootNotice = ref('')
+const cloneRootTest = ref<CloneRootTestResponse | null>(null)
 
 const zones = [
   'UTC',
@@ -98,6 +104,7 @@ async function load(): Promise<void> {
     setTimeZone(settings.timezone)
     aiToolOptions.value = settings.ai_tool_options
     reviewPrompts.value = settings.review_prompts.map((prompt) => ({ ...prompt }))
+    cloneRoot.value = settings.clone_root
     applyConnector(settings.ai_connector)
   } catch (caught) {
     timezoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
@@ -216,6 +223,36 @@ async function saveReviewPrompts(): Promise<void> {
     promptsError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     promptsSaving.value = false
+  }
+}
+
+async function saveCloneRoot(): Promise<void> {
+  cloneRootSaving.value = true
+  cloneRootError.value = ''
+  cloneRootNotice.value = ''
+  cloneRootTest.value = null
+  try {
+    const settings = await api.setCloneRoot(cloneRoot.value)
+    cloneRoot.value = settings.clone_root
+    cloneRootNotice.value = 'Saved the repository clone folder.'
+  } catch (caught) {
+    cloneRootError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    cloneRootSaving.value = false
+  }
+}
+
+async function testCloneRoot(): Promise<void> {
+  cloneRootTesting.value = true
+  cloneRootError.value = ''
+  cloneRootNotice.value = ''
+  cloneRootTest.value = null
+  try {
+    cloneRootTest.value = await api.testCloneRoot(cloneRoot.value)
+  } catch (caught) {
+    cloneRootError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    cloneRootTesting.value = false
   }
 }
 
@@ -412,6 +449,66 @@ onMounted(load)
           </form>
         </div>
       </div>
+      <div class="card repo-card mb-4">
+        <div class="card-body">
+          <h2 class="h5 mb-1 d-flex align-items-center gap-2">
+            <MdIcon name="projects" :size="20" />Repository clone folder
+          </h2>
+          <p class="text-muted small mb-3">
+            Workers keep local repository clones here and run Catbus with the analysed PR checkout as
+            the repository root. Defaults to the service state directory under <code>repositories</code>.
+          </p>
+          <FormError :message="cloneRootError" />
+          <div v-if="cloneRootNotice" class="alert alert-success small py-2 mb-2" role="status">
+            {{ cloneRootNotice }}
+          </div>
+          <div class="d-flex flex-wrap gap-2 align-items-center">
+            <input
+              id="clone-root"
+              v-model="cloneRoot"
+              class="form-control font-monospace clone-root-input"
+              placeholder="/path/to/repositories"
+              aria-label="Repository clone folder"
+            />
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="cloneRootSaving"
+              @click="saveCloneRoot"
+            >
+              {{ cloneRootSaving ? 'Saving...' : 'Save folder' }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-outline-dark"
+              :disabled="cloneRootTesting"
+              @click="testCloneRoot"
+            >
+              {{ cloneRootTesting ? 'Testing...' : 'Test worker access' }}
+            </button>
+          </div>
+          <div v-if="cloneRootTest" class="alert small py-2 mt-2 mb-0" :class="cloneRootTest.ok ? 'alert-success' : 'alert-danger'">
+            <strong>{{ cloneRootTest.ok ? 'Worker access OK' : 'Worker access failed' }}</strong>
+            <span v-if="cloneRootTest.worker_id"> (worker {{ cloneRootTest.worker_id }})</span>:
+            {{ cloneRootTest.message }}
+          </div>
+          <details class="small text-muted mt-2 mb-0">
+            <summary>Custom path under systemd</summary>
+            <p class="mb-1 mt-1">
+              The default state-directory path is already writable. For another path, create it and
+              give it to <code>source-stove</code>, then add a drop-in for
+              <code>source-stove-worker.service</code>:
+            </p>
+            <pre class="mb-0 small">[Service]
+BindPaths=/path/to/clones
+ReadWritePaths=/path/to/clones</pre>
+            <p class="mb-0 mt-1">
+              Reload systemd, restart <code>source-stove-worker</code>, then use Test worker access.
+            </p>
+          </details>
+        </div>
+      </div>
+
       <div class="card repo-card mb-4">
         <div class="card-body">
           <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
