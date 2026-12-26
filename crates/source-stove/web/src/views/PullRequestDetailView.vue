@@ -328,6 +328,9 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   reviewSaved.value = false
+  labelEditorOpen.value = false
+  labelSaveError.value = ''
+  labelSaveSuccess.value = false
   imageViewModes.value = {}
   imageErrors.value = {}
   imageAttempts.value = {}
@@ -372,10 +375,12 @@ function onReviewModalKeydown(event: KeyboardEvent): void {
   attemptCloseReviewModal()
 }
 
-function toggleLabelEditor(): void {
-  labelSaveError.value = ''
-  labelSaveSuccess.value = false
-  labelEditorOpen.value = !labelEditorOpen.value
+function setLabelEditorOpen(open: boolean): void {
+  if (open) {
+    labelSaveError.value = ''
+    labelSaveSuccess.value = false
+  }
+  labelEditorOpen.value = open
 }
 
 async function applyLabels(names: string[]): Promise<void> {
@@ -438,9 +443,7 @@ function onPageKeydown(event: KeyboardEvent): void {
     return
   }
   event.preventDefault()
-  labelSaveError.value = ''
-  labelSaveSuccess.value = false
-  labelEditorOpen.value = true
+  setLabelEditorOpen(true)
 }
 
 async function refreshFromToast(): Promise<void> {
@@ -647,21 +650,6 @@ function reviewStateClass(state: string | null | undefined): string {
   }
   return 'text-bg-secondary'
 }
-
-function labelStyle(label: LabelItem): Record<string, string> {
-  if (!label.color) {
-    return {}
-  }
-  const hex = label.color.startsWith('#') ? label.color : `#${label.color}`
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
-    return {}
-  }
-  const red = Number.parseInt(hex.slice(1, 3), 16)
-  const green = Number.parseInt(hex.slice(3, 5), 16)
-  const blue = Number.parseInt(hex.slice(5, 7), 16)
-  const luminance = 0.299 * red + 0.587 * green + 0.114 * blue
-  return { backgroundColor: hex, color: luminance > 150 ? '#111111' : '#ffffff' }
-}
 </script>
 
 <template>
@@ -676,33 +664,17 @@ function labelStyle(label: LabelItem): Record<string, string> {
           </h1>
           <div
             v-if="detail"
-            class="d-flex flex-wrap align-items-center gap-1 mb-2 position-relative"
+            class="d-flex flex-wrap align-items-center gap-1 mb-2"
           >
-            <span
-              v-for="label in detail.labels"
-              :key="label.name"
-              class="badge pr-label"
-              :style="labelStyle(label)"
-            >
-              {{ label.name }}
-            </span>
-            <button
-              type="button"
-              class="btn btn-link btn-sm p-0 label-edit-trigger"
-              data-label-editor-trigger
-              :title="labelEditorOpen ? 'Close label editor' : 'Edit labels (L)'"
-              @click="toggleLabelEditor"
-            >
-              {{ detail.labels.length > 0 ? 'Edit labels' : 'Add labels' }}
-            </button>
-            <SavedIndicator v-if="labelSaveSuccess" title="Labels saved" />
             <LabelEditor
-              v-if="labelEditorOpen"
               :labels="detail.labels"
               :available-labels="detail.available_labels"
+              :open="labelEditorOpen"
+              :trigger-title="labelEditorOpen ? 'Close label editor' : 'Edit labels (L)'"
+              @update:open="setLabelEditorOpen"
               @save="applyLabels"
-              @close="labelEditorOpen = false"
             />
+            <SavedIndicator v-if="labelSaveSuccess" title="Labels saved" />
           </div>
           <div v-if="labelSaveError" class="alert alert-danger small py-1 px-2 mb-2">
             {{ labelSaveError }}

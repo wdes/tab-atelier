@@ -728,6 +728,10 @@ table.table {
   border-bottom: 3px solid var(--stove-success);
 }
 
+.repo-card:has(.label-editor-popover) {
+  z-index: 1060;
+}
+
 .repo-card .project-link {
   color: var(--stove-accent);
 }

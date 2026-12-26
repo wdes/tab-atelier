@@ -10,8 +10,8 @@ use std::time::Duration;
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, ImapAccount, ImapAccountView, ImapFolder,
-    ProjectView, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview, PullRequestFileView,
-    PullRequestLabelsResponse, PullRequestReviewActionResponse, PullRequestReviewResponse, PullRequestReviewSnapshot,
+    LabelsResponse, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview,
+    PullRequestFileView, PullRequestReviewActionResponse, PullRequestReviewResponse, PullRequestReviewSnapshot,
     RepoCounts, Repository, RepositoryView, Source, SourceView, TokenScopeInfo, UserData, UserSettings,
     UserSettingsView, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus,
     WorkflowTargetResult, WorkflowTargetStatus,
@@ -853,7 +853,7 @@ fn cache_assignees_in_user(user: &mut UserData, repository_id: &str, number: u64
             if item.assignees_known && item.assignees == assignees {
                 false
             } else {
-                item.assignees.clone_from_slice(assignees);
+                item.assignees = assignees.to_vec();
                 item.assignees_known = true;
                 true
             }
@@ -1168,22 +1168,22 @@ pub(crate) fn fetch_pull_request_assignees(
     Ok(PullRequestAssigneesResponse { assignees })
 }
 
-/// Replace the labels attached to one pull/merge request.
-///
-/// # Errors
-///
-/// Returns `(status, message)` for validation, missing repositories or provider failures.
-pub(crate) fn set_pull_request_labels(
-    state: &AppState,
-    username: &str,
-    repository_id: &str,
-    number: u64,
-    requested: &[String],
-    actor: &AuditActor,
-) -> Result<PullRequestLabelsResponse, (u16, String)> {
-    if number == 0 {
-        return Err((400, "pull request number must be positive".to_owned()));
+#[derive(Clone, Copy)]
+enum LabelTarget {
+    PullRequest,
+    Issue,
+}
+
+impl LabelTarget {
+    const fn noun(self) -> &'static str {
+        match self {
+            Self::PullRequest => "pull request",
+            Self::Issue => "issue",
+        }
     }
+}
+
+fn normalize_label_request(requested: &[String]) -> Result<Vec<String>, (u16, String)> {
     let mut labels = Vec::new();
     for raw in requested {
         let name = raw.trim();
@@ -1200,21 +1200,27 @@ pub(crate) fn set_pull_request_labels(
     if labels.len() > 100 {
         return Err((400, "too many labels".to_owned()));
     }
-    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
-    let provider = state
-        .providers
-        .get(&source.provider)
-        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
-    let cached = cached_repository_labels(state, username, repository_id);
-    let updated = provider
-        .update_pull_request_labels(&source, &repository, number, &labels, actor)
-        .map_err(|error| (502, error.to_string()))?;
+    Ok(labels)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_updated_labels(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    provider: &dyn Provider,
+    source: &Source,
+    repository: &Repository,
+    labels: &[String],
+    cached: Option<&[LabelItem]>,
+    updated: Vec<LabelItem>,
+    actor: &AuditActor,
+) -> Vec<LabelItem> {
     let mut resolved = if updated.is_empty() {
         labels
             .iter()
             .map(|name| {
                 cached
-                    .as_ref()
                     .and_then(|labels| labels.iter().find(|label| label.name == *name))
                     .cloned()
                     .unwrap_or_else(|| LabelItem {
@@ -1229,20 +1235,19 @@ pub(crate) fn set_pull_request_labels(
             .into_iter()
             .map(|label| {
                 cached
-                    .as_ref()
                     .and_then(|labels| labels.iter().find(|cached_label| cached_label.name == label.name))
                     .cloned()
                     .unwrap_or(label)
             })
             .collect::<Vec<_>>()
     };
-    let cache_missing = cached.as_ref().is_none_or(|cached_labels| {
+    let cache_missing = cached.is_none_or(|cached_labels| {
         resolved
             .iter()
             .any(|label| !cached_labels.iter().any(|cached_label| cached_label.name == label.name))
     });
     if cache_missing {
-        match refresh_repository_labels(state, username, repository_id, provider, &source, &repository, actor) {
+        match refresh_repository_labels(state, username, repository_id, provider, source, repository, actor) {
             Ok(fresh) => {
                 resolved = resolved
                     .into_iter()
@@ -1260,7 +1265,176 @@ pub(crate) fn set_pull_request_labels(
             }
         }
     }
-    Ok(PullRequestLabelsResponse { labels: resolved })
+    resolved
+}
+
+fn update_cached_listing_labels(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    target: LabelTarget,
+    number: u64,
+    labels: &[LabelItem],
+) -> Result<(), (u16, String)> {
+    let mut data = state.lock_data();
+    let changed = {
+        let user = data.user_mut(username);
+        let Some(cache) = user.listing_cache.get_mut(repository_id) else {
+            return Ok(());
+        };
+        match target {
+            LabelTarget::PullRequest => {
+                if let Some(item) = cache
+                    .pull_requests
+                    .as_mut()
+                    .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+                {
+                    if item.labels == labels {
+                        false
+                    } else {
+                        item.labels = labels.to_vec();
+                        true
+                    }
+                } else {
+                    false
+                }
+            }
+            LabelTarget::Issue => {
+                if let Some(item) = cache
+                    .issues
+                    .as_mut()
+                    .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+                {
+                    if item.labels == labels {
+                        false
+                    } else {
+                        item.labels = labels.to_vec();
+                        true
+                    }
+                } else {
+                    false
+                }
+            }
+        }
+    };
+    if changed {
+        data.save().map_err(|error| (500, error))?;
+    }
+    Ok(())
+}
+
+/// Return repository label definitions, using the persisted cache when present.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories or provider failures.
+pub(crate) fn get_repository_labels(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    actor: &AuditActor,
+) -> Result<LabelsResponse, (u16, String)> {
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let labels = match cached_repository_labels(state, username, repository_id) {
+        Some(labels) => labels,
+        None => refresh_repository_labels(state, username, repository_id, provider, &source, &repository, actor)?,
+    };
+    Ok(LabelsResponse { labels })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replace_labels(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    requested: &[String],
+    actor: &AuditActor,
+    target: LabelTarget,
+) -> Result<LabelsResponse, (u16, String)> {
+    if number == 0 {
+        return Err((400, format!("{} number must be positive", target.noun())));
+    }
+    let labels = normalize_label_request(requested)?;
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let cached = cached_repository_labels(state, username, repository_id);
+    let updated = match target {
+        LabelTarget::PullRequest => provider.update_pull_request_labels(&source, &repository, number, &labels, actor),
+        LabelTarget::Issue => provider.update_issue_labels(&source, &repository, number, &labels, actor),
+    }
+    .map_err(|error| (502, error.to_string()))?;
+    let resolved = resolve_updated_labels(
+        state,
+        username,
+        repository_id,
+        provider,
+        &source,
+        &repository,
+        &labels,
+        cached.as_deref(),
+        updated,
+        actor,
+    );
+    update_cached_listing_labels(state, username, repository_id, target, number, &resolved)?;
+    Ok(LabelsResponse { labels: resolved })
+}
+
+/// Replace the labels attached to one pull/merge request.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// provider failures.
+pub(crate) fn set_pull_request_labels(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    requested: &[String],
+    actor: &AuditActor,
+) -> Result<LabelsResponse, (u16, String)> {
+    replace_labels(
+        state,
+        username,
+        repository_id,
+        number,
+        requested,
+        actor,
+        LabelTarget::PullRequest,
+    )
+}
+
+/// Replace the labels attached to one issue.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// provider failures.
+pub(crate) fn set_issue_labels(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    requested: &[String],
+    actor: &AuditActor,
+) -> Result<LabelsResponse, (u16, String)> {
+    replace_labels(
+        state,
+        username,
+        repository_id,
+        number,
+        requested,
+        actor,
+        LabelTarget::Issue,
+    )
 }
 
 /// Fetch raw bytes for one image file at a commit or ref in a repository.

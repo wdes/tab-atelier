@@ -12,7 +12,7 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 
 use crate::audit::AuditEntry;
 use crate::data::{
-    ImapAccountView, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestLabelsResponse,
+    ImapAccountView, LabelsResponse, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView,
     PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView, SourceView, UserSettingsView,
     WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
@@ -20,7 +20,7 @@ use crate::providers::ProviderDescriptor;
 use crate::routes::{
     ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
     ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
-    RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetPullRequestLabelsRequest,
+    RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetLabelsRequest,
     SetPullRequestReviewRequest, UpdateSettingsRequest, UpdateSource,
 };
 use crate::workers::WorkerInfo;
@@ -129,6 +129,21 @@ pub fn routes() -> Vec<Route> {
         .operation_id("repositories.pullRequests")
         .ok::<RepositoryPullRequestsResponse>("Repository pull requests"),
         Route::get(
+            "/api/repositories/{id}/labels",
+            "Repositories",
+            "List repository label definitions",
+        )
+        .operation_id("repositories.labels")
+        .ok::<LabelsResponse>("Repository labels"),
+        Route::put(
+            "/api/repositories/{id}/issues/{number}/labels",
+            "Repositories",
+            "Replace issue labels",
+        )
+        .operation_id("repositories.setIssueLabels")
+        .body::<SetLabelsRequest>("Labels to apply")
+        .ok::<LabelsResponse>("Updated labels"),
+        Route::get(
             "/api/repositories/{id}/pull-requests/{number}",
             "Repositories",
             "Pull request detail",
@@ -174,8 +189,8 @@ pub fn routes() -> Vec<Route> {
             "Replace pull request labels",
         )
         .operation_id("repositories.setLabels")
-        .body::<SetPullRequestLabelsRequest>("Labels to apply")
-        .ok::<PullRequestLabelsResponse>("Updated labels"),
+        .body::<SetLabelsRequest>("Labels to apply")
+        .ok::<LabelsResponse>("Updated labels"),
         Route::get("/api/projects", "Projects", "List projects")
             .operation_id("projects.list")
             .ok::<Vec<ProjectView>>("Projects"),

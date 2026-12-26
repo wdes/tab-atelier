@@ -699,6 +699,30 @@ impl Provider for GitLabProvider {
         Ok(parse_labels(value.get("labels")))
     }
 
+    fn update_issue_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        labels: &[String],
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::project_api_url(&api, repository, &["issues", &number_text])?;
+        let payload = serde_json::json!({"labels": labels.join(",")});
+        let response =
+            self.http
+                .put_json_accepted(&url, &borrowed, &payload, actor, "GitLab update issue labels", &[])?;
+        let value: Value = response.json("GitLab update issue labels")?;
+        Ok(parse_labels(value.get("labels")))
+    }
+
     fn fetch_file_bytes(
         &self,
         source: &Source,

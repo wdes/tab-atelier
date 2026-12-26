@@ -2993,6 +2993,125 @@
         ]
       }
     },
+    "/api/repositories/{id}/issues/{number}/labels": {
+      "put": {
+        "operationId": "repositories.setIssueLabels",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Labels to apply",
+              "schema": {
+                "properties": {
+                  "labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "labels"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned with repository labels or after replacing labels on an issue or pull request.",
+                  "properties": {
+                    "labels": {
+                      "items": {
+                        "$ref": "#/components/schemas/LabelItem"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "labels"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated labels"
+          }
+        },
+        "summary": "Replace issue labels",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/labels": {
+      "get": {
+        "operationId": "repositories.labels",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned with repository labels or after replacing labels on an issue or pull request.",
+                  "properties": {
+                    "labels": {
+                      "items": {
+                        "$ref": "#/components/schemas/LabelItem"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "labels"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Repository labels"
+          }
+        },
+        "summary": "List repository label definitions",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
     "/api/repositories/{id}/pull-requests": {
       "get": {
         "operationId": "repositories.pullRequests",
@@ -3388,7 +3507,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "description": "Response returned after replacing the labels on one pull request.",
+                  "description": "Response returned with repository labels or after replacing labels on an issue or pull request.",
                   "properties": {
                     "labels": {
                       "items": {

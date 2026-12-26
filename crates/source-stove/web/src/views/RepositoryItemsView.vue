@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDate } from '../datetime'
 import BackButton from '../components/BackButton.vue'
+import LabelEditor from '../components/LabelEditor.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
@@ -28,6 +29,9 @@ const repository = ref<RepositoryView | null>(null)
 const issues = ref<IssueItem[]>([])
 const pullRequests = ref<PullRequestItem[]>([])
 const pendingUpdate = ref<RealtimeUpdate | null>(null)
+const availableLabels = ref<LabelItem[]>([])
+const labelEditorNumber = ref<number | null>(null)
+const labelError = ref('')
 const prListContainer = ref<HTMLElement | null>(null)
 const assigneeErrors = ref<Record<number, boolean>>({})
 const assigneeRequests = new Set<number>()
@@ -49,11 +53,24 @@ async function fetchListing(): Promise<void> {
   }
 }
 
+async function loadAvailableLabels(): Promise<void> {
+  try {
+    const result = await api.repositoryLabels(props.repositoryId)
+    availableLabels.value = result.labels
+  } catch {
+    availableLabels.value = []
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
+  labelError.value = ''
+  labelEditorNumber.value = null
+  availableLabels.value = []
   try {
     await fetchListing()
+    void loadAvailableLabels()
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
@@ -64,9 +81,12 @@ async function load(): Promise<void> {
 async function refreshAll(): Promise<void> {
   refreshing.value = true
   error.value = ''
+  labelError.value = ''
+  labelEditorNumber.value = null
   try {
     await api.refreshRepository(props.repositoryId)
     await fetchListing()
+    void loadAvailableLabels()
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
@@ -208,19 +228,68 @@ const pullRequestGroups = computed(() => {
     }))
 })
 
-function labelStyle(label: LabelItem): Record<string, string> {
-  if (!label.color) {
-    return {}
+const labelOptions = computed(() => {
+  const map = new Map<string, LabelItem>()
+  for (const label of availableLabels.value) {
+    if (!map.has(label.name)) {
+      map.set(label.name, label)
+    }
   }
-  const hex = label.color.startsWith('#') ? label.color : `#${label.color}`
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
-    return {}
+  for (const item of [...issues.value, ...pullRequests.value]) {
+    for (const label of item.labels) {
+      if (!map.has(label.name)) {
+        map.set(label.name, label)
+      }
+    }
   }
-  const red = Number.parseInt(hex.slice(1, 3), 16)
-  const green = Number.parseInt(hex.slice(3, 5), 16)
-  const blue = Number.parseInt(hex.slice(5, 7), 16)
-  const luminance = 0.299 * red + 0.587 * green + 0.114 * blue
-  return { backgroundColor: hex, color: luminance > 150 ? '#111111' : '#ffffff' }
+  return [...map.values()]
+})
+
+function setLabelEditorOpen(number: number, open: boolean): void {
+  if (open) {
+    labelError.value = ''
+    labelEditorNumber.value = number
+  } else if (labelEditorNumber.value === number) {
+    labelEditorNumber.value = null
+  }
+}
+
+function labelMetadata(names: string[]): LabelItem[] {
+  const map = new Map(labelOptions.value.map((label) => [label.name, label]))
+  return names.map(
+    (name) =>
+      map.get(name) ?? {
+        name,
+        color: null,
+        description: null,
+      },
+  )
+}
+
+async function saveLabels(number: number, names: string[]): Promise<void> {
+  labelError.value = ''
+  const target =
+    props.kind === 'issues'
+      ? issues.value.find((issue) => issue.number === number)
+      : pullRequests.value.find((pullRequest) => pullRequest.number === number)
+  const previous = target ? target.labels : []
+  if (target) {
+    target.labels = labelMetadata(names)
+  }
+  try {
+    const response =
+      props.kind === 'issues'
+        ? await api.setIssueLabels(props.repositoryId, number, names)
+        : await api.setPullRequestLabels(props.repositoryId, number, names)
+    if (target) {
+      target.labels = response.labels
+    }
+  } catch (caught) {
+    if (target) {
+      target.labels = previous
+    }
+    labelError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  }
 }
 
 function initials(person: Person): string {
@@ -286,6 +355,7 @@ function initials(person: Person): string {
     </div>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <div v-if="labelError" class="alert alert-danger py-2 small">{{ labelError }}</div>
     <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
 
     <template v-else-if="kind === 'issues'">
@@ -314,20 +384,16 @@ function initials(person: Person): string {
               </span>
             </div>
 
-            <div v-if="issue.labels.length > 0" class="mt-2 d-flex flex-wrap align-items-center gap-1">
-              <span class="small text-muted d-inline-flex align-items-center gap-1 me-1">
-                <MdIcon name="label" :size="14" />Labels:
-              </span>
-              <span
-                v-for="label in issue.labels"
-                :key="label.name"
-                class="badge rounded-pill"
-                :class="label.color ? '' : 'text-bg-secondary'"
-                :style="labelStyle(label)"
-              >
-                {{ label.name }}
-              </span>
-            </div>
+            <LabelEditor
+              class="mt-2"
+              :labels="issue.labels"
+              :available-labels="labelOptions"
+              :open="labelEditorNumber === issue.number"
+              show-prefix
+              title="Apply labels to this issue"
+              @update:open="setLabelEditorOpen(issue.number, $event)"
+              @save="saveLabels(issue.number, $event)"
+            />
 
             <div
               v-if="issue.assignees.length > 0"
@@ -409,23 +475,15 @@ function initials(person: Person): string {
                   </span>
                 </div>
 
-                <div
-                  v-if="pullRequest.labels.length > 0"
-                  class="mt-2 d-flex flex-wrap align-items-center gap-1"
-                >
-                  <span class="small text-muted d-inline-flex align-items-center gap-1 me-1">
-                    <MdIcon name="label" :size="14" />Labels:
-                  </span>
-                  <span
-                    v-for="label in pullRequest.labels"
-                    :key="label.name"
-                    class="badge rounded-pill"
-                    :class="label.color ? '' : 'text-bg-secondary'"
-                    :style="labelStyle(label)"
-                  >
-                    {{ label.name }}
-                  </span>
-                </div>
+                <LabelEditor
+                  class="mt-2"
+                  :labels="pullRequest.labels"
+                  :available-labels="labelOptions"
+                  :open="labelEditorNumber === pullRequest.number"
+                  show-prefix
+                  @update:open="setLabelEditorOpen(pullRequest.number, $event)"
+                  @save="saveLabels(pullRequest.number, $event)"
+                />
 
                 <div class="mt-2 d-flex flex-wrap align-items-center gap-3">
                   <div class="d-flex flex-wrap align-items-center gap-2">

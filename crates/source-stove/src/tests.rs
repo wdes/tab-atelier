@@ -5702,6 +5702,20 @@ fn providers_list_and_update_repository_labels() {
         .unwrap();
     let payload: Value = serde_json::from_str(&request.body).unwrap();
     assert_eq!(payload["labels"], json!(["bug"]));
+    let issue_updated = registry
+        .get("github")
+        .unwrap()
+        .update_issue_labels(&github_source, &github_repo, 20, &["bug".to_owned()], &actor)
+        .unwrap();
+    assert_eq!(issue_updated[0].name, "bug");
+    assert_eq!(
+        github_mock
+            .requests()
+            .into_iter()
+            .filter(|request| request.method == "PUT")
+            .count(),
+        2
+    );
 
     let gitea_mock = MockServer::start(|request| {
         if (request.method == "GET" && request.path.starts_with("/api/v1/repos/acme/widget/labels?"))
@@ -5736,12 +5750,20 @@ fn providers_list_and_update_repository_labels() {
         .unwrap();
     let payload: Value = serde_json::from_str(&request.body).unwrap();
     assert_eq!(payload["labels"], json!(["bug"]));
+    let issue_updated = registry
+        .get("gitea")
+        .unwrap()
+        .update_issue_labels(&gitea_source, &github_repo, 20, &["bug".to_owned()], &actor)
+        .unwrap();
+    assert_eq!(issue_updated[0].name, "bug");
 
     let gitlab_mock = MockServer::start(|request| {
         if request.method == "GET" && request.path.starts_with("/api/v4/projects/42/labels?") {
             MockResponse::json(json!([{"name": "bug", "color": "d73a4a", "description": "Broken thing"}]))
         } else if request.method == "PUT" && request.path == "/api/v4/projects/42/merge_requests/20" {
             MockResponse::json(json!({"labels": ["bug", "enhancement"]}))
+        } else if request.method == "PUT" && request.path == "/api/v4/projects/42/issues/20" {
+            MockResponse::json(json!({"labels": ["bug"]}))
         } else {
             MockResponse {
                 status: 404,
@@ -5776,6 +5798,19 @@ fn providers_list_and_update_repository_labels() {
         .unwrap();
     let payload: Value = serde_json::from_str(&request.body).unwrap();
     assert_eq!(payload["labels"], "bug,enhancement");
+    let issue_updated = registry
+        .get("gitlab")
+        .unwrap()
+        .update_issue_labels(&gitlab_source, &github_repo, 20, &["bug".to_owned()], &actor)
+        .unwrap();
+    assert_eq!(issue_updated[0].name, "bug");
+    let issue_request = gitlab_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT" && request.path.ends_with("/issues/20"))
+        .unwrap();
+    let issue_payload: Value = serde_json::from_str(&issue_request.body).unwrap();
+    assert_eq!(issue_payload["labels"], "bug");
 }
 
 #[test]
@@ -5806,6 +5841,18 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             fetches.fetch_add(1, Ordering::Relaxed);
             MockResponse::json(json!([
                 {"name": "bug", "color": "d73a4a", "description": "Broken thing"},
+                {"name": "enhancement", "color": "a2eeef", "description": "New feature"}
+            ]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/issues?") {
+            MockResponse::json(json!([{
+                "number": 7, "title": "Issue seven", "state": "open",
+                "html_url": "https://github.test/acme/widget/issues/7",
+                "labels": [{"name": "bug", "color": "d73a4a"}],
+                "created_at": "2026-01-01T00:00:00Z",
+                "user": {"login": "bob", "name": "Bob"}
+            }]))
+        } else if request.method == "PUT" && path == "/api/v3/repos/acme/widget/issues/7/labels" {
+            MockResponse::json(json!([
                 {"name": "enhancement", "color": "a2eeef", "description": "New feature"}
             ]))
         } else if request.method == "PUT" && path == "/api/v3/repos/acme/widget/issues/20/labels" {
@@ -5898,6 +5945,26 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
         .unwrap();
     let payload: Value = serde_json::from_str(&request.body).unwrap();
     assert_eq!(payload["labels"], json!(["bug", "enhancement"]));
+
+    let repository_labels = service::get_repository_labels(&state, "alice", "repo-widget", &actor).unwrap();
+    assert!(repository_labels.labels.iter().any(|label| label.name == "enhancement"));
+    assert_eq!(label_fetches.load(Ordering::Relaxed), 2);
+    let (_, issues) = service::list_repository_issues(&state, "alice", "repo-widget", &actor).unwrap();
+    assert_eq!(issues[0].labels[0].name, "bug");
+    let issue_response =
+        service::set_issue_labels(&state, "alice", "repo-widget", 7, &["enhancement".to_owned()], &actor).unwrap();
+    assert_eq!(issue_response.labels.len(), 1);
+    assert_eq!(issue_response.labels[0].name, "enhancement");
+    assert_eq!(issue_response.labels[0].description.as_deref(), Some("New feature"));
+    let (_, issues_after) = service::list_repository_issues(&state, "alice", "repo-widget", &actor).unwrap();
+    assert_eq!(issues_after[0].labels[0].name, "enhancement");
+    let issue_request = mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT" && request.path.ends_with("/issues/7/labels"))
+        .unwrap();
+    let issue_payload: Value = serde_json::from_str(&issue_request.body).unwrap();
+    assert_eq!(issue_payload["labels"], json!(["enhancement"]));
 }
 
 #[test]

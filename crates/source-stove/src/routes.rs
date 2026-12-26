@@ -158,7 +158,7 @@ pub struct PullRequestReviewActionRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct SetPullRequestLabelsRequest {
+pub struct SetLabelsRequest {
     labels: Vec<String>,
 }
 
@@ -1164,11 +1164,28 @@ pub async fn pull_request_assignees(id: &str, number: u64, user: AuthUser, state
     }
 }
 
+#[get("/api/repositories/<id>/labels")]
+pub async fn repository_labels(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || {
+        service::get_repository_labels(&task_state, &username, &repository_id, &AuditActor::user(&username))
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[put("/api/repositories/<id>/pull-requests/<number>/labels", data = "<body>")]
 pub async fn pull_request_labels(
     id: &str,
     number: u64,
-    body: Json<SetPullRequestLabelsRequest>,
+    body: Json<SetLabelsRequest>,
     user: AuthUser,
     state: Held<'_>,
 ) -> Reply {
@@ -1179,6 +1196,37 @@ pub async fn pull_request_labels(
     let labels = body.labels.clone();
     match blocking(move || {
         service::set_pull_request_labels(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &labels,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[put("/api/repositories/<id>/issues/<number>/labels", data = "<body>")]
+pub async fn issue_labels(
+    id: &str,
+    number: u64,
+    body: Json<SetLabelsRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let labels = body.labels.clone();
+    match blocking(move || {
+        service::set_issue_labels(
             &task_state,
             &username,
             &repository_id,
@@ -1469,11 +1517,13 @@ pub fn all() -> Vec<rocket::Route> {
         list_workers,
         repository_issues,
         repository_pull_requests,
+        repository_labels,
         repository_pull_request_detail,
         pull_request_file_review,
         pull_request_review_action,
         pull_request_assignees,
         pull_request_labels,
+        issue_labels,
         pull_request_image,
         realtime_socket,
         openapi_document,

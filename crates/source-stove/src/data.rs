@@ -423,9 +423,9 @@ pub struct PullRequestDetailView {
     pub total_count: usize,
 }
 
-/// Response returned after replacing the labels on one pull request.
+/// Response returned with repository labels or after replacing labels on an issue or pull request.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
-pub struct PullRequestLabelsResponse {
+pub struct LabelsResponse {
     pub labels: Vec<LabelItem>,
 }
 

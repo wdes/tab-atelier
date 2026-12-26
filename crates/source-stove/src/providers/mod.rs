@@ -614,6 +614,25 @@ pub trait Provider: Send + Sync {
         ))
     }
 
+    /// Replace the labels attached to an issue.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn update_issue_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        labels: &[String],
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support updating issue labels".to_owned(),
+        ))
+    }
+
     /// Fetch one repository file's raw bytes at a commit or ref.
     ///
     /// # Errors

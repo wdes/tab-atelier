@@ -43,6 +43,7 @@ export const api = {
   refreshRepository: (id: string) => generated.repositories.refresh({ path: { id } }),
   repositoryIssues: (id: string) => generated.repositories.issues({ path: { id } }),
   repositoryPullRequests: (id: string) => generated.repositories.pullRequests({ path: { id } }),
+  repositoryLabels: (id: string) => generated.repositories.labels({ path: { id } }),
   repositoryPullRequest: (id: string, number: number) =>
     generated.repositories.pullRequest({ path: { id, number: String(number) } }),
   setPullRequestFileReview: (
@@ -70,6 +71,12 @@ export const api = {
 
   setPullRequestLabels: (id: string, number: number, labels: string[]) =>
     generated.repositories.setLabels({
+      path: { id, number: String(number) },
+      body: { labels },
+    }),
+
+  setIssueLabels: (id: string, number: number, labels: string[]) =>
+    generated.repositories.setIssueLabels({
       path: { id, number: String(number) },
       body: { labels },
     }),
