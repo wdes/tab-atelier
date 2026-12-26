@@ -3450,6 +3450,91 @@ fn scan_web_sources(directory: &std::path::Path, problems: &mut Vec<String>) {
 }
 
 #[test]
+fn gitea_pull_request_detail_reads_raw_diff_without_inline_patch() {
+    let gitea = MockServer::start(|request| {
+        let path = request.path.as_str();
+        if path == "/api/v1/repos/org/tool/pulls/5" {
+            MockResponse::json(json!({
+                "number": 5,
+                "title": "Gitea PR",
+                "state": "open",
+                "user": {"login": "alice", "full_name": "Alice"},
+                "head": {"ref": "feature/gitea"},
+                "base": {"ref": "main"},
+                "created_at": "2026-01-01T10:00:00Z",
+                "updated_at": "2026-01-02T10:00:00Z",
+                "html_url": "https://gitea.test/org/tool/pulls/5"
+            }))
+        } else if path.starts_with("/api/v1/repos/org/tool/pulls/5/files") {
+            MockResponse::json(json!([
+                {
+                    "filename": "src/a.php",
+                    "status": "modified",
+                    "additions": 1,
+                    "deletions": 1
+                },
+                {
+                    "filename": "img.png",
+                    "status": "modified",
+                    "additions": 0,
+                    "deletions": 0
+                }
+            ]))
+        } else if path == "/api/v1/repos/org/tool/pulls/5.diff" {
+            MockResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: "diff --git a/src/a.php b/src/a.php\n--- a/src/a.php\n+++ b/src/a.php\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n"
+                    .to_owned(),
+            }
+        } else if path == "/api/v1/repos/org/tool/pulls/5/reviews" {
+            MockResponse::json(json!([]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("gitea", &gitea.base_url);
+    let repository = Repository {
+        id: "repo-gitea".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "9".to_owned(),
+        path: "org/tool".to_owned(),
+        name: "tool".to_owned(),
+        description: None,
+        web_url: "https://gitea.test/org/tool".to_owned(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: Some(true),
+        has_pull_requests: Some(true),
+    };
+    let detail = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_pull_request_detail(&source, &repository, 5, &AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(detail.files.len(), 2);
+    assert_eq!(detail.files[0].path, "src/a.php");
+    assert!(!detail.files[0].binary);
+    assert!(detail.files[0].diff.contains("@@ -1 +1 @@"));
+    assert!(detail.files[0].diff.contains("+new"));
+    assert!(!detail.files[0].content_hash.is_empty());
+    assert_eq!(detail.files[1].path, "img.png");
+    assert!(detail.files[1].binary);
+}
+
+#[test]
 fn web_sources_forbid_any_and_unknown_types() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src");
     let mut problems = Vec::new();

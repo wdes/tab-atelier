@@ -389,6 +389,7 @@ impl Provider for GiteaProvider {
         Ok(pull_requests)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn fetch_pull_request_detail(
         &self,
         source: &Source,
@@ -408,7 +409,7 @@ impl Provider for GiteaProvider {
             .http
             .get(&detail_url, &borrowed, actor, "Gitea pull request details")?;
         let meta: Value = response.json("Gitea pull request details")?;
-        let mut files = Vec::new();
+        let mut items = Vec::new();
         let mut page = 1_u32;
         loop {
             let mut url = Self::repo_api_url(&api, repository, &["pulls", &number_text, "files"])?;
@@ -416,32 +417,59 @@ impl Provider for GiteaProvider {
                 .append_pair("limit", "50")
                 .append_pair("page", &page.to_string());
             let response = self.http.get(&url, &borrowed, actor, "Gitea pull request files")?;
-            let items = json_array(&response.body, "Gitea pull request files")?;
-            let count = items.len();
-            for item in &items {
-                let Some(path) = string_field(item, "filename") else {
-                    continue;
-                };
-                let old_path = string_field(item, "previous_filename");
-                let status = string_field(item, "status").unwrap_or_else(|| "modified".to_owned());
-                let additions = parse_u64_field(item, "additions").unwrap_or(0);
-                let deletions = parse_u64_field(item, "deletions").unwrap_or(0);
-                let hunk_text = string_field(item, "patch");
-                let state_token = string_field(item, "sha");
-                files.push(build_pull_request_file(
-                    &path,
-                    old_path.as_deref(),
-                    &status,
-                    additions,
-                    deletions,
-                    hunk_text.as_deref(),
-                    state_token.as_deref(),
-                ));
-            }
+            let page_items = json_array(&response.body, "Gitea pull request files")?;
+            let count = page_items.len();
+            items.extend(page_items);
             if count < 50 || page >= 50 {
                 break;
             }
             page += 1;
+        }
+        // Gitea's changed-files endpoint returns metadata without patches. Fetch
+        // the raw unified diff endpoint when any file lacks an inline patch.
+        let mut diff_sections = BTreeMap::new();
+        if items.iter().any(|item| string_field(item, "patch").is_none()) {
+            let diff_name = format!("{number_text}.diff");
+            let diff_url = Self::repo_api_url(&api, repository, &["pulls", &diff_name])?;
+            match self.http.get(&diff_url, &borrowed, actor, "Gitea pull request diff") {
+                Ok(diff_response) => diff_sections = parse_gitea_diff(&diff_response.body),
+                Err(error) => log::warn!("source-stove: Gitea pull request diff unavailable: {error}"),
+            }
+        }
+        let mut files = Vec::new();
+        for item in &items {
+            let Some(path) = string_field(item, "filename") else {
+                continue;
+            };
+            let old_path = string_field(item, "previous_filename");
+            let status = string_field(item, "status").unwrap_or_else(|| "modified".to_owned());
+            let additions = parse_u64_field(item, "additions").unwrap_or(0);
+            let deletions = parse_u64_field(item, "deletions").unwrap_or(0);
+            let hunk_text = string_field(item, "patch");
+            let raw_section = diff_sections
+                .get(&path)
+                .or_else(|| old_path.as_ref().and_then(|old| diff_sections.get(old)));
+            let resolved_patch = if hunk_text.is_some() {
+                hunk_text
+            } else if let Some(section) = raw_section {
+                if section.binary {
+                    None
+                } else {
+                    Some(section.patch.clone())
+                }
+            } else {
+                None
+            };
+            let state_token = string_field(item, "sha");
+            files.push(build_pull_request_file(
+                &path,
+                old_path.as_deref(),
+                &status,
+                additions,
+                deletions,
+                resolved_patch.as_deref(),
+                state_token.as_deref(),
+            ));
         }
         let merged = meta.get("merged_at").is_some_and(|value| !value.is_null())
             || meta.get("merged").and_then(Value::as_bool).unwrap_or(false);
@@ -489,6 +517,75 @@ impl Provider for GiteaProvider {
             event_type: headers.get("x-gitea-event").map(str::to_owned),
         })
     }
+}
+
+#[derive(Clone)]
+struct GiteaDiffSection {
+    patch: String,
+    binary: bool,
+}
+
+fn gitea_diff_path(raw: &str) -> Option<String> {
+    let raw = raw.split('\t').next().unwrap_or(raw).trim();
+    if raw == "/dev/null" || raw.is_empty() {
+        return None;
+    }
+    let raw = raw.trim_matches('"');
+    let raw = raw.strip_prefix("a/").or_else(|| raw.strip_prefix("b/")).unwrap_or(raw);
+    Some(raw.to_owned())
+}
+
+fn parse_gitea_diff(text: &str) -> BTreeMap<String, GiteaDiffSection> {
+    let mut result = BTreeMap::new();
+    let mut section: Vec<&str> = Vec::new();
+    let flush = |lines: &[&str], result: &mut BTreeMap<String, GiteaDiffSection>| {
+        if lines.is_empty() {
+            return;
+        }
+        let mut old_path = None;
+        let mut new_path = None;
+        let mut hunk_start = None;
+        let mut binary = false;
+        for (index, line) in lines.iter().enumerate() {
+            if let Some(rest) = line.strip_prefix("--- ") {
+                old_path = gitea_diff_path(rest);
+            } else if let Some(rest) = line.strip_prefix("+++ ") {
+                new_path = gitea_diff_path(rest);
+            } else if line.starts_with("@@") {
+                hunk_start = Some(index);
+                break;
+            } else if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
+                binary = true;
+            }
+        }
+        let patch = if binary {
+            String::new()
+        } else if let Some(start) = hunk_start {
+            let mut body = lines[start..].join("\n");
+            body.push('\n');
+            body
+        } else {
+            String::new()
+        };
+        let section = GiteaDiffSection { patch, binary };
+        let key = new_path.or_else(|| old_path.clone());
+        if let Some(key) = key {
+            result.insert(key, section.clone());
+        }
+        if let Some(old) = old_path {
+            result.insert(old, section);
+        }
+    };
+    for line in text.lines() {
+        if line.starts_with("diff --git ") {
+            flush(&section, &mut result);
+            section = vec![line];
+        } else {
+            section.push(line);
+        }
+    }
+    flush(&section, &mut result);
+    result
 }
 
 fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, ProviderError> {

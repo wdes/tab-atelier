@@ -29,6 +29,49 @@ body {
   font-weight: 600;
 }
 
+.navbar-stove .navbar-toggler {
+  border-color: rgba(245, 237, 226, 0.45);
+}
+
+.navbar-stove .navbar-toggler:focus {
+  box-shadow: 0 0 0 0.2rem rgba(251, 191, 36, 0.25);
+}
+
+.navbar-stove .navbar-toggler-icon {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3e%3cpath stroke='rgba%28245, 237, 226, 0.95%29' stroke-linecap='round' stroke-miterlimit='10' stroke-width='2' d='M4 7h22M4 15h22M4 23h22'/%3e%3c/svg%3e");
+}
+
+.avatar-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 1.5rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  max-width: 1.5rem;
+  max-height: 1.5rem;
+  overflow: hidden;
+  border-radius: 50%;
+  object-fit: cover;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.avatar-bubble.avatar-approval {
+  border: 2px solid #198754;
+  background: #e8f5ed;
+  color: #146c43;
+}
+
+.avatar-bubble.avatar-assignee {
+  border: 2px solid #fd7e14;
+  background: #fff4e5;
+  color: #9a4a00;
+}
+
 .repo-card {
   border: 0;
   box-shadow: 0 0.25rem 1rem rgba(43, 33, 24, 0.08);
