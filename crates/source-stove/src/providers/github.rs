@@ -1064,14 +1064,25 @@ impl Provider for GitHubProvider {
             _ => return Err(ProviderError(format!("invalid review action `{action}`"))),
         };
         let payload = serde_json::json!({ "body": body, "event": event });
-        self.http.post_json_accepted(
+        let result = self.http.post_json_accepted(
             &url,
             &borrowed,
             &payload,
             actor,
             "GitHub submit pull request review",
             &[],
-        )?;
+        );
+        if let Err(error) = result {
+            let message = error.to_string();
+            if message.contains("Can not approve your own pull request")
+                || message.contains("Can not request changes on your own pull request")
+            {
+                return Err(ProviderError(
+                    "GitHub does not allow approving or requesting changes on your own pull request".to_owned(),
+                ));
+            }
+            return Err(error);
+        }
         Ok(())
     }
 

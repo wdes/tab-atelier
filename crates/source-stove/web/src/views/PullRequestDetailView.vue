@@ -35,6 +35,7 @@ const reviewNotice = ref('')
 const assignSelf = ref(false)
 const labelEditorOpen = ref(false)
 const labelSaveError = ref('')
+const labelSaveSuccess = ref(false)
 const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
@@ -94,9 +95,32 @@ const reviewedCount = computed(
   () => detail.value?.files.filter((file) => file.reviewed).length ?? 0,
 )
 
-const reviewRestrictedToComments = computed(
-  () => detail.value?.repository.provider === 'gitea' && detail.value.state !== 'open',
-)
+const isOwnPullRequest = computed(() => {
+  const author = detail.value?.author
+  const viewer = detail.value?.viewer
+  if (!author || !viewer) {
+    return false
+  }
+  const authorName = (author.username || author.name || '').toLowerCase()
+  const viewerName = (viewer.username || viewer.name || '').toLowerCase()
+  return authorName !== '' && authorName === viewerName
+})
+
+const reviewRestrictedReason = computed(() => {
+  const current = detail.value
+  if (!current) {
+    return ''
+  }
+  if (current.repository.provider === 'gitea' && current.state !== 'open') {
+    return 'Gitea only accepts comment reviews on a closed or merged pull request.'
+  }
+  if (current.repository.provider === 'github' && isOwnPullRequest.value) {
+    return 'GitHub does not allow approving or requesting changes on your own pull request.'
+  }
+  return ''
+})
+
+const reviewRestrictedToComments = computed(() => reviewRestrictedReason.value !== '')
 
 const reviewSubmitDisabled = computed(
   () =>
@@ -347,6 +371,7 @@ function onReviewModalKeydown(event: KeyboardEvent): void {
 
 function toggleLabelEditor(): void {
   labelSaveError.value = ''
+  labelSaveSuccess.value = false
   labelEditorOpen.value = !labelEditorOpen.value
 }
 
@@ -370,6 +395,7 @@ async function applyLabels(names: string[]): Promise<void> {
       },
   )
   labelSaveError.value = ''
+  labelSaveSuccess.value = false
   try {
     const response = await api.setPullRequestLabels(
       props.repositoryId,
@@ -379,6 +405,7 @@ async function applyLabels(names: string[]): Promise<void> {
     if (detail.value) {
       detail.value.labels = response.labels
     }
+    labelSaveSuccess.value = true
   } catch (caught) {
     if (detail.value) {
       detail.value.labels = previous
@@ -406,6 +433,7 @@ function onPageKeydown(event: KeyboardEvent): void {
   }
   event.preventDefault()
   labelSaveError.value = ''
+  labelSaveSuccess.value = false
   labelEditorOpen.value = true
 }
 
@@ -537,7 +565,7 @@ async function submitReviewAction(): Promise<void> {
   reviewModalError.value = ''
   reviewNotice.value = ''
   if (reviewRestrictedToComments.value && action !== 'comment') {
-    reviewModalError.value = 'Gitea only accepts comment reviews on a closed or merged pull request.'
+    reviewModalError.value = reviewRestrictedReason.value
     return
   }
   if (action !== 'approve' && !comment) {
@@ -668,6 +696,14 @@ function labelStyle(label: LabelItem): Record<string, string> {
             >
               {{ detail.labels.length > 0 ? 'Edit labels' : 'Add labels' }}
             </button>
+            <span
+              v-if="labelSaveSuccess"
+              class="label-save-success"
+              title="Labels saved"
+              aria-label="Labels saved"
+            >
+              <MdIcon name="approved" :size="18" />
+            </span>
             <LabelEditor
               v-if="labelEditorOpen"
               :labels="detail.labels"
@@ -1036,7 +1072,7 @@ function labelStyle(label: LabelItem): Record<string, string> {
             </div>
             <div class="mt-3">
               <div v-if="reviewRestrictedToComments" class="alert alert-warning py-2 small">
-                Gitea only accepts comment reviews on a closed or merged pull request.
+                {{ reviewRestrictedReason }}
               </div>
               <div class="form-check mb-2">
                 <input

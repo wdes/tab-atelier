@@ -5349,6 +5349,34 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
     assert_eq!(payload["event"], "REQUEST_CHANGES");
     assert_eq!(payload["body"], "please fix");
 
+    let github_own_mock = MockServer::start(|request| {
+        if request.method == "POST" && request.path == "/api/v3/repos/acme/widget/pulls/7/reviews" {
+            MockResponse {
+                status: 422,
+                headers: Vec::new(),
+                body: json!({"message": "Unprocessable Entity; Review Can not approve your own pull request"})
+                    .to_string(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let github_own_source = source_for("github", &github_own_mock.base_url);
+    let error = registry
+        .get("github")
+        .unwrap()
+        .submit_pull_request_review(&github_own_source, &repository, 7, "approve", "ship it", &actor)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        error,
+        "GitHub does not allow approving or requesting changes on your own pull request"
+    );
+
     let gitea_mock = MockServer::start(|request| {
         if request.method == "POST" && request.path == "/api/v1/repos/acme/widget/pulls/7/reviews" {
             MockResponse::json(json!({"id": 1}))

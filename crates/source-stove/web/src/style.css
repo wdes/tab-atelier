@@ -1107,6 +1107,12 @@ table.table {
   text-decoration: none;
 }
 
+.label-save-success {
+  display: inline-flex;
+  align-items: center;
+  color: var(--stove-success);
+}
+
 .label-editor-popover {
   position: absolute;
   top: calc(100% + 0.35rem);
