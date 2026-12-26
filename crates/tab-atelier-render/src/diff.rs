@@ -43,23 +43,37 @@ fn assets() -> &'static Assets {
     })
 }
 
-fn syntax_for<'a>(assets: &'a Assets, path: &str, hint: Option<&str>) -> &'a SyntaxReference {
+fn syntax_for<'a>(assets: &'a Assets, path: &str, hint: Option<&str>, content: &str) -> &'a SyntaxReference {
     let extension = path
         .rsplit('/')
         .next()
         .and_then(|name| name.rsplit_once('.'))
         .map(|(_, extension)| extension.to_ascii_lowercase());
-    if let Some(syntax) = extension.and_then(|extension| assets.syntaxes.find_syntax_by_extension(&extension)) {
+    let php_source = !content.contains("<?php");
+    if let Some(syntax) = extension.and_then(|extension| {
+        if extension == "php" && php_source {
+            assets.syntaxes.find_syntax_by_name("PHP Source")
+        } else {
+            assets.syntaxes.find_syntax_by_extension(&extension)
+        }
+    }) {
         return syntax;
     }
-    if let Some(hint) = hint
-        && let Some(syntax) = assets
+    if let Some(hint) = hint {
+        if hint.eq_ignore_ascii_case("php")
+            && php_source
+            && let Some(syntax) = assets.syntaxes.find_syntax_by_name("PHP Source")
+        {
+            return syntax;
+        }
+        if let Some(syntax) = assets
             .syntaxes
             .find_syntax_by_token(hint)
             .or_else(|| assets.syntaxes.find_syntax_by_extension(hint))
             .or_else(|| assets.syntaxes.find_syntax_by_name(hint))
-    {
-        return syntax;
+        {
+            return syntax;
+        }
     }
     assets.syntaxes.find_syntax_plain_text()
 }
@@ -511,7 +525,7 @@ fn render_diff_html(diff: &str, framed: bool, syntax_hint: Option<&str>) -> Stri
                 header_shown = true;
             }
             block.rows.push_str(&full_row("delta-hunk", line));
-            let syntax = syntax_for(assets, &syntax_path, syntax_hint);
+            let syntax = syntax_for(assets, &syntax_path, syntax_hint, diff);
             hunk = Some(HunkState {
                 old_line: old_start,
                 new_line: new_start,

@@ -766,7 +766,7 @@ fn parse_gitlab_note(note: &Value, kind: &str, state: Option<String>, mr_web_url
         author: note
             .get("author")
             .and_then(|author| parse_person(author, &["username"], &["name", "username"])),
-        body_html: render_comment_html(&body),
+        body_html: render_comment_html(&body, None),
         body,
         created_at: string_field(note, "created_at"),
         updated_at: string_field(note, "updated_at"),

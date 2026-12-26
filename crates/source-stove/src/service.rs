@@ -18,7 +18,8 @@ use crate::data::{
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
 use crate::providers::{
-    IssueItem, PullRequestItem, image_content_type_for_path, instance_matches_source, sort_issues, sort_pull_requests,
+    IssueItem, PullRequestItem, image_content_type_for_path, instance_matches_source, render_comment_html, sort_issues,
+    sort_pull_requests,
 };
 use crate::realtime::RealtimeMessage;
 use crate::server::AppState;
@@ -870,9 +871,17 @@ pub(crate) fn get_pull_request_detail(
         .providers
         .get(&source.provider)
         .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
-    let detail = provider
+    let mut detail = provider
         .fetch_pull_request_detail(&source, &repository, number, actor)
         .map_err(|error| (502, error.to_string()))?;
+    for comment in &mut detail.comments {
+        comment.body_html = render_comment_html(&comment.body, None);
+    }
+    for thread in &mut detail.threads {
+        for comment in &mut thread.comments {
+            comment.body_html = render_comment_html(&comment.body, Some(&thread.path));
+        }
+    }
     let data = state.lock_data();
     let Some(user) = data.user(username) else {
         return Err((404, "user not found".to_owned()));

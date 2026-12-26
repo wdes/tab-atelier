@@ -886,7 +886,7 @@ fn parse_gitea_comment(item: &Value, kind: &str, state: Option<String>) -> Optio
         author: item
             .get("user")
             .and_then(|user| parse_person(user, &["login"], &["full_name", "login"])),
-        body_html: render_comment_html(&body),
+        body_html: render_comment_html(&body, None),
         body,
         created_at: string_field(item, "submitted_at").or_else(|| string_field(item, "created_at")),
         updated_at: string_field(item, "updated_at"),

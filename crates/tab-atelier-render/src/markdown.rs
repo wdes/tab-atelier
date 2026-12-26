@@ -64,7 +64,7 @@ pub fn markdown_to_html(markdown: &str, base_dir: &str, resolver: &dyn LinkResol
     let arena = Arena::new();
     let options = options();
     let root = parse_document(&arena, markdown, &options);
-    transform_markdown_ast(root);
+    transform_markdown_ast(root, None);
     for node in root.descendants() {
         let mut data = node.data.borrow_mut();
         match &mut data.value {
@@ -88,22 +88,29 @@ pub fn markdown_to_html(markdown: &str, base_dir: &str, resolver: &dyn LinkResol
 /// text), while scripts, event handlers, styles and unsafe URLs are removed.
 #[must_use]
 pub fn markdown_to_sanitized_html(markdown: &str) -> String {
+    markdown_to_sanitized_html_with_path(markdown, None)
+}
+
+/// Render a third-party Markdown comment, inheriting the reviewed file's
+/// syntax when diff or suggestion fences do not name a language.
+#[must_use]
+pub fn markdown_to_sanitized_html_with_path(markdown: &str, path_hint: Option<&str>) -> String {
     let arena = Arena::new();
     let options = options();
     let root = parse_document(&arena, markdown, &options);
-    transform_markdown_ast(root);
+    transform_markdown_ast(root, path_hint);
     let mut out = String::new();
     format_html_with_plugins(root, &options, &mut out, &comrak::options::Plugins::default())
         .expect("formatting into a String cannot fail");
     sanitize_comment_html(&out)
 }
 
-fn transform_markdown_ast<'a>(root: &'a AstNode<'a>) {
+fn transform_markdown_ast<'a>(root: &'a AstNode<'a>, path_hint: Option<&str>) {
     for node in root.descendants() {
         let diff_html = {
             let data = node.data.borrow();
             match &data.value {
-                NodeValue::CodeBlock(code) => comment_diff_html(&code.info, &code.literal),
+                NodeValue::CodeBlock(code) => comment_diff_html(&code.info, &code.literal, path_hint),
                 _ => None,
             }
         };
@@ -126,7 +133,7 @@ fn transform_markdown_ast<'a>(root: &'a AstNode<'a>) {
     }
 }
 
-fn comment_diff_html(info: &str, literal: &str) -> Option<String> {
+fn comment_diff_html(info: &str, literal: &str, path_hint: Option<&str>) -> Option<String> {
     let mut tokens = info.split_whitespace();
     let first = tokens.next().unwrap_or_default();
     let (kind_token, inline_hint) = first.split_once(':').unwrap_or((first, ""));
@@ -143,12 +150,23 @@ fn comment_diff_html(info: &str, literal: &str) -> Option<String> {
         })
         .map(str::to_ascii_lowercase);
     let normalized = normalize_comment_diff(&language, literal)?;
-    let language_hint = hint.as_deref().or_else(|| guess_diff_language(&normalized));
+    let path_extension = path_hint.and_then(path_extension);
+    let language_hint = hint
+        .as_deref()
+        .or(path_extension.as_deref())
+        .or_else(|| guess_diff_language(&normalized));
     let rendered = crate::diff::diff_to_comment_html_with_language(&normalized, language_hint);
     if rendered.trim().is_empty() {
         return None;
     }
     Some(format!("<div class=\"comment-diff\">{rendered}</div>"))
+}
+
+fn path_extension(path: &str) -> Option<String> {
+    let name = path.rsplit('/').next()?;
+    let (_, extension) = name.rsplit_once('.')?;
+    let extension = extension.to_ascii_lowercase();
+    (!extension.is_empty()).then_some(extension)
 }
 
 fn guess_diff_language(diff: &str) -> Option<&'static str> {
@@ -667,6 +685,22 @@ mod tests {
             .filter_map(|part| part.get(..6))
             .collect::<std::collections::BTreeSet<_>>();
         assert!(colors.len() >= 2, "expected multiple syntax colours, got {colors:?}");
+    }
+
+    #[test]
+    fn comment_suggestion_inherits_file_path_language() {
+        let html = markdown_to_sanitized_html_with_path(
+            "```suggestion\n$value = 1;\n$other = $value;\n```\n",
+            Some("src/Example.php"),
+        );
+        assert!(html.contains("class=\"comment-diff\""));
+        assert!(html.contains("class=\"delta-add\""));
+        let colors = html
+            .split("color:#")
+            .skip(1)
+            .filter_map(|part| part.get(..6))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(colors.len() >= 2, "expected PHP syntax colours, got {colors:?}");
     }
 
     #[test]

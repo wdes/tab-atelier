@@ -950,8 +950,8 @@ pub(crate) fn image_content_type_for_path(path: &str) -> Option<&'static str> {
 
 /// Render a comment body to sanitized HTML.
 #[must_use]
-pub(crate) fn render_comment_html(body: &str) -> String {
-    tab_atelier_render::markdown_to_sanitized_html(body)
+pub(crate) fn render_comment_html(body: &str, path_hint: Option<&str>) -> String {
+    tab_atelier_render::markdown_to_sanitized_html_with_path(body, path_hint)
 }
 
 /// Build a unified file diff and its review state hash from provider fields.

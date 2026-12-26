@@ -16,8 +16,8 @@ mod pdf;
 
 pub use diff::{diff_to_comment_html, diff_to_comment_html_with_language, diff_to_html};
 pub use markdown::{
-    DocumentKind, document_kind, markdown_to_html, markdown_to_sanitized_html, rewrite_html_urls,
-    rewrite_markdown_for_pdf,
+    DocumentKind, document_kind, markdown_to_html, markdown_to_sanitized_html, markdown_to_sanitized_html_with_path,
+    rewrite_html_urls, rewrite_markdown_for_pdf,
 };
 pub use page::{BackLink, Page, Toolbar, first_heading, inject_toolbar, prepare_html_document, render_markdown_page};
 pub use pdf::{
