@@ -3,6 +3,7 @@
 import { onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
+import BackButton from '../components/BackButton.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { navigate, repositoryItemsPath, startWorkflowFor } from '../router'
 import type { ProjectView, RepositoryView } from '../types'
@@ -94,9 +95,7 @@ onMounted(load)
   <div>
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
       <div class="d-flex align-items-center gap-3">
-        <button class="btn btn-outline-secondary" @click="navigate('/')">
-          <MdIcon name="back" :size="16" class="me-1" />Back
-        </button>
+        <BackButton fallback="/" />
         <div>
           <h1 class="h2 mb-1">
             <MdIcon name="projects" :size="24" class="me-1" />

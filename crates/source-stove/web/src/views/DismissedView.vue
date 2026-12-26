@@ -2,8 +2,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
+import BackButton from '../components/BackButton.vue'
 import MdIcon from '../components/MdIcon.vue'
-import { navigate } from '../router'
 import type { RepositoryView } from '../types'
 
 const repositories = ref<RepositoryView[]>([])
@@ -48,9 +48,7 @@ onMounted(load)
           Repositories hidden from the home and discovery pages. Un-dismiss one to bring it back.
         </p>
       </div>
-      <button class="btn btn-outline-secondary" @click="navigate('/repositories')">
-        <MdIcon name="back" :size="16" class="me-1" />Back to discover
-      </button>
+      <BackButton fallback="/repositories" label="Back to discover" always />
     </div>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>

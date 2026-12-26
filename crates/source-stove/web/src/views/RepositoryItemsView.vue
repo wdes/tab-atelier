@@ -3,6 +3,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDate } from '../datetime'
+import BackButton from '../components/BackButton.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { navigate, pullRequestPath } from '../router'
 import type {
@@ -102,9 +103,7 @@ function initials(person: Person): string {
   <div>
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
       <div class="d-flex align-items-center gap-3">
-        <button class="btn btn-outline-secondary" @click="navigate('/')">
-          <MdIcon name="back" :size="16" class="me-1" />Back
-        </button>
+        <BackButton fallback="/" />
         <div>
           <h1 class="h2 mb-1 d-flex align-items-center gap-2">
             <MdIcon :name="kind === 'issues' ? 'bugOutline' : 'pullRequest'" :size="24" />

@@ -4,9 +4,10 @@ import { computed, onMounted, ref, watch, defineAsyncComponent } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDateTime } from '../datetime'
 const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
+import BackButton from '../components/BackButton.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
-import { navigate } from '../router'
+import { repositoryItemsPath } from '../router'
 import type { PullRequestDetailView, PullRequestFileView } from '../types'
 
 const props = defineProps<{
@@ -101,9 +102,7 @@ function fileTitle(file: PullRequestFileView): string {
   <div>
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
       <div class="d-flex align-items-center gap-3">
-        <button class="btn btn-outline-secondary" @click="navigate('/repositories')">
-          <MdIcon name="back" :size="16" class="me-1" />Back
-        </button>
+        <BackButton :fallback="repositoryItemsPath(props.repositoryId, 'pull-requests')" />
         <div>
           <h1 class="h2 mb-1 d-flex align-items-center gap-2">
             <MdIcon name="pullRequest" :size="24" />

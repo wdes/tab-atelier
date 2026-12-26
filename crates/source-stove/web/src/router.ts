@@ -78,7 +78,27 @@ function normalize(pathname: string): string {
   return '/'
 }
 
-export const currentPath = ref(normalize(window.location.pathname))
+interface StoveHistoryState {
+  back?: string | null
+  current?: string
+}
+
+function readHistoryState(): StoveHistoryState {
+  const state: StoveHistoryState | null = window.history.state as StoveHistoryState | null
+  return state ?? {}
+}
+
+const initialPath = normalize(window.location.pathname)
+const initialState = readHistoryState()
+if (initialPath !== window.location.pathname || typeof initialState.back === 'undefined') {
+  window.history.replaceState(
+    { ...initialState, back: initialState.back ?? null, current: initialPath },
+    '',
+    initialPath,
+  )
+}
+
+export const currentPath = ref(initialPath)
 
 /// Set by repository cards to preselect a single repository on the workflows page.
 export const workflowSelection = ref<string[]>([])
@@ -88,18 +108,36 @@ export function startWorkflowFor(repositoryIds: string[]): void {
   navigate('/workflows')
 }
 
-if (normalize(window.location.pathname) !== window.location.pathname) {
-  window.history.replaceState({}, '', normalize(window.location.pathname))
-}
-
 window.addEventListener('popstate', () => {
   currentPath.value = normalize(window.location.pathname)
 })
 
 export function navigate(path: string): void {
   const next = normalize(path)
-  if (window.location.pathname !== next) {
-    window.history.pushState({}, '', next)
+  if (window.location.pathname === next) {
+    // Same-path navigations replace the current entry instead of stacking
+    // duplicate history entries (mirrors the history-dedup rule).
+    window.history.replaceState({ ...readHistoryState(), current: next }, '', next)
+    currentPath.value = next
+    return
   }
+  window.history.pushState({ back: window.location.pathname, current: next }, '', next)
   currentPath.value = next
+}
+
+/**
+ * History-aware back used by the shared BackButton.
+ *
+ * Prefer the real previous browser history entry so the user returns to the
+ * exact URL they came from (e.g. the repository PR list with its scroll and
+ * state). On a first in-app entry / deep link there is nothing to go back to
+ * inside the SPA, so fall back to the canonical parent route.
+ */
+export function goBack(fallback: string): void {
+  const back = readHistoryState().back
+  if (typeof back === 'string' && back !== '') {
+    window.history.back()
+    return
+  }
+  navigate(fallback)
 }
