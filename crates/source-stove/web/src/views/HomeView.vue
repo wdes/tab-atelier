@@ -110,7 +110,7 @@ onMounted(load)
                     @click.prevent="navigate(projectPath(project.id))"
                   >
                     <MdIcon name="projects" :size="14" />
-                    {{ project.repository_count }} set-up repositories
+                    {{ project.repository_count }} repositories
                   </a>
                 </div>
                 <button

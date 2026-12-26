@@ -435,6 +435,18 @@ pub(super) fn info(version: &str) -> SpecInfo {
             ("files", "Files and outbox transfers"),
         ],
         security: vec!["bearerAuth", "shareToken"],
+        security_schemes: json!({
+            "bearerAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Daemon API bearer token.",
+            },
+            "shareToken": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Tab-scoped API token.",
+            },
+        }),
     }
 }
 

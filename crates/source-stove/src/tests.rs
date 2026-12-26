@@ -3400,24 +3400,7 @@ fn http_api_authentication_projects_dismiss_and_counts_flow() {
     let repo_id = discovered[0]["id"].as_str().unwrap().to_owned();
     assert_ne!(repo_id, "source-github:102");
 
-    // Set up the repository; counts are fetched and it appears on home.
-    let (status, repository) = request_json(
-        &client,
-        &cookie,
-        Method::Post,
-        &format!("/api/repositories/{repo_id}/setup"),
-        None,
-    );
-    assert_eq!(status, Status::Ok);
-    assert_eq!(repository["setup"], true);
-    assert_eq!(repository["counts"]["issues"], 5);
-    assert_eq!(repository["counts"]["open_prs"], 2);
-
-    let (status, overview) = request_json(&client, &cookie, Method::Get, "/api/overview", None);
-    assert_eq!(status, Status::Ok);
-    assert_eq!(overview["repositories"].as_array().unwrap().len(), 1);
-
-    // Project creation and assignment.
+    // Project assignment counts an uninitialized repository on the project.
     let (status, project) = request_json(
         &client,
         &cookie,
@@ -3437,9 +3420,26 @@ fn http_api_authentication_projects_dismiss_and_counts_flow() {
     );
     assert_eq!(status, Status::Ok);
     assert_eq!(assigned["project_id"], project_id);
+    let (_, overview) = request_json(&client, &cookie, Method::Get, "/api/overview", None);
+    assert_eq!(overview["projects"][0]["repository_count"], 1);
+    assert_eq!(overview["repositories"], json!([]));
+
+    // Setting up the repository fetches counts and puts it on home.
+    let (status, repository) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        &format!("/api/repositories/{repo_id}/setup"),
+        None,
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(repository["setup"], true);
+    assert_eq!(repository["counts"]["issues"], 5);
+    assert_eq!(repository["counts"]["open_prs"], 2);
 
     let (_, overview) = request_json(&client, &cookie, Method::Get, "/api/overview", None);
     assert_eq!(overview["projects"][0]["repository_count"], 1);
+    assert_eq!(overview["repositories"].as_array().unwrap().len(), 1);
     assert_eq!(overview["repositories"][0]["project_id"], project_id);
 
     // Dismiss hides it from home and exposes it on the separate dismissed page.

@@ -42,7 +42,8 @@ pub(crate) fn repository_view(state: &AppState, user: &UserData, repository: &Re
     RepositoryView::new(repository, source, state.providers.display_name(&repository.provider))
 }
 
-/// Build a project view, counting only repositories visible on the home page.
+/// Build a project view, counting every assigned repository whether or not it
+/// has been initialized.
 #[must_use]
 pub(crate) fn project_view(user: &UserData, project: &crate::data::Project) -> ProjectView {
     let repository_count = user
@@ -50,7 +51,6 @@ pub(crate) fn project_view(user: &UserData, project: &crate::data::Project) -> P
         .iter()
         .filter(|repository| {
             repository.project_id.as_deref() == Some(project.id.as_str())
-                && repository.setup
                 && !repository.dismissed
                 && repository.available
                 && !repository.archived

@@ -19,8 +19,8 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const overview = await api.overview()
-    const found = overview.projects.find((item) => item.id === props.projectId)
+    const [projectList, repositoryList] = await Promise.all([api.projects(), api.repositories()])
+    const found = projectList.find((item) => item.id === props.projectId)
     if (!found) {
       error.value = 'Project not found.'
       project.value = null
@@ -28,7 +28,7 @@ async function load(): Promise<void> {
       return
     }
     project.value = found
-    repositories.value = overview.repositories.filter(
+    repositories.value = repositoryList.filter(
       (repository) => repository.project_id === found.id,
     )
   } catch (caught) {
@@ -40,6 +40,22 @@ async function load(): Promise<void> {
 
 function openItems(repository: RepositoryView, kind: 'issues' | 'pull-requests'): void {
   navigate(repositoryItemsPath(repository.id, kind))
+}
+
+async function setup(repository: RepositoryView): Promise<void> {
+  busyId.value = repository.id
+  error.value = ''
+  try {
+    const updated = await api.setupRepository(repository.id)
+    const index = repositories.value.findIndex((item) => item.id === updated.id)
+    if (index >= 0) {
+      repositories.value[index] = updated
+    }
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    busyId.value = ''
+  }
 }
 
 async function refreshCounts(repository: RepositoryView): Promise<void> {
@@ -87,7 +103,7 @@ onMounted(load)
             {{ project?.name ?? 'Project' }}
           </h1>
           <div v-if="project" class="small text-muted">
-            {{ project.repository_count }} set-up repositories
+            {{ project.repository_count }} repositories
           </div>
         </div>
       </div>
@@ -102,11 +118,10 @@ onMounted(load)
     <template v-else-if="project">
       <div v-if="repositories.length === 0" class="card repo-card">
         <div class="card-body text-center py-5 text-muted">
-          No set-up repositories in this project yet. Assign repositories on the
+          No repositories in this project yet. Assign repositories on the
           <button class="btn btn-link p-0 align-baseline" @click="navigate('/projects')">
             Projects page
-          </button>
-          and set them up from Discover.
+          </button>.
         </div>
       </div>
 
@@ -119,7 +134,10 @@ onMounted(load)
                   <h2 class="h6 mb-0">{{ repository.name }}</h2>
                   <span class="repo-path text-muted">{{ repository.path }}</span>
                 </div>
-                <span class="badge text-bg-dark">{{ repository.provider_name }}</span>
+                <div class="d-flex flex-wrap gap-1 justify-content-end">
+                  <span class="badge text-bg-dark">{{ repository.provider_name }}</span>
+                  <span v-if="!repository.setup" class="badge text-bg-secondary">Not set up</span>
+                </div>
               </div>
               <p v-if="repository.description" class="small text-muted mb-2">
                 {{ repository.description }}
@@ -131,7 +149,10 @@ onMounted(load)
                 <span class="badge text-bg-info">{{ project.name }}</span>
               </div>
               <div
-                v-if="repository.counts.issues !== null || repository.counts.open_prs !== null"
+                v-if="
+                  repository.setup &&
+                  (repository.counts.issues !== null || repository.counts.open_prs !== null)
+                "
                 class="d-flex flex-wrap gap-2"
               >
                 <button
@@ -155,10 +176,10 @@ onMounted(load)
                   {{ repository.counts.open_prs }}
                 </button>
               </div>
-              <div v-if="repository.counts.error" class="small text-danger mt-2">
+              <div v-if="repository.setup && repository.counts.error" class="small text-danger mt-2">
                 {{ repository.counts.error }}
               </div>
-              <div class="small text-muted mt-2">
+              <div v-if="repository.setup" class="small text-muted mt-2">
                 Counts refreshed: {{ formatDateTime(repository.counts.refreshed_at) }}
               </div>
             </div>
@@ -172,6 +193,15 @@ onMounted(load)
                 <MdIcon name="openNew" :size="14" class="me-1" />Open
               </a>
               <button
+                v-if="!repository.setup"
+                class="btn btn-sm btn-outline-success"
+                :disabled="busyId === repository.id"
+                @click="setup(repository)"
+              >
+                <MdIcon name="play" :size="14" class="me-1" />Set up
+              </button>
+              <button
+                v-if="repository.setup"
                 class="btn btn-sm btn-outline-secondary"
                 :disabled="busyId === repository.id"
                 @click="refreshCounts(repository)"
@@ -179,6 +209,7 @@ onMounted(load)
                 <MdIcon name="refresh" :size="14" class="me-1" />Refresh counts
               </button>
               <button
+                v-if="repository.setup"
                 class="btn btn-sm btn-outline-primary"
                 @click="startWorkflowFor([repository.id])"
               >

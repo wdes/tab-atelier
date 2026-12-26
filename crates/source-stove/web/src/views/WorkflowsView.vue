@@ -378,7 +378,7 @@ onUnmounted(stopPolling)
           </div>
           <div v-else class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-2">
             <div v-for="repository in repositories" :key="repository.id" class="col">
-              <div class="form-check border rounded p-2 ps-4">
+              <div class="form-check border rounded p-2 ps-5">
                 <input
                   :id="`workflow-repo-${repository.id}`"
                   class="form-check-input"
