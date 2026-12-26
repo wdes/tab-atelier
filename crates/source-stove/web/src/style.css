@@ -907,6 +907,84 @@ table.table {
   font-size: inherit;
 }
 
+.comment-diff {
+  margin-bottom: 0.5rem;
+}
+
+.comment-diff .delta-wrap {
+  margin: 0;
+  border: 1px solid var(--stove-border);
+  border-radius: 0.375rem;
+  overflow-x: auto;
+  background: var(--stove-elevated);
+}
+
+.comment-diff table.delta {
+  display: table;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.comment-diff table.delta td {
+  border: 0;
+  padding: 0 0.5rem;
+  vertical-align: top;
+  white-space: pre;
+}
+
+.comment-diff td.delta-ln {
+  width: 1%;
+  min-width: 2.4em;
+  text-align: right;
+  color: var(--stove-muted);
+  user-select: none;
+}
+
+.comment-diff td.delta-sign {
+  width: 1%;
+  text-align: center;
+  color: var(--stove-muted);
+}
+
+.comment-diff td.delta-code {
+  width: 100%;
+  color: var(--stove-ink);
+}
+
+.comment-diff tr.delta-add td {
+  background: var(--stove-add-bg);
+}
+
+.comment-diff tr.delta-del td {
+  background: var(--stove-del-bg);
+}
+
+.comment-diff tr.delta-hunk td {
+  background: var(--stove-info-bg);
+  color: var(--stove-info-ink);
+  padding: 0.2rem 0.5rem;
+}
+
+.comment-diff tr.delta-meta td {
+  color: var(--stove-muted);
+  font-style: italic;
+}
+
+.comment-diff .delta-novel-add {
+  background: color-mix(in srgb, var(--stove-add) 35%, transparent);
+  border-radius: 0.15rem;
+}
+
+.comment-diff .delta-novel-del {
+  background: color-mix(in srgb, var(--stove-del) 35%, transparent);
+  border-radius: 0.15rem;
+}
+
 .markdown-body blockquote {
   border-left: 3px solid var(--stove-border-strong);
   padding-left: 0.75rem;

@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { formatDateTime } from '../datetime'
 import {
   clearRealtimeConsole,
   realtimeEntries,
@@ -33,10 +34,6 @@ function entryBadgeClass(entry: RealtimeLogEntry): string {
     return 'text-bg-primary'
   }
   return 'text-bg-dark'
-}
-
-function formatEntryTime(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString()
 }
 
 async function scrollToLatest(): Promise<void> {
@@ -120,7 +117,7 @@ onBeforeUnmount(() => {
           </p>
           <div v-for="entry in realtimeEntries" :key="entry.id" class="console-entry">
             <div class="d-flex flex-wrap align-items-center gap-2 small">
-              <span class="text-muted">{{ formatEntryTime(entry.at) }}</span>
+              <span class="text-muted">{{ formatDateTime(entry.at / 1000) }}</span>
               <span class="badge text-bg-secondary">{{ entry.direction }}</span>
               <span class="badge" :class="entryBadgeClass(entry)">{{ entryBadge(entry) }}</span>
             </div>

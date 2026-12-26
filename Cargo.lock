@@ -2418,6 +2418,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "emoji-expander"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f707eef10e6c297c514ee2a65668ffc2c84f14396d26d9d8f409d587543acf47"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "emojis"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8558,6 +8567,7 @@ name = "tab-atelier-render"
 version = "0.7.0-dev"
 dependencies = [
  "comrak",
+ "emoji-expander",
  "log",
  "lol_html",
  "markdown2pdf",

@@ -356,7 +356,16 @@ fn flush_pending(block: &mut FileBlock, pending: &mut Vec<PendingLine>, state: &
     }
 }
 
-fn render_file_block(block: &FileBlock) -> String {
+fn render_file_block(block: &FileBlock, framed: bool) -> String {
+    if !framed {
+        if block.rows.is_empty() {
+            return String::new();
+        }
+        return format!(
+            "<div class=\"delta-wrap\"><table class=\"delta\">\n{}</table></div>\n",
+            block.rows
+        );
+    }
     let name = if block.name.is_empty() {
         "(unknown file)".to_owned()
     } else {
@@ -390,14 +399,14 @@ fn render_file_block(block: &FileBlock) -> String {
     )
 }
 
-fn flush_block(out: &mut String, current: &mut Option<FileBlock>) {
+fn flush_block(out: &mut String, current: &mut Option<FileBlock>, framed: bool) {
     let Some(block) = current.take() else {
         return;
     };
     if block.name.is_empty() && block.rows.is_empty() {
         return;
     }
-    out.push_str(&render_file_block(&block));
+    out.push_str(&render_file_block(&block, framed));
 }
 
 /// Render a unified diff or patch as a per-file GitHub-style review view.
@@ -408,8 +417,23 @@ fn flush_block(out: &mut String, current: &mut Option<FileBlock>) {
 /// highlighted table inside. Stats (`+N -M`) count changed lines.
 #[must_use]
 pub fn diff_to_html(diff: &str) -> String {
+    render_diff_html(diff, true)
+}
+
+/// Render a fenced diff inside a Markdown comment without the outer file
+/// header and "Viewed" checkbox.
+#[must_use]
+pub fn diff_to_comment_html(diff: &str) -> String {
+    render_diff_html(diff, false)
+}
+
+fn render_diff_html(diff: &str, framed: bool) -> String {
     let assets = assets();
-    let mut out = String::from("<div class=\"delta-review\">\n");
+    let mut out = if framed {
+        String::from("<div class=\"delta-review\">\n")
+    } else {
+        String::new()
+    };
     let mut current: Option<FileBlock> = None;
     let mut old_path = String::new();
     let mut new_path = String::new();
@@ -425,7 +449,7 @@ pub fn diff_to_html(diff: &str) -> String {
                 flush_pending(block, &mut pending, state, assets);
             }
             hunk = None;
-            flush_block(&mut out, &mut current);
+            flush_block(&mut out, &mut current, framed);
             let (old, new) = parse_git_paths(rest);
             old_path = strip_side(&old, "a/");
             new_path = strip_side(&new, "b/");
@@ -434,7 +458,7 @@ pub fn diff_to_html(diff: &str) -> String {
         }
         if hunk.is_none() {
             if let Some(rest) = line.strip_prefix("--- ") {
-                flush_block(&mut out, &mut current);
+                flush_block(&mut out, &mut current, framed);
                 old_path = strip_side(rest, "a/");
                 new_path.clear();
                 header_shown = false;
@@ -567,7 +591,7 @@ pub fn diff_to_html(diff: &str) -> String {
         let block = ensure_block(&mut current, &old_path, &new_path);
         flush_pending(block, &mut pending, state, assets);
     }
-    flush_block(&mut out, &mut current);
+    flush_block(&mut out, &mut current, framed);
     out.push_str("</div>\n");
     out
 }

@@ -2,7 +2,7 @@
 
 //! Markdown conversion with document-relative links rewritten into viewer URLs.
 
-use comrak::nodes::NodeValue;
+use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
 use comrak::{Arena, Options, format_commonmark, format_html_with_plugins, parse_document};
 use lol_html::{RewriteStrSettings, element, rewrite_str};
 use percent_encoding::percent_decode_str;
@@ -64,6 +64,7 @@ pub fn markdown_to_html(markdown: &str, base_dir: &str, resolver: &dyn LinkResol
     let arena = Arena::new();
     let options = options();
     let root = parse_document(&arena, markdown, &options);
+    transform_markdown_ast(root);
     for node in root.descendants() {
         let mut data = node.data.borrow_mut();
         match &mut data.value {
@@ -90,10 +91,95 @@ pub fn markdown_to_sanitized_html(markdown: &str) -> String {
     let arena = Arena::new();
     let options = options();
     let root = parse_document(&arena, markdown, &options);
+    transform_markdown_ast(root);
     let mut out = String::new();
     format_html_with_plugins(root, &options, &mut out, &comrak::options::Plugins::default())
         .expect("formatting into a String cannot fail");
     sanitize_comment_html(&out)
+}
+
+fn transform_markdown_ast<'a>(root: &'a AstNode<'a>) {
+    for node in root.descendants() {
+        let diff_html = {
+            let data = node.data.borrow();
+            match &data.value {
+                NodeValue::CodeBlock(code) => comment_diff_html(&code.info, &code.literal),
+                _ => None,
+            }
+        };
+        if let Some(html) = diff_html {
+            node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock::new(html));
+            continue;
+        }
+        let expanded = {
+            let data = node.data.borrow();
+            match &data.value {
+                NodeValue::Text(text) if text.contains(':') => Some(emoji_expander::expand(text)),
+                _ => None,
+            }
+        };
+        if let Some(text) = expanded
+            && let NodeValue::Text(current) = &mut node.data.borrow_mut().value
+        {
+            *current = text.into();
+        }
+    }
+}
+
+fn comment_diff_html(info: &str, literal: &str) -> Option<String> {
+    let language = info.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+    if !matches!(language.as_str(), "diff" | "patch" | "suggestion") {
+        return None;
+    }
+    let normalized = normalize_comment_diff(&language, literal)?;
+    let rendered = crate::diff::diff_to_comment_html(&normalized);
+    if rendered.trim().is_empty() {
+        return None;
+    }
+    Some(format!("<div class=\"comment-diff\">{rendered}</div>"))
+}
+
+fn normalize_comment_diff(language: &str, literal: &str) -> Option<String> {
+    let lines = literal.lines().collect::<Vec<_>>();
+    let has_hunk = lines.iter().any(|line| line.starts_with("@@"));
+    let has_header = lines
+        .iter()
+        .any(|line| line.starts_with("diff --git ") || line.starts_with("--- "));
+    let has_markers = lines
+        .iter()
+        .any(|line| line.starts_with('+') || line.starts_with('-') || line.starts_with(' '));
+    if language == "suggestion" && !has_hunk && !has_header && !has_markers {
+        let mut out = format!("--- a/suggestion\n+++ b/suggestion\n@@ -0,0 +1,{} @@\n", lines.len());
+        for line in lines {
+            out.push('+');
+            out.push_str(line);
+            out.push('\n');
+        }
+        return Some(out);
+    }
+    if has_hunk || has_header {
+        return Some(literal.to_owned());
+    }
+    if !has_markers {
+        return None;
+    }
+    let old_count = lines.iter().filter(|line| !line.starts_with('+')).count();
+    let new_count = lines.iter().filter(|line| !line.starts_with('-')).count();
+    let mut out = if old_count == 0 {
+        format!("@@ -0,0 +1,{new_count} @@\n")
+    } else {
+        format!("@@ -1,{old_count} +1,{new_count} @@\n")
+    };
+    for line in lines {
+        if line.starts_with(['+', '-', ' ']) {
+            out.push_str(line);
+        } else {
+            out.push(' ');
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    Some(out)
 }
 
 fn sanitize_comment_html(html: &str) -> String {
@@ -205,6 +291,16 @@ fn sanitized_attribute(tag: &str, name: &str, value: &str) -> Option<String> {
         ("a", "href") => safe_url(value, false),
         ("img", "src") => safe_url(value, true),
         ("a" | "img", "alt" | "title") => Some(value.to_owned()),
+        ("div" | "table" | "tr" | "td" | "span" | "pre" | "code" | "ul" | "li", "class")
+            if value.split_whitespace().all(|token| {
+                matches!(token, "comment-diff" | "delta" | "delta-wrap" | "task-list-item")
+                    || token.starts_with("delta-")
+                    || (tag == "code" && token.starts_with("language-"))
+            }) =>
+        {
+            Some(value.to_owned())
+        }
+        ("span", "style") if safe_diff_span_style(value) => Some(value.to_owned()),
         ("img", "width" | "height") => value
             .chars()
             .take_while(char::is_ascii_digit)
@@ -226,6 +322,31 @@ fn sanitized_attribute(tag: &str, name: &str, value: &str) -> Option<String> {
         ("details", "open") => Some(String::new()),
         _ => None,
     }
+}
+
+fn safe_diff_span_style(style: &str) -> bool {
+    style.split(';').all(|declaration| {
+        let declaration = declaration.trim();
+        if declaration.is_empty() {
+            return true;
+        }
+        let Some((name, value)) = declaration.split_once(':') else {
+            return false;
+        };
+        let name = name.trim().to_ascii_lowercase();
+        let value = value.trim().to_ascii_lowercase();
+        match name.as_str() {
+            "color" => {
+                value.len() == 7
+                    && value.starts_with('#')
+                    && value[1..].chars().all(|character| character.is_ascii_hexdigit())
+            }
+            "font-weight" => matches!(value.as_str(), "normal" | "bold" | "600"),
+            "font-style" => matches!(value.as_str(), "normal" | "italic"),
+            "text-decoration" => matches!(value.as_str(), "underline"),
+            _ => false,
+        }
+    })
 }
 
 fn safe_url(raw: &str, allow_image_data: bool) -> Option<String> {
@@ -484,6 +605,23 @@ mod tests {
         assert!(html.contains("href=\"https://example.com\""));
         assert!(html.contains("target=\"_blank\""));
         assert!(html.contains("type=\"checkbox\""));
+    }
+
+    #[test]
+    fn sanitized_markdown_renders_diff_fences_and_named_emojis() {
+        let html = markdown_to_sanitized_html(
+            ":white_check_mark: done\n\n```diff\n@@ -1 +1 @@\n-old\n+new <tag>\n```\n\n```suggestion\nlet value = 1;\n```\n\n```patch\n--- a/file\n+++ b/file\n+added\n```\n",
+        );
+        assert!(html.contains('✅'));
+        assert!(html.contains("class=\"comment-diff\""));
+        assert!(html.contains("class=\"delta\""));
+        assert!(html.contains("class=\"delta-hunk\""));
+        assert!(html.contains("class=\"delta-del\""));
+        assert!(html.contains("class=\"delta-add\""));
+        assert!(html.contains("new &lt;tag&gt;"));
+        assert!(html.contains("let value = 1;"));
+        assert!(html.contains("class=\"delta-meta\""));
+        assert!(html.contains("style=\"color:#"));
     }
 
     #[test]
