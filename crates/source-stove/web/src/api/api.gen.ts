@@ -73,6 +73,7 @@ export function createApiFacade(client: BaseApiClient) {
             delete: del('/api/sources/{id}'),
             list: get('/api/sources'),
             refreshScopes: post('/api/sources/{id}/token-scopes/refresh'),
+            replaceToken: put('/api/sources/{id}/token'),
             sync: post('/api/sources/{id}/sync'),
             update: patch('/api/sources/{id}'),
         },

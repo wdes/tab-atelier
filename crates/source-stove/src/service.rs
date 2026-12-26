@@ -59,6 +59,72 @@ pub(crate) fn project_view(user: &UserData, project: &crate::data::Project) -> P
     ProjectView::new(project, repository_count)
 }
 
+/// Fetch and persist token scopes for one source without syncing repositories.
+fn refresh_source_scopes_inner(
+    state: &AppState,
+    username: &str,
+    source_id: &str,
+    actor: &AuditActor,
+) -> Result<(), String> {
+    let source = {
+        let data = state.lock_data();
+        data.user(username)
+            .and_then(|user| user.sources.iter().find(|source| source.id == source_id))
+            .cloned()
+            .ok_or_else(|| "source not found".to_owned())?
+    };
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
+    let fetched = provider.fetch_token_scopes(&source, actor);
+    let now = now_unix();
+    let mut data = state.lock_data();
+    let user = data.user_mut(username);
+    let stored_source = user
+        .sources
+        .iter_mut()
+        .find(|stored| stored.id == source_id)
+        .ok_or_else(|| "source not found".to_owned())?;
+    let error = match fetched {
+        Ok(mut info) => {
+            info.checked_at = Some(now);
+            info.error = None;
+            stored_source.token_scopes = info;
+            None
+        }
+        Err(error) => {
+            let message = error.to_string();
+            stored_source.token_scopes = TokenScopeInfo {
+                checked_at: Some(now),
+                error: Some(message.clone()),
+                ..TokenScopeInfo::default()
+            };
+            Some(message)
+        }
+    };
+    data.save()?;
+    if let Some(message) = error {
+        return Err(message);
+    }
+    Ok(())
+}
+
+/// Refresh token scopes and then synchronise one source's repositories.
+///
+/// This is the shared post-save path for source creation, token replacement,
+/// source updates, and manual sync. A scope refresh failure is recorded on the
+/// source but does not prevent repository sync from being attempted.
+///
+/// # Errors
+///
+/// Returns a repository-sync error after recording it on the source. Storage
+/// errors are also returned.
+pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, actor: &AuditActor) -> Result<(), String> {
+    let _ = refresh_source_scopes_inner(state, username, source_id, actor);
+    sync_source_repositories(state, username, source_id, actor)
+}
+
 /// Synchronise one source's repositories with its provider.
 ///
 /// New repositories start unset-up and visible in discovery only. Existing
@@ -70,7 +136,12 @@ pub(crate) fn project_view(user: &UserData, project: &crate::data::Project) -> P
 /// Returns a provider error after recording it on the source. Storage errors
 /// are also returned.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, actor: &AuditActor) -> Result<(), String> {
+fn sync_source_repositories(
+    state: &AppState,
+    username: &str,
+    source_id: &str,
+    actor: &AuditActor,
+) -> Result<(), String> {
     let source = {
         let data = state.lock_data();
         data.user(username)
@@ -83,10 +154,6 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
         .get(&source.provider)
         .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
     let remote_result = provider.list_repositories(&source, actor);
-    let scope_result = remote_result
-        .as_ref()
-        .ok()
-        .map(|_| provider.fetch_token_scopes(&source, actor));
     let now = now_unix();
 
     let mut data = state.lock_data();
@@ -144,20 +211,6 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
             if let Some(stored_source) = user.sources.iter_mut().find(|stored| stored.id == source_id) {
                 stored_source.last_sync_at = Some(now);
                 stored_source.last_error = None;
-                if let Some(scope_result) = scope_result {
-                    stored_source.token_scopes = match scope_result {
-                        Ok(mut info) => {
-                            info.checked_at = Some(now);
-                            info.error = None;
-                            info
-                        }
-                        Err(error) => TokenScopeInfo {
-                            checked_at: Some(now),
-                            error: Some(error.to_string()),
-                            ..TokenScopeInfo::default()
-                        },
-                    };
-                }
             }
             data.save()
         }
@@ -166,7 +219,6 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
             if let Some(stored_source) = user.sources.iter_mut().find(|stored| stored.id == source_id) {
                 stored_source.last_error = Some(message.clone());
                 stored_source.last_sync_at = Some(now);
-                stored_source.token_scopes.error = Some(format!("source sync failed: {message}"));
             }
             data.save()?;
             Err(message)
@@ -186,47 +238,8 @@ pub(crate) fn refresh_source_scopes(
     source_id: &str,
     actor: &AuditActor,
 ) -> Result<SourceView, String> {
-    let source = {
-        let data = state.lock_data();
-        data.user(username)
-            .and_then(|user| user.sources.iter().find(|source| source.id == source_id))
-            .cloned()
-            .ok_or_else(|| "source not found".to_owned())?
-    };
-    let provider = state
-        .providers
-        .get(&source.provider)
-        .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
-    let fetched = provider.fetch_token_scopes(&source, actor);
-    let now = now_unix();
-    let mut data = state.lock_data();
-    let user = data.user_mut(username);
-    let stored_source = user
-        .sources
-        .iter_mut()
-        .find(|stored| stored.id == source_id)
-        .ok_or_else(|| "source not found".to_owned())?;
-    let error = match fetched {
-        Ok(mut info) => {
-            info.checked_at = Some(now);
-            info.error = None;
-            stored_source.token_scopes = info;
-            None
-        }
-        Err(error) => {
-            let message = error.to_string();
-            stored_source.token_scopes = TokenScopeInfo {
-                checked_at: Some(now),
-                error: Some(message.clone()),
-                ..TokenScopeInfo::default()
-            };
-            Some(message)
-        }
-    };
-    data.save()?;
-    if let Some(message) = error {
-        return Err(message);
-    }
+    refresh_source_scopes_inner(state, username, source_id, actor)?;
+    let data = state.lock_data();
     let user = data.user(username).ok_or_else(|| "user not found".to_owned())?;
     let stored_source = user
         .sources
@@ -234,6 +247,42 @@ pub(crate) fn refresh_source_scopes(
         .find(|source| source.id == source_id)
         .ok_or_else(|| "source not found".to_owned())?;
     Ok(source_view(state, user, stored_source))
+}
+
+/// Replace the token stored on a source and clear stale scope metadata.
+///
+/// # Errors
+///
+/// Returns validation, missing-source, or storage errors.
+pub(crate) fn replace_source_token(
+    state: &AppState,
+    username: &str,
+    source_id: &str,
+    token: &str,
+) -> Result<(), String> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Err("token is required".to_owned());
+    }
+    let mut data = state.lock_data();
+    let user = data.user_mut(username);
+    let Some(source) = user.sources.iter_mut().find(|source| source.id == source_id) else {
+        return Err("source not found".to_owned());
+    };
+    let provider_slug = source.provider.clone();
+    let provider = state
+        .providers
+        .get(&provider_slug)
+        .ok_or_else(|| format!("unknown provider `{provider_slug}`"))?;
+    let previous = source.token.clone();
+    token.clone_into(&mut source.token);
+    if let Err(error) = provider.validate_source(source) {
+        source.token = previous;
+        return Err(error);
+    }
+    source.token_scopes = TokenScopeInfo::default();
+    source.last_error = None;
+    data.save()
 }
 
 /// Refresh issue/PR counts for one repository. Provider failures are stored on

@@ -17,8 +17,8 @@ use crate::data::{
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
     ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
-    ProjectName, RepositoryIssuesResponse, RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest,
-    SetPullRequestReviewRequest, UpdateSettingsRequest, UpdateSource,
+    ProjectName, ReplaceSourceToken, RepositoryIssuesResponse, RepositoryPullRequestsResponse, RunWorkflowRequest,
+    SaveAiConnectorRequest, SetPullRequestReviewRequest, UpdateSettingsRequest, UpdateSource,
 };
 use crate::workers::WorkerInfo;
 use crate::workflows::WorkflowDescriptor;
@@ -162,6 +162,10 @@ pub fn routes() -> Vec<Route> {
         Route::patch("/api/sources/{id}", "Sources", "Update source")
             .operation_id("sources.update")
             .body::<UpdateSource>("Source changes")
+            .ok::<SourceView>("Updated source"),
+        Route::put("/api/sources/{id}/token", "Sources", "Replace source token")
+            .operation_id("sources.replaceToken")
+            .body::<ReplaceSourceToken>("New token")
             .ok::<SourceView>("Updated source"),
         Route::delete("/api/sources/{id}", "Sources", "Delete source")
             .operation_id("sources.delete")

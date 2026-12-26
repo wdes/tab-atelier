@@ -4190,3 +4190,115 @@ fn http_api_refreshes_token_scopes_and_workflow_preflight_refuses() {
     assert!(refused_text.contains("missing scope"), "{refused_text}");
     assert!(state.lock_data().user("alice").unwrap().workflow_runs.is_empty());
 }
+
+#[test]
+fn token_create_and_replace_share_refresh_scopes_then_sync_repositories() {
+    let (_dir, state) = test_support::test_app("token-replace-sync");
+    let mock = MockServer::start(|request| {
+        if request.path == "/api/v3/user" {
+            MockResponse::json(json!({"login": "alice"})).with_header("X-OAuth-Scopes", "repo, workflow")
+        } else if request.path.starts_with("/api/v3/user/repos") {
+            MockResponse::json(json!([{
+                "id": 101,
+                "full_name": "acme/widget",
+                "name": "widget",
+                "description": null,
+                "html_url": "https://github.test/acme/widget",
+                "default_branch": "main",
+                "archived": false,
+                "has_issues": true,
+                "has_pull_requests": true
+            }]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let mut users = UserStore::load(&state.users_path).unwrap();
+    users.add("alice", "password123").unwrap();
+    users.save().unwrap();
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let response = client
+        .post("/api/auth/login")
+        .header(ContentType::JSON)
+        .body(json!({"username": "alice", "password": "password123"}).to_string())
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    let set_cookie = response.headers().get_one("set-cookie").unwrap();
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+
+    let (status, source) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/sources",
+        Some(json!({
+            "provider": "github",
+            "label": "Work",
+            "base_url": mock.base_url,
+            "username": "alice",
+            "token": "token-one"
+        })),
+    );
+    assert_eq!(status, Status::Created);
+    assert_eq!(source["repository_count"], 1);
+    assert_eq!(source["token_scopes"]["kind"], "classic");
+    assert_eq!(source["token_scopes"]["scopes"], json!(["repo", "workflow"]));
+    assert!(source["token_scopes"]["error"].is_null());
+    let source_id = source["id"].as_str().unwrap().to_owned();
+    let after_create = mock.requests();
+    assert!(after_create.len() >= 2, "{after_create:?}");
+    assert_eq!(after_create[0].path, "/api/v3/user");
+    assert!(after_create[1].path.starts_with("/api/v3/user/repos"));
+    assert!(after_create.iter().all(|request| {
+        request
+            .header("authorization")
+            .is_some_and(|value| value.contains("token-one"))
+    }));
+
+    let (status, updated) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        &format!("/api/sources/{source_id}/token"),
+        Some(json!({"token": "token-two"})),
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(updated["repository_count"], 1);
+    assert_eq!(updated["token_scopes"]["scopes"], json!(["repo", "workflow"]));
+    assert!(updated["token_scopes"]["error"].is_null());
+    assert!(updated["last_error"].is_null());
+    let after_replace = mock.requests();
+    let replacement_requests = &after_replace[after_create.len()..];
+    assert!(replacement_requests.len() >= 2, "{replacement_requests:?}");
+    assert_eq!(replacement_requests[0].path, "/api/v3/user");
+    assert!(replacement_requests[1].path.starts_with("/api/v3/user/repos"));
+    assert!(replacement_requests.iter().all(|request| {
+        request
+            .header("authorization")
+            .is_some_and(|value| value.contains("token-two"))
+    }));
+    {
+        let data = state.lock_data();
+        let user = data.user("alice").unwrap();
+        let stored = user.sources.iter().find(|source| source.id == source_id).unwrap();
+        assert_eq!(stored.token, "token-two");
+        assert_eq!(stored.token_scopes.scopes, vec!["repo", "workflow"]);
+        assert!(stored.token_scopes.checked_at.is_some());
+        assert!(stored.token_scopes.error.is_none());
+        assert!(stored.last_error.is_none());
+    }
+
+    let (status, _) = request_json(
+        &client,
+        &cookie,
+        Method::Put,
+        &format!("/api/sources/{source_id}/token"),
+        Some(json!({"token": "   "})),
+    );
+    assert_eq!(status, Status::BadRequest);
+}

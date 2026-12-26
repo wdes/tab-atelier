@@ -69,6 +69,8 @@ export const api = {
   sources: () => generated.sources.list(),
   createSource: (payload: CreateSourcePayload) => generated.sources.create({ body: payload }),
   syncSource: (id: string) => generated.sources.sync({ path: { id } }),
+  changeSourceToken: (id: string, token: string) =>
+    generated.sources.replaceToken({ path: { id }, body: { token } }),
   refreshSourceScopes: (id: string) => generated.sources.refreshScopes({ path: { id } }),
   deleteSource: (id: string) => generated.sources.delete({ path: { id } }),
 

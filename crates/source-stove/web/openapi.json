@@ -3976,6 +3976,121 @@
         ]
       }
     },
+    "/api/sources/{id}/token": {
+      "put": {
+        "operationId": "sources.replaceToken",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "New token",
+              "schema": {
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public source shape; never includes the API token.",
+                  "properties": {
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_sync_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "repository_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "token_scopes": {
+                      "$ref": "#/components/schemas/TokenScopeInfo"
+                    },
+                    "token_set": {
+                      "type": "boolean"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "base_url",
+                    "created_at",
+                    "id",
+                    "label",
+                    "provider",
+                    "provider_name",
+                    "repository_count",
+                    "token_scopes",
+                    "token_set",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated source"
+          }
+        },
+        "summary": "Replace source token",
+        "tags": [
+          "Sources"
+        ]
+      }
+    },
     "/api/sources/{id}/token-scopes/refresh": {
       "post": {
         "operationId": "sources.refreshScopes",

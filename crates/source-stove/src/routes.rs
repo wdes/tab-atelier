@@ -58,6 +58,11 @@ pub struct UpdateSource {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReplaceSourceToken {
+    token: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProjectName {
     name: String,
 }
@@ -682,6 +687,37 @@ pub async fn update_source(id: &str, body: Json<UpdateSource>, user: AuthUser, s
     reply(200, &service::source_view(&state, user_data, stored))
 }
 
+#[put("/api/sources/<id>/token", data = "<body>")]
+pub async fn replace_source_token(id: &str, body: Json<ReplaceSourceToken>, user: AuthUser, state: Held<'_>) -> Reply {
+    let request = body.into_inner();
+    let state = state_of(state);
+    if let Err(error) = service::replace_source_token(&state, &user.username, id, &request.token) {
+        if error == "source not found" {
+            return api_error(404, &error);
+        }
+        if error == "token is required" || error.starts_with("unknown provider") {
+            return api_error(400, &error);
+        }
+        return api_error(500, &error);
+    }
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let source_id = id.to_owned();
+    if let Err(error) =
+        blocking(move || service::sync_source(&task_state, &username, &source_id, &AuditActor::user(&username))).await
+    {
+        log::warn!("source-stove: token refresh/sync failed: {error}");
+    }
+    let data = state.lock_data();
+    let Some(user_data) = data.user(&user.username) else {
+        return api_error(404, "source not found");
+    };
+    let Some(stored) = user_data.sources.iter().find(|source| source.id == id) else {
+        return api_error(404, "source not found");
+    };
+    reply(200, &service::source_view(&state, user_data, stored))
+}
+
 #[delete("/api/sources/<id>")]
 pub fn delete_source(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
     let state = state_of(state);
@@ -1189,6 +1225,7 @@ pub fn all() -> Vec<rocket::Route> {
         list_sources,
         create_source,
         update_source,
+        replace_source_token,
         delete_source,
         sync_source,
         refresh_source_scopes,

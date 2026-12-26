@@ -510,6 +510,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{id}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace source token */
+        put: operations["sources.replaceToken"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{id}/token-scopes/refresh": {
         parameters: {
             query?: never;
@@ -2279,6 +2296,52 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Synced source */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        base_url: string;
+                        /** Format: uint64 */
+                        created_at: number;
+                        id: string;
+                        label: string;
+                        last_error?: string | null;
+                        /** Format: uint64 */
+                        last_sync_at?: number | null;
+                        provider: string;
+                        provider_name: string;
+                        /** Format: uint */
+                        repository_count: number;
+                        token_scopes: components["schemas"]["TokenScopeInfo"];
+                        token_set: boolean;
+                        username: string;
+                    };
+                };
+            };
+        };
+    };
+    "sources.replaceToken": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description New token */
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated source */
             200: {
                 headers: {
                     [name: string]: JsonValue;

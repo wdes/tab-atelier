@@ -15,6 +15,9 @@ const formError = ref('')
 const notice = ref('')
 const busyId = ref('')
 const scopesBusyId = ref('')
+const tokenBusyId = ref('')
+const tokenEditId = ref('')
+const tokenDraft = ref('')
 const form = reactive({
   provider: '',
   label: '',
@@ -131,6 +134,53 @@ async function refreshScopes(source: SourceView): Promise<void> {
     }
   } finally {
     scopesBusyId.value = ''
+  }
+}
+
+function startTokenEdit(source: SourceView): void {
+  error.value = ''
+  notice.value = ''
+  tokenDraft.value = ''
+  tokenEditId.value = source.id
+}
+
+function cancelTokenEdit(): void {
+  tokenEditId.value = ''
+  tokenDraft.value = ''
+}
+
+async function replaceToken(source: SourceView): Promise<void> {
+  if (!tokenDraft.value.trim()) {
+    error.value = 'New token is required.'
+    return
+  }
+  tokenBusyId.value = source.id
+  error.value = ''
+  notice.value = ''
+  try {
+    const updated = await api.changeSourceToken(source.id, tokenDraft.value.trim())
+    tokenEditId.value = ''
+    tokenDraft.value = ''
+    const index = sources.value.findIndex((item) => item.id === source.id)
+    if (index >= 0) {
+      sources.value[index] = updated
+    }
+    if (updated.last_error) {
+      error.value = `Token saved for "${updated.label}", but refresh/sync failed: ${updated.last_error}`
+    } else if (updated.token_scopes.error) {
+      error.value = `Token saved for "${updated.label}" and repositories synced, but scopes failed: ${updated.token_scopes.error}`
+    } else {
+      notice.value = `Token updated for "${updated.label}" (${updated.repository_count} repositories synced).`
+    }
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+    try {
+      sources.value = await api.sources()
+    } catch {
+      // Keep the current list when the reload also fails.
+    }
+  } finally {
+    tokenBusyId.value = ''
   }
 }
 
@@ -297,11 +347,39 @@ onMounted(load)
             <div v-if="source.last_error" class="alert alert-warning py-2 mb-0 small">
               {{ source.last_error }}
             </div>
+            <div v-if="tokenEditId === source.id" class="border-top pt-3 mt-3">
+              <label :for="`source-token-${source.id}`" class="form-label small mb-1">New token</label>
+              <input
+                :id="`source-token-${source.id}`"
+                v-model="tokenDraft"
+                type="password"
+                class="form-control form-control-sm mb-2"
+                autocomplete="off"
+                :disabled="tokenBusyId === source.id"
+              />
+              <div class="d-flex gap-2">
+                <button
+                  class="btn btn-sm btn-warning"
+                  :disabled="tokenBusyId === source.id || !tokenDraft.trim()"
+                  @click="replaceToken(source)"
+                >
+                  {{ tokenBusyId === source.id ? 'Saving...' : 'Save token' }}
+                </button>
+                <button
+                  class="btn btn-sm btn-outline-secondary"
+                  :disabled="tokenBusyId === source.id"
+                  @click="cancelTokenEdit"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div class="form-text">Saving refreshes token scopes first, then syncs repositories.</div>
+            </div>
           </div>
-          <div class="card-footer bg-transparent d-flex gap-2">
+          <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
             <button
               class="btn btn-sm btn-outline-secondary"
-              :disabled="busyId === source.id"
+              :disabled="busyId === source.id || tokenBusyId === source.id"
               @click="sync(source)"
             >
               <MdIcon name="refresh" :size="14" class="me-1" />{{
@@ -310,7 +388,7 @@ onMounted(load)
             </button>
             <button
               class="btn btn-sm btn-outline-secondary"
-              :disabled="scopesBusyId === source.id"
+              :disabled="scopesBusyId === source.id || tokenBusyId === source.id"
               @click="refreshScopes(source)"
             >
               <MdIcon name="refresh" :size="14" class="me-1" />{{
@@ -318,8 +396,15 @@ onMounted(load)
               }}
             </button>
             <button
+              class="btn btn-sm btn-outline-secondary"
+              :disabled="busyId === source.id || scopesBusyId === source.id || tokenBusyId === source.id"
+              @click="startTokenEdit(source)"
+            >
+              <MdIcon name="key" :size="14" class="me-1" />Change token
+            </button>
+            <button
               class="btn btn-sm btn-outline-danger"
-              :disabled="busyId === source.id || scopesBusyId === source.id"
+              :disabled="busyId === source.id || scopesBusyId === source.id || tokenBusyId === source.id"
               @click="removeSource(source)"
             >
               <MdIcon name="close" :size="14" class="me-1" />Remove

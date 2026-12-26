@@ -24,6 +24,7 @@ pub fn icon_map() -> BTreeMap<&'static str, &'static str> {
     icons.insert("dismissed", material_design_icons::EYE_OFF);
     icons.insert("restore", material_design_icons::EYE);
     icons.insert("sources", material_design_icons::LINK);
+    icons.insert("key", material_design_icons::KEY);
     icons.insert("email", material_design_icons::EMAIL_OUTLINE);
     icons.insert("back", material_design_icons::ARROW_LEFT);
     icons.insert("refresh", material_design_icons::REFRESH);
