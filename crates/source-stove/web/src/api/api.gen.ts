@@ -69,7 +69,9 @@ export function createApiFacade(client: BaseApiClient) {
             reviewAction: post('/api/repositories/{id}/pull-requests/{number}/review-action'),
             reviewFile: put('/api/repositories/{id}/pull-requests/{number}/review'),
             setIssueLabels: put('/api/repositories/{id}/issues/{number}/labels'),
+            setIssueTitle: put('/api/repositories/{id}/issues/{number}/title'),
             setLabels: put('/api/repositories/{id}/pull-requests/{number}/labels'),
+            setPullRequestTitle: put('/api/repositories/{id}/pull-requests/{number}/title'),
             setup: post('/api/repositories/{id}/setup'),
         },
         settings: {

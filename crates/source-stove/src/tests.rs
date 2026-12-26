@@ -5648,6 +5648,10 @@ fn providers_list_and_update_repository_labels() {
             ]))
         } else if request.method == "PUT" && request.path == "/api/v3/repos/acme/widget/issues/20/labels" {
             MockResponse::json(json!([{"name": "bug", "color": "d73a4a", "description": "Broken thing"}]))
+        } else if request.method == "PATCH" && request.path == "/api/v3/repos/acme/widget/pulls/20" {
+            MockResponse::json(json!({"title": "PR title"}))
+        } else if request.method == "PATCH" && request.path == "/api/v3/repos/acme/widget/issues/20" {
+            MockResponse::json(json!({"title": "Issue title"}))
         } else {
             MockResponse {
                 status: 404,
@@ -5709,6 +5713,22 @@ fn providers_list_and_update_repository_labels() {
         .unwrap();
     assert_eq!(issue_updated[0].name, "bug");
     assert_eq!(
+        registry
+            .get("github")
+            .unwrap()
+            .update_pull_request_title(&github_source, &github_repo, 20, "New PR", &actor)
+            .unwrap(),
+        "PR title"
+    );
+    assert_eq!(
+        registry
+            .get("github")
+            .unwrap()
+            .update_issue_title(&github_source, &github_repo, 20, "New issue", &actor)
+            .unwrap(),
+        "Issue title"
+    );
+    assert_eq!(
         github_mock
             .requests()
             .into_iter()
@@ -5722,6 +5742,10 @@ fn providers_list_and_update_repository_labels() {
             || (request.method == "PUT" && request.path == "/api/v1/repos/acme/widget/issues/20/labels")
         {
             MockResponse::json(json!([{"name": "bug", "color": "d73a4a", "description": "Broken thing"}]))
+        } else if request.method == "PATCH" && request.path == "/api/v1/repos/acme/widget/pulls/20" {
+            MockResponse::json(json!({"title": "Gitea PR title"}))
+        } else if request.method == "PATCH" && request.path == "/api/v1/repos/acme/widget/issues/20" {
+            MockResponse::json(json!({"title": "Gitea issue title"}))
         } else {
             MockResponse {
                 status: 404,
@@ -5756,14 +5780,30 @@ fn providers_list_and_update_repository_labels() {
         .update_issue_labels(&gitea_source, &github_repo, 20, &["bug".to_owned()], &actor)
         .unwrap();
     assert_eq!(issue_updated[0].name, "bug");
+    assert_eq!(
+        registry
+            .get("gitea")
+            .unwrap()
+            .update_pull_request_title(&gitea_source, &github_repo, 20, "New PR", &actor)
+            .unwrap(),
+        "Gitea PR title"
+    );
+    assert_eq!(
+        registry
+            .get("gitea")
+            .unwrap()
+            .update_issue_title(&gitea_source, &github_repo, 20, "New issue", &actor)
+            .unwrap(),
+        "Gitea issue title"
+    );
 
     let gitlab_mock = MockServer::start(|request| {
         if request.method == "GET" && request.path.starts_with("/api/v4/projects/42/labels?") {
             MockResponse::json(json!([{"name": "bug", "color": "d73a4a", "description": "Broken thing"}]))
         } else if request.method == "PUT" && request.path == "/api/v4/projects/42/merge_requests/20" {
-            MockResponse::json(json!({"labels": ["bug", "enhancement"]}))
+            MockResponse::json(json!({"labels": ["bug", "enhancement"], "title": "GitLab MR title"}))
         } else if request.method == "PUT" && request.path == "/api/v4/projects/42/issues/20" {
-            MockResponse::json(json!({"labels": ["bug"]}))
+            MockResponse::json(json!({"labels": ["bug"], "title": "GitLab issue title"}))
         } else {
             MockResponse {
                 status: 404,
@@ -5811,6 +5851,22 @@ fn providers_list_and_update_repository_labels() {
         .unwrap();
     let issue_payload: Value = serde_json::from_str(&issue_request.body).unwrap();
     assert_eq!(issue_payload["labels"], "bug");
+    assert_eq!(
+        registry
+            .get("gitlab")
+            .unwrap()
+            .update_pull_request_title(&gitlab_source, &github_repo, 20, "New MR", &actor)
+            .unwrap(),
+        "GitLab MR title"
+    );
+    assert_eq!(
+        registry
+            .get("gitlab")
+            .unwrap()
+            .update_issue_title(&gitlab_source, &github_repo, 20, "New issue", &actor)
+            .unwrap(),
+        "GitLab issue title"
+    );
 }
 
 #[test]
@@ -5823,7 +5879,7 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
     let label = Arc::clone(&current_label);
     let mock = MockServer::start(move |request| {
         let path = request.path.as_str();
-        if path == "/api/v3/repos/acme/widget/pulls/20" {
+        if request.method == "GET" && path == "/api/v3/repos/acme/widget/pulls/20" {
             let label_name = label.lock().unwrap().clone();
             MockResponse::json(json!({
                 "number": 20, "title": "Improve widget", "state": "open", "draft": false,
@@ -5855,6 +5911,10 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             MockResponse::json(json!([
                 {"name": "enhancement", "color": "a2eeef", "description": "New feature"}
             ]))
+        } else if request.method == "PATCH" && path == "/api/v3/repos/acme/widget/issues/7" {
+            MockResponse::json(json!({"title": "Renamed issue"}))
+        } else if request.method == "PATCH" && path == "/api/v3/repos/acme/widget/pulls/20" {
+            MockResponse::json(json!({"title": "Renamed pull request"}))
         } else if request.method == "PUT" && path == "/api/v3/repos/acme/widget/issues/20/labels" {
             MockResponse::json(json!([
                 {"name": "bug", "color": "d73a4a", "description": "Broken thing"},
@@ -5965,6 +6025,22 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
         .unwrap();
     let issue_payload: Value = serde_json::from_str(&issue_request.body).unwrap();
     assert_eq!(issue_payload["labels"], json!(["enhancement"]));
+    let titled = service::set_issue_title(&state, "alice", "repo-widget", 7, "  Renamed issue  ", &actor).unwrap();
+    assert_eq!(titled.title, "Renamed issue");
+    let (_, issues_titled) = service::list_repository_issues(&state, "alice", "repo-widget", &actor).unwrap();
+    assert_eq!(issues_titled[0].title, "Renamed issue");
+    let title_request = mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PATCH" && request.path.ends_with("/issues/7"))
+        .unwrap();
+    let title_payload: Value = serde_json::from_str(&title_request.body).unwrap();
+    assert_eq!(title_payload["title"], "Renamed issue");
+    let pr_titled =
+        service::set_pull_request_title(&state, "alice", "repo-widget", 20, "Renamed pull request", &actor).unwrap();
+    assert_eq!(pr_titled.title, "Renamed pull request");
+    let invalid_title = service::set_issue_title(&state, "alice", "repo-widget", 7, "   ", &actor).unwrap_err();
+    assert_eq!(invalid_title.0, 400);
 }
 
 #[test]

@@ -13,15 +13,15 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 use crate::audit::AuditEntry;
 use crate::data::{
     ImapAccountView, LabelsResponse, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView,
-    PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView, SourceView, UserSettingsView,
-    WorkflowApproval, WorkflowApprovalView, WorkflowRun,
+    PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView, SourceView, TitleResponse,
+    UserSettingsView, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
     ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
     ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
     RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetLabelsRequest,
-    SetPullRequestReviewRequest, UpdateSettingsRequest, UpdateSource,
+    SetPullRequestReviewRequest, SetTitleRequest, UpdateSettingsRequest, UpdateSource,
 };
 use crate::workers::WorkerInfo;
 use crate::workflows::WorkflowDescriptor;
@@ -143,6 +143,14 @@ pub fn routes() -> Vec<Route> {
         .operation_id("repositories.setIssueLabels")
         .body::<SetLabelsRequest>("Labels to apply")
         .ok::<LabelsResponse>("Updated labels"),
+        Route::put(
+            "/api/repositories/{id}/issues/{number}/title",
+            "Repositories",
+            "Replace issue title",
+        )
+        .operation_id("repositories.setIssueTitle")
+        .body::<SetTitleRequest>("New title")
+        .ok::<TitleResponse>("Updated title"),
         Route::get(
             "/api/repositories/{id}/pull-requests/{number}",
             "Repositories",
@@ -191,6 +199,14 @@ pub fn routes() -> Vec<Route> {
         .operation_id("repositories.setLabels")
         .body::<SetLabelsRequest>("Labels to apply")
         .ok::<LabelsResponse>("Updated labels"),
+        Route::put(
+            "/api/repositories/{id}/pull-requests/{number}/title",
+            "Repositories",
+            "Replace pull request title",
+        )
+        .operation_id("repositories.setPullRequestTitle")
+        .body::<SetTitleRequest>("New title")
+        .ok::<TitleResponse>("Updated title"),
         Route::get("/api/projects", "Projects", "List projects")
             .operation_id("projects.list")
             .ok::<Vec<ProjectView>>("Projects"),

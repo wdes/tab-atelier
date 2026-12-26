@@ -162,6 +162,11 @@ pub struct SetLabelsRequest {
     labels: Vec<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetTitleRequest {
+    title: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RepositoryIssuesResponse {
     repository: RepositoryView,
@@ -1243,6 +1248,62 @@ pub async fn issue_labels(
     }
 }
 
+#[put("/api/repositories/<id>/pull-requests/<number>/title", data = "<body>")]
+pub async fn pull_request_title(
+    id: &str,
+    number: u64,
+    body: Json<SetTitleRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let title = body.title.clone();
+    match blocking(move || {
+        service::set_pull_request_title(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &title,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[put("/api/repositories/<id>/issues/<number>/title", data = "<body>")]
+pub async fn issue_title(id: &str, number: u64, body: Json<SetTitleRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let title = body.title.clone();
+    match blocking(move || {
+        service::set_issue_title(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &title,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/api/repositories/<id>/pull-requests/<number>/image?<path>&<git_ref>")]
 pub async fn pull_request_image(
     id: &str,
@@ -1524,6 +1585,8 @@ pub fn all() -> Vec<rocket::Route> {
         pull_request_assignees,
         pull_request_labels,
         issue_labels,
+        pull_request_title,
+        issue_title,
         pull_request_image,
         realtime_socket,
         openapi_document,

@@ -81,6 +81,18 @@ export const api = {
       body: { labels },
     }),
 
+  setPullRequestTitle: (id: string, number: number, title: string) =>
+    generated.repositories.setPullRequestTitle({
+      path: { id, number: String(number) },
+      body: { title },
+    }),
+
+  setIssueTitle: (id: string, number: number, title: string) =>
+    generated.repositories.setIssueTitle({
+      path: { id, number: String(number) },
+      body: { title },
+    }),
+
   pullRequestAssignees: (id: string, number: number) =>
     generated.repositories.pullRequestAssignees({
       path: { id, number: String(number) },

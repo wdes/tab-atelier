@@ -732,6 +732,10 @@ table.table {
   z-index: 1060;
 }
 
+.title-editor-input {
+  width: min(42rem, 100%);
+}
+
 .repo-card .project-link {
   color: var(--stove-accent);
 }

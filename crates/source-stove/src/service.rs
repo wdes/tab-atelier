@@ -12,7 +12,7 @@ use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, ImapAccount, ImapAccountView, ImapFolder,
     LabelsResponse, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview,
     PullRequestFileView, PullRequestReviewActionResponse, PullRequestReviewResponse, PullRequestReviewSnapshot,
-    RepoCounts, Repository, RepositoryView, Source, SourceView, TokenScopeInfo, UserData, UserSettings,
+    RepoCounts, Repository, RepositoryView, Source, SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings,
     UserSettingsView, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus,
     WorkflowTargetResult, WorkflowTargetStatus,
 };
@@ -1440,6 +1440,155 @@ pub(crate) fn set_issue_labels(
     actor: &AuditActor,
 ) -> Result<LabelsResponse, (u16, String)> {
     replace_labels(
+        state,
+        username,
+        repository_id,
+        number,
+        requested,
+        actor,
+        LabelTarget::Issue,
+    )
+}
+
+fn normalize_title_request(requested: &str) -> Result<String, (u16, String)> {
+    let title = requested.trim();
+    if title.is_empty() {
+        return Err((400, "title cannot be empty".to_owned()));
+    }
+    if title.chars().count() > 500 {
+        return Err((400, "title is too long".to_owned()));
+    }
+    Ok(title.to_owned())
+}
+
+fn update_cached_listing_title(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    target: LabelTarget,
+    number: u64,
+    title: &str,
+) -> Result<(), (u16, String)> {
+    let mut data = state.lock_data();
+    let changed = {
+        let user = data.user_mut(username);
+        let Some(cache) = user.listing_cache.get_mut(repository_id) else {
+            return Ok(());
+        };
+        match target {
+            LabelTarget::PullRequest => {
+                if let Some(item) = cache
+                    .pull_requests
+                    .as_mut()
+                    .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+                {
+                    if item.title == title {
+                        false
+                    } else {
+                        title.clone_into(&mut item.title);
+                        true
+                    }
+                } else {
+                    false
+                }
+            }
+            LabelTarget::Issue => {
+                if let Some(item) = cache
+                    .issues
+                    .as_mut()
+                    .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+                {
+                    if item.title == title {
+                        false
+                    } else {
+                        title.clone_into(&mut item.title);
+                        true
+                    }
+                } else {
+                    false
+                }
+            }
+        }
+    };
+    if changed {
+        data.save().map_err(|error| (500, error))?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replace_title(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    requested: &str,
+    actor: &AuditActor,
+    target: LabelTarget,
+) -> Result<TitleResponse, (u16, String)> {
+    if number == 0 {
+        return Err((400, format!("{} number must be positive", target.noun())));
+    }
+    let title = normalize_title_request(requested)?;
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let updated = match target {
+        LabelTarget::PullRequest => provider.update_pull_request_title(&source, &repository, number, &title, actor),
+        LabelTarget::Issue => provider.update_issue_title(&source, &repository, number, &title, actor),
+    }
+    .map_err(|error| (502, error.to_string()))?;
+    let title = if updated.trim().is_empty() {
+        title
+    } else {
+        updated.trim().to_owned()
+    };
+    update_cached_listing_title(state, username, repository_id, target, number, &title)?;
+    Ok(TitleResponse { title })
+}
+
+/// Replace the title of one pull/merge request.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// provider failures.
+pub(crate) fn set_pull_request_title(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    requested: &str,
+    actor: &AuditActor,
+) -> Result<TitleResponse, (u16, String)> {
+    replace_title(
+        state,
+        username,
+        repository_id,
+        number,
+        requested,
+        actor,
+        LabelTarget::PullRequest,
+    )
+}
+
+/// Replace the title of one issue.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// provider failures.
+pub(crate) fn set_issue_title(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    requested: &str,
+    actor: &AuditActor,
+) -> Result<TitleResponse, (u16, String)> {
+    replace_title(
         state,
         username,
         repository_id,

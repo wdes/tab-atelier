@@ -633,6 +633,44 @@ pub trait Provider: Send + Sync {
         ))
     }
 
+    /// Replace the title of an issue.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn update_issue_title(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        title: &str,
+        actor: &AuditActor,
+    ) -> Result<String, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support updating issue titles".to_owned(),
+        ))
+    }
+
+    /// Replace the title of a pull/merge request.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn update_pull_request_title(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        title: &str,
+        actor: &AuditActor,
+    ) -> Result<String, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support updating pull request titles".to_owned(),
+        ))
+    }
+
     /// Fetch one repository file's raw bytes at a commit or ref.
     ///
     /// # Errors

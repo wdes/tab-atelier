@@ -7,8 +7,9 @@ import BackButton from '../components/BackButton.vue'
 import LabelEditor from '../components/LabelEditor.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
+import TitleEditor from '../components/TitleEditor.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
-import { navigate, pullRequestPath } from '../router'
+import { pullRequestPath } from '../router'
 import type {
   IssueItem,
   LabelItem,
@@ -32,6 +33,7 @@ const pendingUpdate = ref<RealtimeUpdate | null>(null)
 const availableLabels = ref<LabelItem[]>([])
 const labelEditorNumber = ref<number | null>(null)
 const labelError = ref('')
+const titleError = ref('')
 const prListContainer = ref<HTMLElement | null>(null)
 const assigneeErrors = ref<Record<number, boolean>>({})
 const assigneeRequests = new Set<number>()
@@ -66,6 +68,7 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   labelError.value = ''
+  titleError.value = ''
   labelEditorNumber.value = null
   availableLabels.value = []
   try {
@@ -82,6 +85,7 @@ async function refreshAll(): Promise<void> {
   refreshing.value = true
   error.value = ''
   labelError.value = ''
+  titleError.value = ''
   labelEditorNumber.value = null
   try {
     await api.refreshRepository(props.repositoryId)
@@ -292,6 +296,32 @@ async function saveLabels(number: number, names: string[]): Promise<void> {
   }
 }
 
+async function saveTitle(number: number, title: string): Promise<void> {
+  titleError.value = ''
+  const target =
+    props.kind === 'issues'
+      ? issues.value.find((issue) => issue.number === number)
+      : pullRequests.value.find((pullRequest) => pullRequest.number === number)
+  const previous = target?.title ?? ''
+  if (target) {
+    target.title = title
+  }
+  try {
+    const response =
+      props.kind === 'issues'
+        ? await api.setIssueTitle(props.repositoryId, number, title)
+        : await api.setPullRequestTitle(props.repositoryId, number, title)
+    if (target) {
+      target.title = response.title
+    }
+  } catch (caught) {
+    if (target) {
+      target.title = previous
+    }
+    titleError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  }
+}
+
 function initials(person: Person): string {
   const source = person.name || person.username || '?'
   return source
@@ -356,6 +386,7 @@ function initials(person: Person): string {
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
     <div v-if="labelError" class="alert alert-danger py-2 small">{{ labelError }}</div>
+    <div v-if="titleError" class="alert alert-danger py-2 small">{{ titleError }}</div>
     <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
 
     <template v-else-if="kind === 'issues'">
@@ -366,16 +397,17 @@ function initials(person: Person): string {
         <div v-for="issue in issues" :key="issue.number" class="card repo-card">
           <div class="card-body">
             <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-              <div>
-                <a
-                  class="fw-semibold text-decoration-none"
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                <TitleEditor
+                  :title="issue.title"
                   :href="issue.web_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  external
+                  @save="saveTitle(issue.number, $event)"
                 >
-                  <MdIcon name="bugOutline" :size="16" class="me-1 text-muted" />
-                  {{ issue.title }}
-                </a>
+                  <template #leading>
+                    <MdIcon name="bugOutline" :size="16" class="me-1 text-muted" />
+                  </template>
+                </TitleEditor>
                 <span class="text-muted small ms-2">#{{ issue.number }}</span>
               </div>
               <span class="small text-muted d-inline-flex align-items-center gap-1">
@@ -445,15 +477,17 @@ function initials(person: Person): string {
             >
               <div class="card-body">
                 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-                  <div>
-                    <a
-                      class="fw-semibold text-decoration-none"
+                  <div class="d-flex flex-wrap align-items-center gap-1">
+                    <TitleEditor
+                      route
+                      :title="pullRequest.title"
                       :href="pullRequestPath(props.repositoryId, pullRequest.number)"
-                      @click.prevent="navigate(pullRequestPath(props.repositoryId, pullRequest.number))"
+                      @save="saveTitle(pullRequest.number, $event)"
                     >
-                      <MdIcon name="pullRequest" :size="16" class="me-1 text-muted" />
-                      {{ pullRequest.title }}
-                    </a>
+                      <template #leading>
+                        <MdIcon name="pullRequest" :size="16" class="me-1 text-muted" />
+                      </template>
+                    </TitleEditor>
                     <a
                       class="small text-muted ms-1"
                       :href="pullRequest.web_url"

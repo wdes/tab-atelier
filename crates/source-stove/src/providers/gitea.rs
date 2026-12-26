@@ -779,6 +779,54 @@ impl Provider for GiteaProvider {
         Ok(parse_labels(Some(&value)))
     }
 
+    fn update_pull_request_title(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        title: &str,
+        actor: &AuditActor,
+    ) -> Result<String, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["pulls", &number_text])?;
+        let payload = serde_json::json!({"title": title});
+        let response =
+            self.http
+                .patch_json_accepted(&url, &borrowed, &payload, actor, "Gitea update pull request title", &[])?;
+        let value: Value = response.json("Gitea update pull request title")?;
+        Ok(string_field(&value, "title").unwrap_or_else(|| title.to_owned()))
+    }
+
+    fn update_issue_title(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        title: &str,
+        actor: &AuditActor,
+    ) -> Result<String, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["issues", &number_text])?;
+        let payload = serde_json::json!({"title": title});
+        let response =
+            self.http
+                .patch_json_accepted(&url, &borrowed, &payload, actor, "Gitea update issue title", &[])?;
+        let value: Value = response.json("Gitea update issue title")?;
+        Ok(string_field(&value, "title").unwrap_or_else(|| title.to_owned()))
+    }
+
     fn fetch_file_bytes(
         &self,
         source: &Source,

@@ -429,6 +429,12 @@ pub struct LabelsResponse {
     pub labels: Vec<LabelItem>,
 }
 
+/// Response returned after updating an issue or pull request title.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct TitleResponse {
+    pub title: String,
+}
+
 /// Response returned when lazily resolving one pull request's assignees.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct PullRequestAssigneesResponse {

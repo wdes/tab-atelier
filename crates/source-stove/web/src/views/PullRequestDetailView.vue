@@ -12,6 +12,7 @@ import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
 import ReviewThread from '../components/ReviewThread.vue'
 import SavedIndicator from '../components/SavedIndicator.vue'
+import TitleEditor from '../components/TitleEditor.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { repositoryItemsPath } from '../router'
 import type { LabelItem, PullRequestDetailView, PullRequestFileView, PullRequestThread } from '../types'
@@ -38,6 +39,7 @@ const assignSelf = ref(false)
 const labelEditorOpen = ref(false)
 const labelSaveError = ref('')
 const labelSaveSuccess = ref(false)
+const titleError = ref('')
 const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
@@ -331,6 +333,7 @@ async function load(): Promise<void> {
   labelEditorOpen.value = false
   labelSaveError.value = ''
   labelSaveSuccess.value = false
+  titleError.value = ''
   imageViewModes.value = {}
   imageErrors.value = {}
   imageAttempts.value = {}
@@ -422,6 +425,29 @@ async function applyLabels(names: string[]): Promise<void> {
       detail.value.labels = previous
     }
     labelSaveError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  }
+}
+
+async function applyTitle(title: string): Promise<void> {
+  if (!detail.value) {
+    return
+  }
+  const previous = detail.value.title
+  detail.value.title = title
+  titleError.value = ''
+  let saved = false
+  try {
+    const response = await api.setPullRequestTitle(props.repositoryId, props.number, title)
+    saved = true
+    if (detail.value) {
+      detail.value.title = response.title
+    }
+    await refreshDetailFromProvider()
+  } catch (caught) {
+    if (!saved && detail.value) {
+      detail.value.title = previous
+    }
+    titleError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
 }
 
@@ -658,10 +684,16 @@ function reviewStateClass(state: string | null | undefined): string {
       <div class="d-flex align-items-center gap-3">
         <BackButton :fallback="repositoryItemsPath(props.repositoryId, 'pull-requests')" />
         <div>
-          <h1 class="h2 mb-1 d-flex align-items-center gap-2">
-            <MdIcon name="pullRequest" :size="24" />
-            {{ detail ? detail.title : `Pull request #${props.number}` }}
-          </h1>
+          <TitleEditor
+            heading
+            :title="detail ? detail.title : `Pull request #${props.number}`"
+            :editable="Boolean(detail)"
+            @save="applyTitle"
+          >
+            <template #leading>
+              <MdIcon name="pullRequest" :size="24" />
+            </template>
+          </TitleEditor>
           <div
             v-if="detail"
             class="d-flex flex-wrap align-items-center gap-1 mb-2"
@@ -678,6 +710,9 @@ function reviewStateClass(state: string | null | undefined): string {
           </div>
           <div v-if="labelSaveError" class="alert alert-danger small py-1 px-2 mb-2">
             {{ labelSaveError }}
+          </div>
+          <div v-if="titleError" class="alert alert-danger small py-1 px-2 mb-2">
+            {{ titleError }}
           </div>
           <div v-if="detail" class="small text-muted d-flex flex-wrap align-items-center gap-2">
             <span class="repo-path">{{ detail.repository.path }}</span>

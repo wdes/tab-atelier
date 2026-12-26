@@ -333,6 +333,33 @@ impl OutboundHttp {
         .ok_or_else(|| ProviderError(format!("{context}: unexpected empty response")))
     }
 
+    /// Perform a JSON PATCH request and return the response.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider error for transport or unexpected error responses.
+    pub fn patch_json_accepted(
+        &self,
+        url: &Url,
+        headers: &[(&str, &str)],
+        payload: &Value,
+        actor: &AuditActor,
+        context: &str,
+        accepted_statuses: &[u16],
+    ) -> Result<HttpResponse, ProviderError> {
+        self.request(
+            "PATCH",
+            url,
+            headers,
+            Some(payload),
+            actor,
+            context,
+            &[],
+            accepted_statuses,
+        )?
+        .ok_or_else(|| ProviderError(format!("{context}: unexpected empty response")))
+    }
+
     fn record(&self, actor: &AuditActor, route: String, status: Option<u16>, outcome: &str, error: Option<String>) {
         self.audit.record(AuditEntry {
             id: uuid::Uuid::new_v4().to_string(),

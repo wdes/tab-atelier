@@ -353,6 +353,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/issues/{number}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace issue title */
+        put: operations["repositories.setIssueTitle"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/labels": {
         parameters: {
             query?: never;
@@ -483,6 +500,23 @@ export interface paths {
         put?: never;
         /** Submit pull request review action */
         post: operations["repositories.reviewAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/repositories/{id}/pull-requests/{number}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace pull request title */
+        put: operations["repositories.setPullRequestTitle"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2061,6 +2095,39 @@ export interface operations {
             };
         };
     };
+    "repositories.setIssueTitle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description New title */
+                "application/json": {
+                    title: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated title */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        title: string;
+                    };
+                };
+            };
+        };
+    };
     "repositories.labels": {
         parameters: {
             query?: never;
@@ -2328,6 +2395,39 @@ export interface operations {
                 content: {
                     "application/json": {
                         action: string;
+                    };
+                };
+            };
+        };
+    };
+    "repositories.setPullRequestTitle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description New title */
+                "application/json": {
+                    title: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated title */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        title: string;
                     };
                 };
             };
