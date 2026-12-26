@@ -5541,6 +5541,271 @@ fn providers_assign_pull_request_to_self() {
 }
 
 #[test]
+fn providers_list_and_update_repository_labels() {
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+
+    let github_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path.starts_with("/api/v3/repos/acme/widget/labels?") {
+            MockResponse::json(json!([
+                {"name": "bug", "color": "d73a4a", "description": "Broken thing"},
+                {"name": "enhancement", "color": "a2eeef", "description": "New feature"}
+            ]))
+        } else if request.method == "PUT" && request.path == "/api/v3/repos/acme/widget/issues/20/labels" {
+            MockResponse::json(json!([{"name": "bug", "color": "d73a4a", "description": "Broken thing"}]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let github_source = source_for("github", &github_mock.base_url);
+    let github_repo = Repository {
+        id: "repo-labels".to_owned(),
+        source_id: github_source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "42".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    let labels = registry
+        .get("github")
+        .unwrap()
+        .fetch_repository_labels(&github_source, &github_repo, &actor)
+        .unwrap();
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].name, "bug");
+    assert_eq!(labels[0].color.as_deref(), Some("#d73a4a"));
+    assert_eq!(labels[0].description.as_deref(), Some("Broken thing"));
+    let updated = registry
+        .get("github")
+        .unwrap()
+        .update_pull_request_labels(&github_source, &github_repo, 20, &["bug".to_owned()], &actor)
+        .unwrap();
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].name, "bug");
+    let request = github_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["labels"], json!(["bug"]));
+
+    let gitea_mock = MockServer::start(|request| {
+        if (request.method == "GET" && request.path.starts_with("/api/v1/repos/acme/widget/labels?"))
+            || (request.method == "PUT" && request.path == "/api/v1/repos/acme/widget/issues/20/labels")
+        {
+            MockResponse::json(json!([{"name": "bug", "color": "d73a4a", "description": "Broken thing"}]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_source = source_for("gitea", &gitea_mock.base_url);
+    let labels = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_repository_labels(&gitea_source, &github_repo, &actor)
+        .unwrap();
+    assert_eq!(labels[0].description.as_deref(), Some("Broken thing"));
+    let updated = registry
+        .get("gitea")
+        .unwrap()
+        .update_pull_request_labels(&gitea_source, &github_repo, 20, &["bug".to_owned()], &actor)
+        .unwrap();
+    assert_eq!(updated[0].name, "bug");
+    let request = gitea_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["labels"], json!(["bug"]));
+
+    let gitlab_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path.starts_with("/api/v4/projects/42/labels?") {
+            MockResponse::json(json!([{"name": "bug", "color": "d73a4a", "description": "Broken thing"}]))
+        } else if request.method == "PUT" && request.path == "/api/v4/projects/42/merge_requests/20" {
+            MockResponse::json(json!({"labels": ["bug", "enhancement"]}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab_source = source_for("gitlab", &gitlab_mock.base_url);
+    let labels = registry
+        .get("gitlab")
+        .unwrap()
+        .fetch_repository_labels(&gitlab_source, &github_repo, &actor)
+        .unwrap();
+    assert_eq!(labels[0].description.as_deref(), Some("Broken thing"));
+    let updated = registry
+        .get("gitlab")
+        .unwrap()
+        .update_pull_request_labels(
+            &gitlab_source,
+            &github_repo,
+            20,
+            &["bug".to_owned(), "enhancement".to_owned()],
+            &actor,
+        )
+        .unwrap();
+    assert_eq!(updated.len(), 2);
+    let request = gitlab_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["labels"], "bug,enhancement");
+}
+
+#[test]
+fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
+    use std::sync::atomic::AtomicUsize;
+
+    let label_fetches = Arc::new(AtomicUsize::new(0));
+    let current_label = Arc::new(Mutex::new("bug".to_owned()));
+    let fetches = Arc::clone(&label_fetches);
+    let label = Arc::clone(&current_label);
+    let mock = MockServer::start(move |request| {
+        let path = request.path.as_str();
+        if path == "/api/v3/repos/acme/widget/pulls/20" {
+            let label_name = label.lock().unwrap().clone();
+            MockResponse::json(json!({
+                "number": 20, "title": "Improve widget", "state": "open", "draft": false,
+                "body": "**Description** :white_check_mark:",
+                "user": {"login": "alice", "name": "Alice"},
+                "head": {"ref": "feature", "sha": "head-sha"},
+                "base": {"ref": "main", "sha": "base-sha"},
+                "labels": [{"name": label_name, "color": "d73a4a"}],
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:05:00Z",
+                "html_url": "https://github.test/acme/widget/pull/20"
+            }))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/files?") {
+            MockResponse::json(json!([]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/labels?") {
+            fetches.fetch_add(1, Ordering::Relaxed);
+            MockResponse::json(json!([
+                {"name": "bug", "color": "d73a4a", "description": "Broken thing"},
+                {"name": "enhancement", "color": "a2eeef", "description": "New feature"}
+            ]))
+        } else if request.method == "PUT" && path == "/api/v3/repos/acme/widget/issues/20/labels" {
+            MockResponse::json(json!([
+                {"name": "bug", "color": "d73a4a", "description": "Broken thing"},
+                {"name": "enhancement", "color": "a2eeef", "description": "New feature"}
+            ]))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let (_dir, state) = test_support::test_app("pr-labels-cache");
+    let source = source_for("github", &mock.base_url);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            favorite: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+            has_issues: None,
+            has_pull_requests: None,
+        });
+        data.save().unwrap();
+    }
+    let actor = AuditActor::user("alice");
+    let detail = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(label_fetches.load(Ordering::Relaxed), 1);
+    assert_eq!(detail.description, "**Description** :white_check_mark:");
+    assert!(detail.description_html.contains("<strong>Description</strong>"));
+    assert!(detail.description_html.contains('\u{2705}'));
+    assert_eq!(detail.available_labels.len(), 2);
+    assert_eq!(detail.available_labels[0].description.as_deref(), Some("Broken thing"));
+    {
+        let data = state.lock_data();
+        let cached = data
+            .user("alice")
+            .unwrap()
+            .repository_labels
+            .get("repo-widget")
+            .unwrap();
+        assert_eq!(cached.labels.len(), 2);
+    }
+    let _second = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(label_fetches.load(Ordering::Relaxed), 1);
+    *current_label.lock().unwrap() = "unknown-label".to_owned();
+    let refreshed = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(label_fetches.load(Ordering::Relaxed), 2);
+    assert!(
+        refreshed
+            .available_labels
+            .iter()
+            .any(|label| label.name == "unknown-label")
+    );
+    let response = service::set_pull_request_labels(
+        &state,
+        "alice",
+        "repo-widget",
+        20,
+        &["bug".to_owned(), "enhancement".to_owned()],
+        &actor,
+    )
+    .unwrap();
+    assert_eq!(response.labels.len(), 2);
+    assert_eq!(response.labels[0].description.as_deref(), Some("Broken thing"));
+    let request = mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["labels"], json!(["bug", "enhancement"]));
+}
+
+#[test]
 fn repository_favorites_toggle_and_sort_first() {
     let (_dir, state) = test_support::test_app("repo-favorites");
     let make_repo = |id: &str, path: &str| Repository {

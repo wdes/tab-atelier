@@ -331,6 +331,13 @@ impl UserSettingsView {
     }
 }
 
+/// Cached repository label definitions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CachedRepositoryLabels {
+    pub fetched_at: u64,
+    pub labels: Vec<LabelItem>,
+}
+
 /// Cached issue listing for one repository.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CachedIssues {
@@ -392,14 +399,23 @@ pub struct PullRequestDetailView {
     pub web_url: String,
     pub base_sha: String,
     pub head_sha: String,
+    pub description: String,
+    pub description_html: String,
     pub files: Vec<PullRequestFileView>,
     pub comments: Vec<PullRequestComment>,
     pub threads: Vec<PullRequestThread>,
     pub labels: Vec<LabelItem>,
+    pub available_labels: Vec<LabelItem>,
     pub assignees: Vec<Person>,
     pub viewer: Option<Person>,
     pub reviewed_count: usize,
     pub total_count: usize,
+}
+
+/// Response returned after replacing the labels on one pull request.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestLabelsResponse {
+    pub labels: Vec<LabelItem>,
 }
 
 /// Response returned after toggling one pull request file review checkbox.
@@ -452,6 +468,9 @@ pub struct UserData {
     pub workflow_resumes: BTreeMap<String, crate::workflows::WorkflowJob>,
     #[serde(default)]
     pub listing_cache: BTreeMap<String, RepositoryListingCache>,
+    /// Repository label definitions keyed by repository id.
+    #[serde(default)]
+    pub repository_labels: BTreeMap<String, CachedRepositoryLabels>,
     /// Reviewed pull request files keyed by `repository_id:number:path`.
     #[serde(default)]
     pub pull_request_reviews: BTreeMap<String, PullRequestFileReview>,

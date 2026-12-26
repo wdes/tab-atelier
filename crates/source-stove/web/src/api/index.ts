@@ -68,6 +68,12 @@ export const api = {
       body: { action, body, assign_self: assignSelf },
     }),
 
+  setPullRequestLabels: (id: string, number: number, labels: string[]) =>
+    generated.repositories.setLabels({
+      path: { id, number: String(number) },
+      body: { labels },
+    }),
+
   projects: () => generated.projects.list(),
   createProject: (name: string) => generated.projects.create({ body: { name } }),
   renameProject: (id: string, name: string) =>

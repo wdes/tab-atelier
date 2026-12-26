@@ -12,15 +12,16 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 
 use crate::audit::AuditEntry;
 use crate::data::{
-    ImapAccountView, ProjectView, PullRequestDetailView, PullRequestReviewActionResponse, PullRequestReviewResponse,
-    RepositoryView, SourceView, UserSettingsView, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
+    ImapAccountView, ProjectView, PullRequestDetailView, PullRequestLabelsResponse, PullRequestReviewActionResponse,
+    PullRequestReviewResponse, RepositoryView, SourceView, UserSettingsView, WorkflowApproval, WorkflowApprovalView,
+    WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
     ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
     ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
-    RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetPullRequestReviewRequest,
-    UpdateSettingsRequest, UpdateSource,
+    RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetPullRequestLabelsRequest,
+    SetPullRequestReviewRequest, UpdateSettingsRequest, UpdateSource,
 };
 use crate::workers::WorkerInfo;
 use crate::workflows::WorkflowDescriptor;
@@ -160,6 +161,14 @@ pub fn routes() -> Vec<Route> {
         .operation_id("repositories.reviewAction")
         .body::<PullRequestReviewActionRequest>("Review action and comment")
         .ok::<PullRequestReviewActionResponse>("Submitted review"),
+        Route::put(
+            "/api/repositories/{id}/pull-requests/{number}/labels",
+            "Repositories",
+            "Replace pull request labels",
+        )
+        .operation_id("repositories.setLabels")
+        .body::<SetPullRequestLabelsRequest>("Labels to apply")
+        .ok::<PullRequestLabelsResponse>("Updated labels"),
         Route::get("/api/projects", "Projects", "List projects")
             .operation_id("projects.list")
             .ok::<Vec<ProjectView>>("Projects"),

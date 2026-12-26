@@ -9,12 +9,12 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Person, Provider, ProviderCounts, ProviderDescriptor,
-    ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
-    build_pull_request_file, count_patch_lines, format_scopes, host_from_list_id, host_from_message_id,
-    host_from_value, id_string, json_array, optional_id_string, optional_str, parse_labels, parse_people, parse_person,
-    parse_scopes_field, parse_u64_field, render_comment_html, require_known_scopes, required_str,
-    sort_pull_request_comments, sort_pull_request_threads, string_field,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, LabelItem, Person, Provider, ProviderCounts,
+    ProviderDescriptor, ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread,
+    RemoteRepository, build_pull_request_file, count_patch_lines, format_scopes, host_from_list_id,
+    host_from_message_id, host_from_value, id_string, json_array, optional_id_string, optional_str, parse_labels,
+    parse_people, parse_person, parse_scopes_field, parse_u64_field, render_comment_html, require_known_scopes,
+    required_str, sort_pull_request_comments, sort_pull_request_threads, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -574,6 +574,8 @@ impl Provider for GitLabProvider {
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
+            description: string_field(&meta, "description").unwrap_or_default(),
+            description_html: String::new(),
             state,
             draft,
             author: meta
@@ -590,9 +592,76 @@ impl Provider for GitLabProvider {
             comments,
             threads,
             labels: parse_labels(meta.get("labels")),
+            available_labels: Vec::new(),
             assignees: parse_people(meta.get("assignees"), &["username"], &["name", "username"]),
             viewer,
         })
+    }
+
+    fn fetch_repository_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut items = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let mut url = Self::project_api_url(&api, repository, &["labels"])?;
+            url.query_pairs_mut()
+                .append_pair("per_page", "100")
+                .append_pair("page", &page.to_string());
+            let Some(response) =
+                self.http
+                    .get_optional(&url, &borrowed, actor, "GitLab repository labels", &[403, 404])?
+            else {
+                break;
+            };
+            let page_items = json_array(&response.body, "GitLab repository labels")?;
+            let count = page_items.len();
+            items.extend(page_items);
+            if count < 100 || page >= 30 {
+                break;
+            }
+            page += 1;
+        }
+        let value = Value::Array(items);
+        Ok(parse_labels(Some(&value)))
+    }
+
+    fn update_pull_request_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        labels: &[String],
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::project_api_url(&api, repository, &["merge_requests", &number_text])?;
+        let payload = serde_json::json!({"labels": labels.join(",")});
+        let response = self.http.put_json_accepted(
+            &url,
+            &borrowed,
+            &payload,
+            actor,
+            "GitLab update merge request labels",
+            &[],
+        )?;
+        let value: Value = response.json("GitLab update merge request labels")?;
+        Ok(parse_labels(value.get("labels")))
     }
 
     fn fetch_file_bytes(

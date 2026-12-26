@@ -1102,6 +1102,106 @@ table.table {
   color: #fff;
 }
 
+.label-edit-trigger {
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.label-editor-popover {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 1050;
+  width: min(23rem, calc(100vw - 2rem));
+  padding: 0.75rem;
+  background: var(--stove-panel);
+  color: var(--stove-ink);
+  border: 1px solid var(--stove-comment-border);
+  border-radius: 0.5rem;
+  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.35);
+}
+
+.label-editor-title {
+  font-size: 0.85rem;
+}
+
+.label-editor-filter {
+  margin-bottom: 0.25rem;
+}
+
+.label-editor-list {
+  max-height: 20rem;
+  overflow-y: auto;
+  margin-top: 0.35rem;
+}
+
+.label-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.4rem 0.45rem;
+  border-top: 1px solid var(--stove-border);
+  cursor: pointer;
+  margin: 0;
+}
+
+.label-option:first-child {
+  border-top: 0;
+}
+
+.label-option.is-active {
+  background: var(--stove-elevated);
+  border-radius: 0.35rem;
+}
+
+.label-option-check {
+  flex: none;
+  margin-top: 0.15rem;
+}
+
+.label-color-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  flex: none;
+  margin-top: 0.22rem;
+  background: var(--stove-muted);
+}
+
+.label-option-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.label-option-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.label-option-description {
+  font-size: 0.75rem;
+  color: var(--stove-muted);
+}
+
+.label-editor-footer {
+  margin-top: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--stove-border);
+  font-size: 0.68rem;
+  color: var(--stove-muted);
+  line-height: 1.45;
+}
+
+.label-editor-footer kbd {
+  padding: 0.05rem 0.25rem;
+  font-size: 0.65rem;
+  background: var(--stove-elevated);
+  color: var(--stove-ink);
+  border: 1px solid var(--stove-border);
+  border-radius: 0.2rem;
+}
+
 .text-bg-merged {
   background-color: #a333c8 !important;
   color: #fff !important;

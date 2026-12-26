@@ -66,6 +66,7 @@ export function createApiFacade(client: BaseApiClient) {
             restore: post('/api/repositories/{id}/restore'),
             reviewAction: post('/api/repositories/{id}/pull-requests/{number}/review-action'),
             reviewFile: put('/api/repositories/{id}/pull-requests/{number}/review'),
+            setLabels: put('/api/repositories/{id}/pull-requests/{number}/labels'),
             setup: post('/api/repositories/{id}/setup'),
         },
         settings: {

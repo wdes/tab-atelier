@@ -292,6 +292,13 @@
               "null"
             ]
           },
+          "description": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           }
@@ -3060,6 +3067,12 @@
                         }
                       ]
                     },
+                    "available_labels": {
+                      "items": {
+                        "$ref": "#/components/schemas/LabelItem"
+                      },
+                      "type": "array"
+                    },
                     "base_sha": {
                       "type": "string"
                     },
@@ -3074,6 +3087,12 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "description_html": {
+                      "type": "string"
                     },
                     "draft": {
                       "type": "boolean"
@@ -3151,8 +3170,11 @@
                   },
                   "required": [
                     "assignees",
+                    "available_labels",
                     "base_sha",
                     "comments",
+                    "description",
+                    "description_html",
                     "draft",
                     "files",
                     "head_sha",
@@ -3239,6 +3261,81 @@
           }
         },
         "summary": "Fetch pull request image file",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/labels": {
+      "put": {
+        "operationId": "repositories.setLabels",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Labels to apply",
+              "schema": {
+                "properties": {
+                  "labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "labels"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned after replacing the labels on one pull request.",
+                  "properties": {
+                    "labels": {
+                      "items": {
+                        "$ref": "#/components/schemas/LabelItem"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "labels"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated labels"
+          }
+        },
+        "summary": "Replace pull request labels",
         "tags": [
           "Repositories"
         ]

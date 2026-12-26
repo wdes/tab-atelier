@@ -387,6 +387,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/pull-requests/{number}/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace pull request labels */
+        put: operations["repositories.setLabels"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/pull-requests/{number}/review": {
         parameters: {
             query?: never;
@@ -810,6 +827,8 @@ export interface components {
         LabelItem: {
             /** @default null */
             color: string | null;
+            /** @default null */
+            description: string | null;
             name: string;
         };
         /** @description A user shown as an avatar bubble (assignee or approver). */
@@ -1989,9 +2008,12 @@ export interface operations {
                     "application/json": {
                         assignees: components["schemas"]["Person"][];
                         author?: components["schemas"]["Person"] | null;
+                        available_labels: components["schemas"]["LabelItem"][];
                         base_sha: string;
                         comments: components["schemas"]["PullRequestComment"][];
                         created_at?: string | null;
+                        description: string;
+                        description_html: string;
                         draft: boolean;
                         files: components["schemas"]["PullRequestFileView"][];
                         head_sha: string;
@@ -2049,6 +2071,39 @@ export interface operations {
                     [name: string]: JsonValue;
                 };
                 content?: never;
+            };
+        };
+    };
+    "repositories.setLabels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Labels to apply */
+                "application/json": {
+                    labels: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Updated labels */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        labels: components["schemas"]["LabelItem"][];
+                    };
+                };
             };
         };
     };

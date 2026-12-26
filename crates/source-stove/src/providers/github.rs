@@ -10,12 +10,12 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Person, Provider, ProviderCounts, ProviderDescriptor,
-    ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
-    build_pull_request_file, format_scopes, host_from_list_id, host_from_message_id, id_string, json_array,
-    normalize_scopes, optional_id_string, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
-    render_comment_html, require_known_scopes, required_str, sort_pull_request_comments, sort_pull_request_threads,
-    string_field,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, LabelItem, Person, Provider, ProviderCounts,
+    ProviderDescriptor, ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread,
+    RemoteRepository, build_pull_request_file, format_scopes, host_from_list_id, host_from_message_id, id_string,
+    json_array, normalize_scopes, optional_id_string, optional_str, parse_labels, parse_people, parse_person,
+    parse_u64_field, render_comment_html, require_known_scopes, required_str, sort_pull_request_comments,
+    sort_pull_request_threads, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -896,6 +896,8 @@ impl Provider for GitHubProvider {
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
+            description: string_field(&meta, "body").unwrap_or_default(),
+            description_html: String::new(),
             state,
             draft: meta.get("draft").and_then(Value::as_bool).unwrap_or(false),
             author: meta
@@ -928,9 +930,63 @@ impl Provider for GitHubProvider {
             comments,
             threads,
             labels: parse_labels(meta.get("labels")),
+            available_labels: Vec::new(),
             assignees: parse_people(meta.get("assignees"), &["login"], &["name", "login"]),
             viewer,
         })
+    }
+
+    fn fetch_repository_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let items = self.fetch_github_pages(
+            &api,
+            repository,
+            &["labels"],
+            "GitHub repository labels",
+            &borrowed,
+            actor,
+        )?;
+        let value = Value::Array(items);
+        Ok(parse_labels(Some(&value)))
+    }
+
+    fn update_pull_request_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        labels: &[String],
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["issues", &number_text, "labels"])?;
+        let payload = serde_json::json!({"labels": labels});
+        let response = self.http.put_json_accepted(
+            &url,
+            &borrowed,
+            &payload,
+            actor,
+            "GitHub update pull request labels",
+            &[],
+        )?;
+        let value: Value = response.json("GitHub update pull request labels")?;
+        Ok(parse_labels(Some(&value)))
     }
 
     fn fetch_file_bytes(

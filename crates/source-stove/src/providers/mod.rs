@@ -55,6 +55,8 @@ pub struct LabelItem {
     pub name: String,
     #[serde(default)]
     pub color: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// One open issue with labels and assignees.
@@ -176,6 +178,10 @@ pub struct PullRequestDetail {
     #[serde(default)]
     pub head_sha: String,
     #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub description_html: String,
+    #[serde(default)]
     pub files: Vec<PullRequestFile>,
     #[serde(default)]
     pub comments: Vec<PullRequestComment>,
@@ -183,6 +189,8 @@ pub struct PullRequestDetail {
     pub threads: Vec<PullRequestThread>,
     #[serde(default)]
     pub labels: Vec<LabelItem>,
+    #[serde(default)]
+    pub available_labels: Vec<LabelItem>,
     #[serde(default)]
     pub assignees: Vec<Person>,
     #[serde(default)]
@@ -539,6 +547,42 @@ pub trait Provider: Send + Sync {
         ))
     }
 
+    /// List every label defined on a repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_repository_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support repository labels".to_owned(),
+        ))
+    }
+
+    /// Replace the labels attached to a pull/merge request.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn update_pull_request_labels(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        labels: &[String],
+        actor: &AuditActor,
+    ) -> Result<Vec<LabelItem>, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support updating pull request labels".to_owned(),
+        ))
+    }
+
     /// Fetch one repository file's raw bytes at a commit or ref.
     ///
     /// # Errors
@@ -691,6 +735,7 @@ pub(crate) fn parse_labels(value: Option<&Value>) -> Vec<LabelItem> {
             Value::String(name) if !name.is_empty() => Some(LabelItem {
                 name: name.clone(),
                 color: None,
+                description: None,
             }),
             Value::Object(_) => {
                 let name = item.get("name").and_then(Value::as_str)?;
@@ -703,6 +748,12 @@ pub(crate) fn parse_labels(value: Option<&Value>) -> Vec<LabelItem> {
                         .get("color")
                         .and_then(Value::as_str)
                         .and_then(normalize_label_color),
+                    description: item
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|description| !description.is_empty())
+                        .map(str::to_owned),
                 })
             }
             _ => None,

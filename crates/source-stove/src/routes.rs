@@ -21,6 +21,7 @@ use crate::auth::{clear_session_cookie, session_cookie};
 use crate::data::{
     ImapAccount, ImapAccountView, Project, ProjectView, RepositoryView, Source, WorkflowApprovalDecision,
 };
+
 use crate::imap::validate_security;
 use crate::providers::ProviderDescriptor;
 use crate::providers::{IssueItem, PullRequestItem};
@@ -154,6 +155,11 @@ pub struct PullRequestReviewActionRequest {
     body: String,
     #[serde(default)]
     assign_self: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetPullRequestLabelsRequest {
+    labels: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1135,6 +1141,37 @@ pub async fn pull_request_review_action(
     }
 }
 
+#[put("/api/repositories/<id>/pull-requests/<number>/labels", data = "<body>")]
+pub async fn pull_request_labels(
+    id: &str,
+    number: u64,
+    body: Json<SetPullRequestLabelsRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let labels = body.labels.clone();
+    match blocking(move || {
+        service::set_pull_request_labels(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &labels,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/api/repositories/<id>/pull-requests/<number>/image?<path>&<git_ref>")]
 pub async fn pull_request_image(
     id: &str,
@@ -1412,6 +1449,7 @@ pub fn all() -> Vec<rocket::Route> {
         repository_pull_request_detail,
         pull_request_file_review,
         pull_request_review_action,
+        pull_request_labels,
         pull_request_image,
         realtime_socket,
         openapi_document,

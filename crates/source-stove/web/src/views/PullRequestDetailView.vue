@@ -6,6 +6,7 @@ import { formatDateTime } from '../datetime'
 const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
 import BackButton from '../components/BackButton.vue'
 import FormError from '../components/FormError.vue'
+import LabelEditor from '../components/LabelEditor.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
 import ReviewThread from '../components/ReviewThread.vue'
@@ -32,6 +33,8 @@ const reviewModalError = ref('')
 const reviewBusy = ref('')
 const reviewNotice = ref('')
 const assignSelf = ref(false)
+const labelEditorOpen = ref(false)
+const labelSaveError = ref('')
 const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
@@ -342,6 +345,70 @@ function onReviewModalKeydown(event: KeyboardEvent): void {
   attemptCloseReviewModal()
 }
 
+function toggleLabelEditor(): void {
+  labelSaveError.value = ''
+  labelEditorOpen.value = !labelEditorOpen.value
+}
+
+async function applyLabels(names: string[]): Promise<void> {
+  if (!detail.value) {
+    return
+  }
+  const previous = detail.value.labels
+  const metadata = new Map<string, LabelItem>()
+  for (const label of [...detail.value.available_labels, ...previous]) {
+    if (!metadata.has(label.name)) {
+      metadata.set(label.name, label)
+    }
+  }
+  detail.value.labels = names.map(
+    (name) =>
+      metadata.get(name) ?? {
+        name,
+        color: null,
+        description: null,
+      },
+  )
+  labelSaveError.value = ''
+  try {
+    const response = await api.setPullRequestLabels(
+      props.repositoryId,
+      props.number,
+      names,
+    )
+    if (detail.value) {
+      detail.value.labels = response.labels
+    }
+  } catch (caught) {
+    if (detail.value) {
+      detail.value.labels = previous
+    }
+    labelSaveError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  }
+}
+
+function onPageKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
+    return
+  }
+  if (event.key.toLowerCase() !== 'l' || reviewModalOpen.value || labelEditorOpen.value || !detail.value) {
+    return
+  }
+  const target = event.target
+  if (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement)
+  ) {
+    return
+  }
+  event.preventDefault()
+  labelSaveError.value = ''
+  labelEditorOpen.value = true
+}
+
 async function refreshFromToast(): Promise<void> {
   pendingUpdate.value = null
   await load()
@@ -355,6 +422,7 @@ function onRouteChange(): void {
 watch(() => [props.repositoryId, props.number], onRouteChange)
 onMounted(() => {
   window.addEventListener('keydown', onReviewModalKeydown)
+  window.addEventListener('keydown', onPageKeydown)
   stopRealtimeUpdates = onRealtimeUpdate((update) => {
     if (update.repositoryId !== props.repositoryId || update.eventKind !== 'pull_request') {
       return
@@ -371,6 +439,7 @@ onBeforeUnmount(() => {
   stopRealtimeUpdates?.()
   stopRealtimeUpdates = null
   window.removeEventListener('keydown', onReviewModalKeydown)
+  window.removeEventListener('keydown', onPageKeydown)
 })
 
 function toggleExpanded(file: PullRequestFileView): void {
@@ -578,7 +647,10 @@ function labelStyle(label: LabelItem): Record<string, string> {
             <MdIcon name="pullRequest" :size="24" />
             {{ detail ? detail.title : `Pull request #${props.number}` }}
           </h1>
-          <div v-if="detail && detail.labels.length > 0" class="d-flex flex-wrap align-items-center gap-1 mb-2">
+          <div
+            v-if="detail"
+            class="d-flex flex-wrap align-items-center gap-1 mb-2 position-relative"
+          >
             <span
               v-for="label in detail.labels"
               :key="label.name"
@@ -587,6 +659,25 @@ function labelStyle(label: LabelItem): Record<string, string> {
             >
               {{ label.name }}
             </span>
+            <button
+              type="button"
+              class="btn btn-link btn-sm p-0 label-edit-trigger"
+              data-label-editor-trigger
+              :title="labelEditorOpen ? 'Close label editor' : 'Edit labels (L)'"
+              @click="toggleLabelEditor"
+            >
+              {{ detail.labels.length > 0 ? 'Edit labels' : 'Add labels' }}
+            </button>
+            <LabelEditor
+              v-if="labelEditorOpen"
+              :labels="detail.labels"
+              :available-labels="detail.available_labels"
+              @save="applyLabels"
+              @close="labelEditorOpen = false"
+            />
+          </div>
+          <div v-if="labelSaveError" class="alert alert-danger small py-1 px-2 mb-2">
+            {{ labelSaveError }}
           </div>
           <div v-if="detail" class="small text-muted d-flex flex-wrap align-items-center gap-2">
             <span class="repo-path">{{ detail.repository.path }}</span>
@@ -642,6 +733,15 @@ function labelStyle(label: LabelItem): Record<string, string> {
           Each approval is stored with the file diff hash; changing the file resets its approval.
         </span>
       </div>
+
+      <section v-if="detail.description_html" class="card repo-card mb-3">
+        <div class="card-header bg-transparent">
+          <strong>Description</strong>
+        </div>
+        <div class="card-body">
+          <div class="markdown-body" v-html="detail.description_html"></div>
+        </div>
+      </section>
 
       <section v-if="detail.comments.length > 0" class="card repo-card mb-3">
         <div class="card-header bg-transparent d-flex align-items-center gap-2">
