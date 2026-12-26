@@ -33,16 +33,7 @@ onBeforeUnmount(() => {
 <template>
   <footer class="py-3 border-top bg-body-tertiary mt-auto">
     <div class="container text-center text-muted small">
-      <span>
-        Source Stove by
-        <a
-          href="https://wdes.fr/en?utm_source=source-stove"
-          class="text-muted text-decoration-none"
-          target="_blank"
-          rel="noopener noreferrer"
-        >Wdes SAS</a>
-        &copy; {{ currentYear }} - {{ appVersion }}
-      </span>
+      <span>Source Stove &copy; {{ currentYear }} - {{ appVersion }}</span>
       <button
         type="button"
         name="theme-toggle"
