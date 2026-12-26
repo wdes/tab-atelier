@@ -653,7 +653,7 @@ function labelStyle(label: LabelItem): Record<string, string> {
             v-for="(comment, commentIndex) in detail.comments"
             :key="`${comment.kind}-${comment.id}`"
           >
-            <div v-if="commentIndex > 0" class="comment-separator" aria-hidden="true"></div>
+            <hr v-if="commentIndex > 0" class="comment-separator" aria-hidden="true" />
             <article
               class="pr-comment"
               :class="{
