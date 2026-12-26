@@ -802,15 +802,14 @@ table.table {
 }
 
 .brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
+  flex: 0 0 2rem;
   width: 2rem;
   height: 2rem;
-  border-radius: 0.5rem;
-  background: var(--stove-accent);
-  color: var(--stove-on-accent);
-  font-weight: 700;
+  max-width: 2rem;
+  max-height: 2rem;
+  object-fit: contain;
+  image-rendering: pixelated;
 }
 
 .action-choice {

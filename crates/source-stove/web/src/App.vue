@@ -130,7 +130,13 @@ async function signOut(): Promise<void> {
       <nav class="navbar navbar-expand-lg navbar-stove">
         <div class="container">
           <a class="navbar-brand d-flex align-items-center gap-2" href="/" @click.prevent="navigate('/')">
-            <span class="brand-mark"><MdIcon name="workflows" :size="16" /></span>
+            <img
+              src="/icons/source-stove-icon.svg"
+              alt=""
+              class="brand-mark"
+              width="32"
+              height="32"
+            />
             Source Stove
           </a>
           <button
