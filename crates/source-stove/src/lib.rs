@@ -17,6 +17,7 @@ pub mod imap;
 pub mod openapi;
 pub mod providers;
 pub mod realtime;
+pub mod review;
 mod routes;
 pub mod server;
 pub mod service;

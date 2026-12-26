@@ -239,6 +239,95 @@
         ],
         "type": "object"
       },
+      "InternalReviewView": {
+        "description": "Internal AI review result attached to one pull request.",
+        "properties": {
+          "clean": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewFinding"
+            },
+            "type": "array"
+          },
+          "finished_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowRunProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt_id": {
+            "type": "string"
+          },
+          "prompt_name": {
+            "type": "string"
+          },
+          "review": {
+            "type": "string"
+          },
+          "review_html": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkflowRunStatus"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "target_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowTargetStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clean",
+          "created_at",
+          "findings",
+          "note",
+          "prompt_id",
+          "prompt_name",
+          "review",
+          "review_html",
+          "run_id",
+          "status",
+          "summary",
+          "verdict"
+        ],
+        "type": "object"
+      },
       "IssueItem": {
         "description": "One open issue with labels and assignees.",
         "properties": {
@@ -785,6 +874,50 @@
         ],
         "type": "object"
       },
+      "ReviewFinding": {
+        "description": "One structured review finding parsed from a Catbus answer.",
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "location",
+          "severity",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ReviewPrompt": {
+        "description": "One saved review prompt offered when requesting an internal PR review.",
+        "properties": {
+          "description": {
+            "default": "",
+            "type": "string"
+          },
+          "id": {
+            "default": "",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "prompt"
+        ],
+        "type": "object"
+      },
       "SourceView": {
         "description": "Public source shape; never includes the API token.",
         "properties": {
@@ -1248,6 +1381,14 @@
             "default": {},
             "type": "object"
           },
+          "progress": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowRunProgress"
+            },
+            "default": {},
+            "description": "Live progress messages keyed by repository id, cleared when the target completes.",
+            "type": "object"
+          },
           "repository_ids": {
             "default": [],
             "items": {
@@ -1284,6 +1425,34 @@
           "total",
           "workflow_id",
           "workflow_name"
+        ],
+        "type": "object"
+      },
+      "WorkflowRunProgress": {
+        "description": "Latest progress update reported by a workflow worker for one target.",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "percent": {
+            "default": 0,
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "step": {
+            "default": "",
+            "type": "string"
+          },
+          "updated_at": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message"
         ],
         "type": "object"
       },
@@ -3526,6 +3695,185 @@
         ]
       }
     },
+    "/api/repositories/{id}/pull-requests/{number}/internal-reviews": {
+      "get": {
+        "operationId": "repositories.internalReviews",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Internal review list for one pull request.",
+                  "properties": {
+                    "reviews": {
+                      "items": {
+                        "$ref": "#/components/schemas/InternalReviewView"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "reviews"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal reviews"
+          }
+        },
+        "summary": "List internal pull request reviews",
+        "tags": [
+          "Repositories"
+        ]
+      },
+      "post": {
+        "operationId": "repositories.startInternalReview",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Selected prompt",
+              "schema": {
+                "properties": {
+                  "prompt_id": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One execution of a system workflow over one or many repositories.",
+                  "properties": {
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "finished_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "default": {},
+                      "type": "object"
+                    },
+                    "progress": {
+                      "additionalProperties": {
+                        "$ref": "#/components/schemas/WorkflowRunProgress"
+                      },
+                      "default": {},
+                      "description": "Live progress messages keyed by repository id, cleared when the target completes.",
+                      "type": "object"
+                    },
+                    "repository_ids": {
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "results": {
+                      "default": [],
+                      "items": {
+                        "$ref": "#/components/schemas/WorkflowTargetResult"
+                      },
+                      "type": "array"
+                    },
+                    "status": {
+                      "$ref": "#/components/schemas/WorkflowRunStatus"
+                    },
+                    "total": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "workflow_id": {
+                      "type": "string"
+                    },
+                    "workflow_name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "created_at",
+                    "id",
+                    "status",
+                    "total",
+                    "workflow_id",
+                    "workflow_name"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Started workflow run"
+          }
+        },
+        "summary": "Start an internal pull request review",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
     "/api/repositories/{id}/pull-requests/{number}/labels": {
       "put": {
         "operationId": "repositories.setLabels",
@@ -4229,6 +4577,92 @@
         ]
       }
     },
+    "/api/review-prompts": {
+      "get": {
+        "operationId": "settings.reviewPrompts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response with the user's selectable review prompts.",
+                  "properties": {
+                    "prompts": {
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewPrompt"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "prompts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Internal review prompts"
+          }
+        },
+        "summary": "List internal review prompts",
+        "tags": [
+          "Settings"
+        ]
+      },
+      "put": {
+        "operationId": "settings.saveReviewPrompts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Review prompts",
+              "schema": {
+                "properties": {
+                  "prompts": {
+                    "items": {
+                      "$ref": "#/components/schemas/ReviewPrompt"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "prompts"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response with the user's selectable review prompts.",
+                  "properties": {
+                    "prompts": {
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewPrompt"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "prompts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Saved review prompts"
+          }
+        },
+        "summary": "Replace internal review prompts",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
     "/api/settings": {
       "get": {
         "operationId": "settings.get",
@@ -4256,12 +4690,19 @@
                       },
                       "type": "array"
                     },
+                    "review_prompts": {
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewPrompt"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
                     "ai_tool_options",
+                    "review_prompts",
                     "timezone"
                   ],
                   "type": "object"
@@ -4321,12 +4762,19 @@
                       },
                       "type": "array"
                     },
+                    "review_prompts": {
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewPrompt"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
                     "ai_tool_options",
+                    "review_prompts",
                     "timezone"
                   ],
                   "type": "object"
@@ -4369,12 +4817,19 @@
                       },
                       "type": "array"
                     },
+                    "review_prompts": {
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewPrompt"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
                     "ai_tool_options",
+                    "review_prompts",
                     "timezone"
                   ],
                   "type": "object"
@@ -4468,12 +4923,19 @@
                       },
                       "type": "array"
                     },
+                    "review_prompts": {
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewPrompt"
+                      },
+                      "type": "array"
+                    },
                     "timezone": {
                       "type": "string"
                     }
                   },
                   "required": [
                     "ai_tool_options",
+                    "review_prompts",
                     "timezone"
                   ],
                   "type": "object"
@@ -5385,6 +5847,14 @@
                       "default": {},
                       "type": "object"
                     },
+                    "progress": {
+                      "additionalProperties": {
+                        "$ref": "#/components/schemas/WorkflowRunProgress"
+                      },
+                      "default": {},
+                      "description": "Live progress messages keyed by repository id, cleared when the target completes.",
+                      "type": "object"
+                    },
                     "repository_ids": {
                       "default": [],
                       "items": {
@@ -5477,6 +5947,14 @@
                         "type": "string"
                       },
                       "default": {},
+                      "type": "object"
+                    },
+                    "progress": {
+                      "additionalProperties": {
+                        "$ref": "#/components/schemas/WorkflowRunProgress"
+                      },
+                      "default": {},
+                      "description": "Live progress messages keyed by repository id, cleared when the target completes.",
                       "type": "object"
                     },
                     "repository_ids": {

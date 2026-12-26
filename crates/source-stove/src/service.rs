@@ -4,17 +4,19 @@
 
 #![allow(clippy::significant_drop_tightening)]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, ImapAccount, ImapAccountView, ImapFolder,
-    LabelsResponse, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview,
-    PullRequestFileView, PullRequestReviewActionResponse, PullRequestReviewResponse, PullRequestReviewSnapshot,
-    RepoCounts, Repository, RepositoryView, Source, SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings,
-    UserSettingsView, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus,
-    WorkflowTargetResult, WorkflowTargetStatus,
+    InternalReviewView, LabelsResponse, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView,
+    PullRequestFileReview, PullRequestFileView, PullRequestReviewActionResponse, PullRequestReviewResponse,
+    PullRequestReviewSnapshot, RepoCounts, Repository, RepositoryView, ReviewPrompt, Source, SourceView, TitleResponse,
+    TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkflowApproval, WorkflowApprovalDecision,
+    WorkflowApprovalView, WorkflowRun, WorkflowRunProgress, WorkflowRunStatus, WorkflowTargetResult,
+    WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -1919,12 +1921,22 @@ fn validate_workflow_inputs(
         if definition.required && value.trim().is_empty() {
             return Err(format!("input `{}` is required", definition.label));
         }
-        if value.len() > 262_144 {
+        let max_single = if descriptor.id == "internal-pr-review" && name == "diff" {
+            2_000_000
+        } else {
+            262_144
+        };
+        if value.len() > max_single {
             return Err(format!("input `{}` is too large", definition.label));
         }
         total += value.len();
     }
-    if total > 1_048_576 {
+    let max_total = if descriptor.id == "internal-pr-review" {
+        4_000_000
+    } else {
+        1_048_576
+    };
+    if total > max_total {
         return Err("workflow inputs are too large".to_owned());
     }
     Ok(())
@@ -2052,6 +2064,7 @@ pub fn start_workflow_run(
             created_at: now,
             finished_at: None,
             results: Vec::new(),
+            progress: BTreeMap::new(),
         };
         user.workflow_runs.push(run.clone());
         if user.workflow_runs.len() > 50 {
@@ -2154,6 +2167,7 @@ pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers
     let mut remove_resume = None;
     {
         let run = &mut user.workflow_runs[run_index];
+        run.progress.remove(&job.repository.id);
         if result.status == WorkflowTargetStatus::Waiting {
             let (Some(pending), Some(resume)) = (result.approval.clone(), result.resume.clone()) else {
                 log::error!("source-stove: waiting workflow result missing approval state");
@@ -2247,6 +2261,11 @@ pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers
             }
         }
         recompute_workflow_run(run, now);
+        if run.workflow_id == "internal-pr-review" {
+            run.inputs.remove("diff");
+            run.inputs.remove("description");
+            run.inputs.remove("review_prompt");
+        }
     }
     if let Some(id) = remove_resume {
         user.workflow_resumes.remove(&id);
@@ -2256,6 +2275,27 @@ pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers
     }
     if let Err(error) = data.save() {
         log::error!("source-stove: save workflow completion: {error}");
+    }
+}
+
+/// Persist a live workflow progress update for its owning run.
+pub(crate) fn handle_job_progress(state: &AppState, update: crate::workers::JobProgressUpdate) {
+    let mut data = state.lock_data();
+    let user = data.user_mut(&update.job.username);
+    let Some(run) = user.workflow_runs.iter_mut().find(|run| run.id == update.job.run_id) else {
+        return;
+    };
+    run.progress.insert(
+        update.job.repository.id,
+        WorkflowRunProgress {
+            message: update.progress.message,
+            step: update.progress.step,
+            percent: update.progress.percent.min(100),
+            updated_at: now_unix(),
+        },
+    );
+    if let Err(error) = data.save() {
+        log::warn!("source-stove: save workflow progress: {error}");
     }
 }
 
@@ -2425,4 +2465,208 @@ pub(crate) fn get_workflow_run(state: &AppState, username: &str, run_id: &str) -
         .lock_data()
         .user(username)
         .and_then(|user| user.workflow_runs.iter().find(|run| run.id == run_id).cloned())
+}
+
+/// Return the user's selectable internal review prompts.
+#[must_use]
+pub(crate) fn get_review_prompts(state: &AppState, username: &str) -> Vec<ReviewPrompt> {
+    state
+        .lock_data()
+        .user(username)
+        .map_or_else(crate::review::default_prompts, |user| {
+            user.settings.review_prompts.clone()
+        })
+}
+
+/// Validate and replace the user's selectable internal review prompts.
+///
+/// # Errors
+///
+/// Returns a message when prompt fields are invalid or state cannot be saved.
+pub(crate) fn save_review_prompts(
+    state: &AppState,
+    username: &str,
+    inputs: &[ReviewPrompt],
+) -> Result<Vec<ReviewPrompt>, String> {
+    if inputs.len() > 20 {
+        return Err("at most 20 review prompts can be stored".to_owned());
+    }
+    let mut cleaned = Vec::with_capacity(inputs.len());
+    let mut seen_ids = std::collections::BTreeSet::new();
+    for input in inputs {
+        let name = input.name.trim();
+        if name.is_empty() {
+            return Err("review prompt name is required".to_owned());
+        }
+        if name.chars().count() > 120 {
+            return Err("review prompt name is too long".to_owned());
+        }
+        let description = input.description.trim();
+        if description.chars().count() > 500 {
+            return Err("review prompt description is too long".to_owned());
+        }
+        let prompt = input.prompt.trim();
+        if prompt.is_empty() {
+            return Err(format!("prompt `{name}` has no review instructions"));
+        }
+        if prompt.chars().count() > 32_000 {
+            return Err(format!("prompt `{name}` is too long"));
+        }
+        let mut id = input.id.trim().to_owned();
+        if id.is_empty() || seen_ids.contains(&id) {
+            id = uuid::Uuid::new_v4().to_string();
+        }
+        seen_ids.insert(id.clone());
+        cleaned.push(ReviewPrompt {
+            id,
+            name: name.to_owned(),
+            description: description.to_owned(),
+            prompt: prompt.to_owned(),
+        });
+    }
+    let mut data = state.lock_data();
+    data.user_mut(username).settings.review_prompts.clone_from(&cleaned);
+    data.save()?;
+    Ok(cleaned)
+}
+
+/// Start an internal Catbus review workflow for one pull request.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing prompts or provider
+/// failures while collecting the PR details.
+pub(crate) fn start_pull_request_internal_review(
+    state: &Arc<AppState>,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    prompt_id: &str,
+    actor: &AuditActor,
+) -> Result<WorkflowRun, (u16, String)> {
+    if number == 0 {
+        return Err((400, "pull request number must be positive".to_owned()));
+    }
+    let prompt = {
+        let data = state.lock_data();
+        let user = data.user(username).ok_or_else(|| (404, "user not found".to_owned()))?;
+        let prompts = &user.settings.review_prompts;
+        let selected = if prompt_id.trim().is_empty() {
+            prompts.first()
+        } else {
+            prompts.iter().find(|prompt| prompt.id == prompt_id.trim())
+        };
+        selected
+            .cloned()
+            .ok_or_else(|| (400, "selected review prompt was not found".to_owned()))?
+    };
+    let detail = get_pull_request_detail(state, username, repository_id, number, actor)?;
+    let mut diff = String::new();
+    for file in &detail.files {
+        if file.diff.trim().is_empty() {
+            continue;
+        }
+        if !diff.is_empty() && !diff.ends_with('\n') {
+            diff.push('\n');
+        }
+        diff.push_str(&file.diff);
+        if !diff.ends_with('\n') {
+            diff.push('\n');
+        }
+    }
+    if diff.trim().is_empty() {
+        return Err((400, "this pull request has no text diff to review".to_owned()));
+    }
+    let mut inputs = BTreeMap::new();
+    inputs.insert("review_prompt".to_owned(), prompt.prompt);
+    inputs.insert("prompt_id".to_owned(), prompt.id);
+    inputs.insert("prompt_name".to_owned(), prompt.name);
+    inputs.insert("pull_request_number".to_owned(), number.to_string());
+    inputs.insert("title".to_owned(), detail.title);
+    inputs.insert("description".to_owned(), detail.description);
+    inputs.insert("diff".to_owned(), diff);
+    start_workflow_run(
+        state,
+        username,
+        "internal-pr-review",
+        &[repository_id.to_owned()],
+        &inputs,
+    )
+    .map_err(|error| (400, error))
+}
+
+/// List internal reviews for one pull request, newest first.
+#[must_use]
+pub(crate) fn list_pull_request_internal_reviews(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+) -> Vec<InternalReviewView> {
+    let number_text = number.to_string();
+    let data = state.lock_data();
+    let Some(user) = data.user(username) else {
+        return Vec::new();
+    };
+    let mut reviews = user
+        .workflow_runs
+        .iter()
+        .filter(|run| {
+            run.workflow_id == "internal-pr-review"
+                && run.repository_ids.iter().any(|id| id == repository_id)
+                && run.inputs.get("pull_request_number").map(String::as_str) == Some(number_text.as_str())
+        })
+        .map(|run| {
+            let target = run.results.iter().find(|result| result.repository_id == repository_id);
+            let outputs = target.map(|result| &result.outputs);
+            let output_text = |key: &str| {
+                outputs
+                    .and_then(|value| value.get(key))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            let review = output_text("review");
+            let mut verdict = output_text("verdict");
+            if verdict.is_empty() {
+                "unknown".clone_into(&mut verdict);
+            }
+            let findings = outputs
+                .and_then(|value| value.get("findings"))
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            InternalReviewView {
+                run_id: run.id.clone(),
+                prompt_id: run.inputs.get("prompt_id").cloned().unwrap_or_default(),
+                prompt_name: run
+                    .inputs
+                    .get("prompt_name")
+                    .cloned()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "Internal review".to_owned()),
+                status: run.status,
+                target_status: target.map(|result| result.status),
+                progress: run.progress.get(repository_id).cloned(),
+                summary: target.map_or_else(|| "Waiting for worker".to_owned(), |result| result.summary.clone()),
+                review_html: if review.trim().is_empty() {
+                    String::new()
+                } else {
+                    render_comment_html(&review, None)
+                },
+                review,
+                verdict,
+                clean: outputs
+                    .and_then(|value| value.get("clean"))
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+                findings,
+                note: output_text("note"),
+                created_at: run.created_at,
+                finished_at: run.finished_at,
+            }
+        })
+        .collect::<Vec<_>>();
+    reviews.sort_by_key(|review| std::cmp::Reverse(review.created_at));
+    reviews.truncate(20);
+    reviews
 }

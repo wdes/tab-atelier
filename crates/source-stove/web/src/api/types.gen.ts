@@ -455,6 +455,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/pull-requests/{number}/internal-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List internal pull request reviews */
+        get: operations["repositories.internalReviews"];
+        put?: never;
+        /** Start an internal pull request review */
+        post: operations["repositories.startInternalReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/pull-requests/{number}/labels": {
         parameters: {
             query?: never;
@@ -568,6 +586,24 @@ export interface paths {
         put?: never;
         /** Set up repository */
         post: operations["repositories.setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/review-prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List internal review prompts */
+        get: operations["settings.reviewPrompts"];
+        /** Replace internal review prompts */
+        put: operations["settings.saveReviewPrompts"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -895,6 +931,26 @@ export interface components {
             security: string;
             username: string;
         };
+        /** @description Internal AI review result attached to one pull request. */
+        InternalReviewView: {
+            clean: boolean;
+            /** Format: uint64 */
+            created_at: number;
+            findings: components["schemas"]["ReviewFinding"][];
+            /** Format: uint64 */
+            finished_at?: number | null;
+            note: string;
+            progress?: components["schemas"]["WorkflowRunProgress"] | null;
+            prompt_id: string;
+            prompt_name: string;
+            review: string;
+            review_html: string;
+            run_id: string;
+            status: components["schemas"]["WorkflowRunStatus"];
+            summary: string;
+            target_status?: components["schemas"]["WorkflowTargetStatus"] | null;
+            verdict: string;
+        };
         /** @description One open issue with labels and assignees. */
         IssueItem: {
             /** @default [] */
@@ -1078,6 +1134,21 @@ export interface components {
             source_label: string;
             web_url: string;
         };
+        /** @description One structured review finding parsed from a Catbus answer. */
+        ReviewFinding: {
+            location: string;
+            severity: string;
+            text: string;
+        };
+        /** @description One saved review prompt offered when requesting an internal PR review. */
+        ReviewPrompt: {
+            /** @default  */
+            description: string;
+            /** @default  */
+            id: string;
+            name: string;
+            prompt: string;
+        };
         /** @description Public source shape; never includes the API token. */
         SourceView: {
             base_url: string;
@@ -1228,6 +1299,13 @@ export interface components {
             inputs: {
                 [key: string]: string;
             };
+            /**
+             * @description Live progress messages keyed by repository id, cleared when the target completes.
+             * @default {}
+             */
+            progress: {
+                [key: string]: components["schemas"]["WorkflowRunProgress"];
+            };
             /** @default [] */
             repository_ids: string[];
             /** @default [] */
@@ -1237,6 +1315,22 @@ export interface components {
             total: number;
             workflow_id: string;
             workflow_name: string;
+        };
+        /** @description Latest progress update reported by a workflow worker for one target. */
+        WorkflowRunProgress: {
+            message: string;
+            /**
+             * Format: uint8
+             * @default 0
+             */
+            percent: number;
+            /** @default  */
+            step: string;
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            updated_at: number;
         };
         /**
          * @description Lifecycle state of one workflow run.
@@ -2293,6 +2387,90 @@ export interface operations {
             };
         };
     };
+    "repositories.internalReviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Internal reviews */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        reviews: components["schemas"]["InternalReviewView"][];
+                    };
+                };
+            };
+        };
+    };
+    "repositories.startInternalReview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Selected prompt */
+                "application/json": {
+                    /** @default  */
+                    prompt_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Started workflow run */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uint64 */
+                        created_at: number;
+                        /** Format: uint64 */
+                        finished_at?: number | null;
+                        id: string;
+                        /** @default {} */
+                        inputs: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * @description Live progress messages keyed by repository id, cleared when the target completes.
+                         * @default {}
+                         */
+                        progress: {
+                            [key: string]: components["schemas"]["WorkflowRunProgress"];
+                        };
+                        /** @default [] */
+                        repository_ids: string[];
+                        /** @default [] */
+                        results: components["schemas"]["WorkflowTargetResult"][];
+                        status: components["schemas"]["WorkflowRunStatus"];
+                        /** Format: uint */
+                        total: number;
+                        workflow_id: string;
+                        workflow_name: string;
+                    };
+                };
+            };
+        };
+    };
     "repositories.setLabels": {
         parameters: {
             query?: never;
@@ -2568,6 +2746,57 @@ export interface operations {
             };
         };
     };
+    "settings.reviewPrompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Internal review prompts */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        prompts: components["schemas"]["ReviewPrompt"][];
+                    };
+                };
+            };
+        };
+    };
+    "settings.saveReviewPrompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Review prompts */
+                "application/json": {
+                    prompts: components["schemas"]["ReviewPrompt"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Saved review prompts */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        prompts: components["schemas"]["ReviewPrompt"][];
+                    };
+                };
+            };
+        };
+    };
     "settings.get": {
         parameters: {
             query?: never;
@@ -2587,6 +2816,7 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
                 };
@@ -2619,6 +2849,7 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
                 };
@@ -2669,6 +2900,7 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
                 };
@@ -2694,6 +2926,7 @@ export interface operations {
                         ai_connector?: components["schemas"]["AiConnectorView"] | null;
                         /** @description Catbus built-in tools offered as checkboxes in the AI connector form. */
                         ai_tool_options: string[];
+                        review_prompts: components["schemas"]["ReviewPrompt"][];
                         timezone: string;
                     };
                 };
@@ -3136,6 +3369,13 @@ export interface operations {
                         inputs: {
                             [key: string]: string;
                         };
+                        /**
+                         * @description Live progress messages keyed by repository id, cleared when the target completes.
+                         * @default {}
+                         */
+                        progress: {
+                            [key: string]: components["schemas"]["WorkflowRunProgress"];
+                        };
                         /** @default [] */
                         repository_ids: string[];
                         /** @default [] */
@@ -3177,6 +3417,13 @@ export interface operations {
                         /** @default {} */
                         inputs: {
                             [key: string]: string;
+                        };
+                        /**
+                         * @description Live progress messages keyed by repository id, cleared when the target completes.
+                         * @default {}
+                         */
+                        progress: {
+                            [key: string]: components["schemas"]["WorkflowRunProgress"];
                         };
                         /** @default [] */
                         repository_ids: string[];

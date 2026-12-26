@@ -8,6 +8,7 @@ import { createApiFacade } from './api.gen'
 import { ApiClient } from './authClient'
 import { ApiError, errorMessage } from './baseClient'
 import type { JsonValue, operations } from './types.gen'
+import type { ReviewPrompt } from '../types'
 
 export type { JsonValue }
 export { ApiError, errorMessage }
@@ -91,6 +92,22 @@ export const api = {
     generated.repositories.setIssueTitle({
       path: { id, number: String(number) },
       body: { title },
+    }),
+
+  reviewPrompts: () => generated.settings.reviewPrompts({}),
+
+  saveReviewPrompts: (prompts: ReviewPrompt[]) =>
+    generated.settings.saveReviewPrompts({ body: { prompts } }),
+
+  pullRequestInternalReviews: (id: string, number: number) =>
+    generated.repositories.internalReviews({
+      path: { id, number: String(number) },
+    }),
+
+  startPullRequestInternalReview: (id: string, number: number, promptId: string) =>
+    generated.repositories.startInternalReview({
+      path: { id, number: String(number) },
+      body: { prompt_id: promptId },
     }),
 
   pullRequestAssignees: (id: string, number: number) =>

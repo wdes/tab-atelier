@@ -736,6 +736,15 @@ table.table {
   width: min(42rem, 100%);
 }
 
+.internal-review-prompt-select {
+  max-width: 32rem;
+}
+
+.internal-review-body {
+  max-height: 36rem;
+  overflow: auto;
+}
+
 .repo-card .project-link {
   color: var(--stove-accent);
 }

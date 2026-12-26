@@ -57,6 +57,7 @@ export function createApiFacade(client: BaseApiClient) {
             dismiss: post('/api/repositories/{id}/dismiss'),
             dismissed: get('/api/repositories/dismissed'),
             favorite: post('/api/repositories/{id}/favorite'),
+            internalReviews: get('/api/repositories/{id}/pull-requests/{number}/internal-reviews'),
             issues: get('/api/repositories/{id}/issues'),
             labels: get('/api/repositories/{id}/labels'),
             list: get('/api/repositories'),
@@ -73,11 +74,14 @@ export function createApiFacade(client: BaseApiClient) {
             setLabels: put('/api/repositories/{id}/pull-requests/{number}/labels'),
             setPullRequestTitle: put('/api/repositories/{id}/pull-requests/{number}/title'),
             setup: post('/api/repositories/{id}/setup'),
+            startInternalReview: post('/api/repositories/{id}/pull-requests/{number}/internal-reviews'),
         },
         settings: {
             deleteAiConnector: del('/api/settings/ai-connector'),
             get: get('/api/settings'),
+            reviewPrompts: get('/api/review-prompts'),
             saveAiConnector: put('/api/settings/ai-connector'),
+            saveReviewPrompts: put('/api/review-prompts'),
             update: put('/api/settings'),
         },
         sources: {

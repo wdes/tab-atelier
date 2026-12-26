@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use tungstenite::Message;
 
 use crate::util::{now_unix, random_hex};
-use crate::workflows::{WorkflowJob, WorkflowJobResult, execute_workflow_job};
+use crate::workflows::{WorkflowJob, WorkflowJobResult, WorkflowProgress, execute_workflow_job_with_progress};
 
 /// A job not confirmed by its worker within this many seconds is reassigned.
 pub const ACK_TIMEOUT_SECS: u64 = 120;
@@ -47,6 +47,14 @@ pub struct JobCompletion {
     pub job: WorkflowJob,
     pub worker_id: String,
     pub result: WorkflowJobResult,
+}
+
+/// Progress update delivered while a job is still running.
+#[derive(Debug, Clone)]
+pub struct JobProgressUpdate {
+    pub job: WorkflowJob,
+    pub worker_id: String,
+    pub progress: WorkflowProgress,
 }
 
 /// Public worker state exposed by `GET /api/workers`.
@@ -114,19 +122,30 @@ struct PoolState {
 pub struct WorkerPool {
     state: Mutex<PoolState>,
     result_tx: Sender<JobCompletion>,
+    progress_tx: Sender<JobProgressUpdate>,
 }
 
 impl WorkerPool {
     /// Create a pool and the completion receiver consumed by the service.
     #[must_use]
     pub fn new() -> (Arc<Self>, Receiver<JobCompletion>) {
+        let (pool, result_rx, _progress_rx) = Self::new_with_progress();
+        (pool, result_rx)
+    }
+
+    /// Create a pool with both completion and live progress receivers.
+    #[must_use]
+    pub fn new_with_progress() -> (Arc<Self>, Receiver<JobCompletion>, Receiver<JobProgressUpdate>) {
         let (result_tx, result_rx) = mpsc::channel();
+        let (progress_tx, progress_rx) = mpsc::channel();
         (
             Arc::new(Self {
                 state: Mutex::new(PoolState::default()),
                 result_tx,
+                progress_tx,
             }),
             result_rx,
+            progress_rx,
         )
     }
 
@@ -195,6 +214,27 @@ impl WorkerPool {
         if let Some(worker) = state.workers.get_mut(worker_id) {
             worker.status = WorkerStatus::Busy;
             worker.last_seen_at = now;
+        }
+    }
+
+    /// Record a live progress update for an accepted running job.
+    pub fn on_progress(&self, worker_id: &str, job_id: &str, attempt: u32, progress: WorkflowProgress) {
+        let update = {
+            let state = self.lock();
+            let Some(assignment) = state.assignments.get(job_id) else {
+                return;
+            };
+            if assignment.worker_id != worker_id || assignment.job.attempt != attempt || !assignment.accepted {
+                return;
+            }
+            Some(JobProgressUpdate {
+                job: assignment.job.clone(),
+                worker_id: worker_id.to_owned(),
+                progress,
+            })
+        };
+        if let Some(update) = update {
+            let _ = self.progress_tx.send(update);
         }
     }
 
@@ -439,6 +479,11 @@ enum ClientMessage {
         attempt: u32,
         result: WorkflowJobResult,
     },
+    Progress {
+        job_id: String,
+        attempt: u32,
+        progress: WorkflowProgress,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -546,6 +591,15 @@ fn handle_worker_connection(pool: Arc<WorkerPool>, stream: UnixStream) {
                             pool.on_result(id, &job_id, attempt, result);
                         }
                     }
+                    Ok(ClientMessage::Progress {
+                        job_id,
+                        attempt,
+                        progress,
+                    }) => {
+                        if let Some(id) = &worker_id {
+                            pool.on_progress(id, &job_id, attempt, progress);
+                        }
+                    }
                     Err(error) => log::warn!("source-stove: worker message: {error}"),
                 }
             }
@@ -632,7 +686,20 @@ fn run_worker_connection(socket_path: &Path, worker_id: &str, name: &str) -> Res
                         ws.send(Message::Text(accepted.into()))
                             .map_err(|error| error.to_string())?;
                         ws.flush().map_err(|error| error.to_string())?;
-                        let result = execute_workflow_job(&job);
+                        let result = {
+                            let mut send_progress = |progress: &WorkflowProgress| {
+                                let message = ClientMessage::Progress {
+                                    job_id: job.job_id.clone(),
+                                    attempt,
+                                    progress: progress.clone(),
+                                };
+                                if let Ok(text) = serde_json::to_string(&message) {
+                                    let _ = ws.send(Message::Text(text.into()));
+                                    let _ = ws.flush();
+                                }
+                            };
+                            execute_workflow_job_with_progress(&job, &mut send_progress)
+                        };
                         let reply = ClientMessage::Result {
                             job_id: job.job_id.clone(),
                             attempt,

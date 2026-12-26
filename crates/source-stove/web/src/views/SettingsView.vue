@@ -6,7 +6,7 @@ import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { formatDateTime, getTimeZone, setTimeZone } from '../datetime'
-import type { AiConnectorView } from '../types'
+import type { AiConnectorView, ReviewPrompt } from '../types'
 
 const timezone = ref(getTimeZone())
 const loading = ref(true)
@@ -30,6 +30,10 @@ const aiSaving = ref(false)
 const aiRemoving = ref(false)
 const aiError = ref('')
 const aiNotice = ref('')
+const reviewPrompts = ref<ReviewPrompt[]>([])
+const promptsSaving = ref(false)
+const promptsError = ref('')
+const promptsNotice = ref('')
 
 const zones = [
   'UTC',
@@ -93,6 +97,7 @@ async function load(): Promise<void> {
     timezone.value = settings.timezone
     setTimeZone(settings.timezone)
     aiToolOptions.value = settings.ai_tool_options
+    reviewPrompts.value = settings.review_prompts.map((prompt) => ({ ...prompt }))
     applyConnector(settings.ai_connector)
   } catch (caught) {
     timezoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
@@ -156,6 +161,34 @@ async function removeConnector(): Promise<void> {
     aiError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
     aiRemoving.value = false
+  }
+}
+
+function addReviewPrompt(): void {
+  reviewPrompts.value.push({
+    id: '',
+    name: '',
+    description: '',
+    prompt: '',
+  })
+}
+
+function removeReviewPrompt(index: number): void {
+  reviewPrompts.value.splice(index, 1)
+}
+
+async function saveReviewPrompts(): Promise<void> {
+  promptsSaving.value = true
+  promptsError.value = ''
+  promptsNotice.value = ''
+  try {
+    const response = await api.saveReviewPrompts(reviewPrompts.value)
+    reviewPrompts.value = response.prompts.map((prompt) => ({ ...prompt }))
+    promptsNotice.value = 'Saved internal review prompts.'
+  } catch (caught) {
+    promptsError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    promptsSaving.value = false
   }
 }
 
@@ -350,6 +383,89 @@ onMounted(load)
               </button>
             </div>
           </form>
+        </div>
+      </div>
+      <div class="card repo-card mb-4">
+        <div class="card-body">
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+            <h2 class="h5 mb-0 d-flex align-items-center gap-2">
+              <MdIcon name="label" :size="20" />Internal review prompts
+            </h2>
+            <span class="badge text-bg-secondary">{{ reviewPrompts.length }}</span>
+          </div>
+          <p class="text-muted small mb-3">
+            These prompts are selectable when requesting an internal review on a pull request.
+            The Mounch-style findings, COVERAGE manifest and verdict contract is appended automatically.
+          </p>
+          <FormError :message="promptsError" />
+          <div v-if="promptsNotice" class="alert alert-success small py-2 mb-2" role="status">
+            {{ promptsNotice }}
+          </div>
+          <div v-if="reviewPrompts.length === 0" class="text-muted small mb-2">
+            No review prompts configured.
+          </div>
+          <div v-for="(prompt, index) in reviewPrompts" :key="`prompt-${index}`" class="border rounded p-2 mb-2">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+              <strong class="small">Prompt {{ index + 1 }}</strong>
+              <button
+                type="button"
+                class="btn btn-link btn-sm text-danger p-0 ms-auto"
+                @click="removeReviewPrompt(index)"
+              >
+                Remove
+              </button>
+            </div>
+            <div class="row g-2">
+              <div class="col-md-5">
+                <label :for="`review-prompt-name-${index}`" class="form-label small mb-1">Name</label>
+                <input
+                  :id="`review-prompt-name-${index}`"
+                  v-model="prompt.name"
+                  class="form-control form-control-sm"
+                  placeholder="Security review"
+                  required
+                />
+              </div>
+              <div class="col-md-7">
+                <label :for="`review-prompt-description-${index}`" class="form-label small mb-1">
+                  Description
+                </label>
+                <input
+                  :id="`review-prompt-description-${index}`"
+                  v-model="prompt.description"
+                  class="form-control form-control-sm"
+                  placeholder="Short description shown under the selector"
+                />
+              </div>
+              <div class="col-12">
+                <label :for="`review-prompt-text-${index}`" class="form-label small mb-1">
+                  Prompt
+                </label>
+                <textarea
+                  :id="`review-prompt-text-${index}`"
+                  v-model="prompt.prompt"
+                  class="form-control form-control-sm font-monospace"
+                  rows="5"
+                  placeholder="Instructions for the Catbus review agent"
+                  required
+                ></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="button" class="btn btn-outline-dark" @click="addReviewPrompt">
+              Add prompt
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="promptsSaving"
+              @click="saveReviewPrompts"
+            >
+              <MdIcon name="approved" :size="16" class="me-1" />
+              {{ promptsSaving ? 'Saving...' : 'Save review prompts' }}
+            </button>
+          </div>
         </div>
       </div>
     </template>

@@ -14,8 +14,15 @@ import ReviewThread from '../components/ReviewThread.vue'
 import SavedIndicator from '../components/SavedIndicator.vue'
 import TitleEditor from '../components/TitleEditor.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
-import { repositoryItemsPath } from '../router'
-import type { LabelItem, PullRequestDetailView, PullRequestFileView, PullRequestThread } from '../types'
+import { navigate, repositoryItemsPath } from '../router'
+import type {
+  InternalReviewView,
+  LabelItem,
+  PullRequestDetailView,
+  PullRequestFileView,
+  PullRequestThread,
+  ReviewPrompt,
+} from '../types'
 
 const props = defineProps<{
   repositoryId: string
@@ -40,6 +47,13 @@ const labelEditorOpen = ref(false)
 const labelSaveError = ref('')
 const labelSaveSuccess = ref(false)
 const titleError = ref('')
+const reviewPrompts = ref<ReviewPrompt[]>([])
+const selectedReviewPromptId = ref('')
+const internalReviews = ref<InternalReviewView[]>([])
+const internalReviewBusy = ref(false)
+const internalReviewError = ref('')
+const internalReviewNow = ref(Date.now())
+let internalReviewTimer: number | undefined
 const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
@@ -94,6 +108,12 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
 const imageViewModes = ref<Record<string, ImageViewMode>>({})
 const imageErrors = ref<Record<string, boolean>>({})
 const imageAttempts = ref<Record<string, number>>({})
+
+const internalReviewRunning = computed(() =>
+  internalReviews.value.some(
+    (review) => review.status === 'running' || review.status === 'waiting',
+  ),
+)
 
 const reviewedCount = computed(
   () => detail.value?.files.filter((file) => file.reviewed).length ?? 0,
@@ -334,6 +354,9 @@ async function load(): Promise<void> {
   labelSaveError.value = ''
   labelSaveSuccess.value = false
   titleError.value = ''
+  internalReviewError.value = ''
+  stopInternalReviewPolling()
+  internalReviews.value = []
   imageViewModes.value = {}
   imageErrors.value = {}
   imageAttempts.value = {}
@@ -353,6 +376,102 @@ async function load(): Promise<void> {
     loading.value = false
   }
   await observeLargeDiffs()
+  void loadReviewPrompts()
+  void loadInternalReviews()
+}
+
+function stopInternalReviewPolling(): void {
+  if (internalReviewTimer !== undefined) {
+    window.clearInterval(internalReviewTimer)
+    internalReviewTimer = undefined
+  }
+}
+
+function startInternalReviewPolling(): void {
+  stopInternalReviewPolling()
+  if (!internalReviewRunning.value) {
+    return
+  }
+  internalReviewTimer = window.setInterval(() => {
+    void loadInternalReviews()
+  }, 1000)
+}
+
+async function loadReviewPrompts(): Promise<void> {
+  try {
+    const response = await api.reviewPrompts()
+    reviewPrompts.value = response.prompts
+    if (!reviewPrompts.value.some((prompt) => prompt.id === selectedReviewPromptId.value)) {
+      selectedReviewPromptId.value = reviewPrompts.value[0]?.id ?? ''
+    }
+  } catch {
+    reviewPrompts.value = []
+  }
+}
+
+async function loadInternalReviews(): Promise<void> {
+  internalReviewNow.value = Date.now()
+  try {
+    const response = await api.pullRequestInternalReviews(props.repositoryId, props.number)
+    internalReviews.value = response.reviews
+  } catch {
+    // Keep the last known reviews when polling fails transiently.
+  }
+  if (internalReviewRunning.value) {
+    if (internalReviewTimer === undefined) {
+      startInternalReviewPolling()
+    }
+  } else {
+    stopInternalReviewPolling()
+  }
+}
+
+async function requestInternalReview(): Promise<void> {
+  if (!selectedReviewPromptId.value) {
+    return
+  }
+  internalReviewError.value = ''
+  internalReviewBusy.value = true
+  try {
+    await api.startPullRequestInternalReview(
+      props.repositoryId,
+      props.number,
+      selectedReviewPromptId.value,
+    )
+    await loadInternalReviews()
+    startInternalReviewPolling()
+  } catch (caught) {
+    internalReviewError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    internalReviewBusy.value = false
+  }
+}
+
+function internalReviewElapsed(review: InternalReviewView): string {
+  const seconds = Math.max(
+    0,
+    Math.floor((internalReviewNow.value - review.created_at * 1000) / 1000),
+  )
+  if (seconds < 60) {
+    return `${seconds}s`
+  }
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+}
+
+function internalReviewStatusClass(status: string): string {
+  if (status === 'success') {
+    return 'text-bg-success'
+  }
+  if (status === 'failed' || status === 'refused') {
+    return 'text-bg-danger'
+  }
+  if (status === 'partial') {
+    return 'text-bg-warning'
+  }
+  if (status === 'skipped') {
+    return 'text-bg-secondary'
+  }
+  return 'text-bg-info'
 }
 
 async function refreshDetailFromProvider(): Promise<void> {
@@ -496,6 +615,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disconnectLargeDiffObserver()
+  stopInternalReviewPolling()
   stopRealtimeUpdates?.()
   stopRealtimeUpdates = null
   window.removeEventListener('keydown', onReviewModalKeydown)
@@ -768,6 +888,109 @@ function reviewStateClass(state: string | null | undefined): string {
           Each approval is stored with the file diff hash; changing the file resets its approval.
         </span>
       </div>
+
+      <section class="card repo-card mb-3">
+        <div class="card-header bg-transparent d-flex flex-wrap align-items-center gap-2">
+          <strong>Internal review</strong>
+          <span class="badge text-bg-secondary">Internal only</span>
+          <span class="small text-muted ms-auto">Never posted to the provider</span>
+        </div>
+        <div class="card-body">
+          <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
+            <div class="flex-grow-1 internal-review-prompt-select">
+              <label class="form-label small mb-1" for="internal-review-prompt">Review prompt</label>
+              <select
+                id="internal-review-prompt"
+                v-model="selectedReviewPromptId"
+                class="form-select form-select-sm"
+                :disabled="!reviewPrompts.length || internalReviewRunning"
+              >
+                <option v-if="!reviewPrompts.length" value="">No review prompts configured</option>
+                <option v-for="prompt in reviewPrompts" :key="prompt.id" :value="prompt.id">
+                  {{ prompt.name }}
+                </option>
+              </select>
+            </div>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="internalReviewBusy || internalReviewRunning || !selectedReviewPromptId"
+              @click="requestInternalReview"
+            >
+              <span
+                v-if="internalReviewBusy"
+                class="spinner-border spinner-border-sm me-1"
+                aria-hidden="true"
+              ></span>
+              {{ internalReviewBusy ? 'Starting...' : 'Request internal review' }}
+            </button>
+          </div>
+          <p v-if="selectedReviewPromptId" class="small text-muted mb-2">
+            {{ reviewPrompts.find((prompt) => prompt.id === selectedReviewPromptId)?.description }}
+          </p>
+          <p v-if="!reviewPrompts.length && !internalReviewBusy" class="small text-muted mb-2">
+            No review prompts configured.
+            <button type="button" class="btn btn-link btn-sm p-0" @click="navigate('/settings')">
+              Add prompts in Settings
+            </button>
+          </p>
+          <FormError :message="internalReviewError" />
+          <div v-if="internalReviews.length > 0" class="d-flex flex-column gap-2 mt-2">
+            <article
+              v-for="review in internalReviews"
+              :key="review.run_id"
+              class="internal-review border rounded p-2"
+            >
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                <strong class="small">{{ review.prompt_name }}</strong>
+                <span class="badge" :class="internalReviewStatusClass(review.target_status ?? review.status)">
+                  {{ review.target_status ?? review.status }}
+                </span>
+                <span
+                  v-if="review.target_status === 'success'"
+                  class="badge"
+                  :class="
+                    review.verdict === 'approve'
+                      ? 'text-bg-success'
+                      : review.verdict === 'request changes'
+                        ? 'text-bg-danger'
+                        : 'text-bg-secondary'
+                  "
+                >
+                  {{ review.verdict }}
+                </span>
+                <span class="small text-muted ms-auto">
+                  {{ formatDateTime(review.created_at) }}
+                </span>
+              </div>
+              <div v-if="review.status === 'running' || review.status === 'waiting'">
+                <div class="progress mb-1" style="height: 0.45rem" role="progressbar">
+                  <div
+                    class="progress-bar progress-bar-striped progress-bar-animated"
+                    :style="{ width: `${review.progress?.percent ?? 3}%` }"
+                  ></div>
+                </div>
+                <div class="d-flex align-items-center gap-2 small text-muted">
+                  <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                  <span class="flex-grow-1">
+                    {{ review.progress?.message ?? review.summary }}
+                  </span>
+                  <span>{{ internalReviewElapsed(review) }}</span>
+                </div>
+              </div>
+              <template v-else>
+                <div
+                  v-if="review.review_html"
+                  class="markdown-body internal-review-body"
+                  v-html="review.review_html"
+                ></div>
+                <p v-else-if="review.note" class="small text-muted mb-0">{{ review.note }}</p>
+                <p v-else class="small text-muted mb-0">{{ review.summary }}</p>
+              </template>
+            </article>
+          </div>
+        </div>
+      </section>
 
       <section v-if="detail.description_html" class="card repo-card mb-3">
         <div class="card-header bg-transparent">

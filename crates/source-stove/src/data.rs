@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::providers::{IssueItem, LabelItem, Person, PullRequestComment, PullRequestItem, PullRequestThread};
+use crate::review::ReviewFinding;
 
 use crate::util::write_private_atomic;
 
@@ -299,6 +300,9 @@ pub struct UserSettings {
     pub timezone: String,
     #[serde(default)]
     pub ai_connector: Option<AiConnector>,
+    /// Selectable prompts for internal AI pull request reviews.
+    #[serde(default = "crate::review::default_prompts")]
+    pub review_prompts: Vec<ReviewPrompt>,
 }
 
 impl Default for UserSettings {
@@ -306,8 +310,26 @@ impl Default for UserSettings {
         Self {
             timezone: default_timezone(),
             ai_connector: None,
+            review_prompts: crate::review::default_prompts(),
         }
     }
+}
+
+/// One saved review prompt offered when requesting an internal PR review.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ReviewPrompt {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub prompt: String,
+}
+
+/// Response with the user's selectable review prompts.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct ReviewPromptsResponse {
+    pub prompts: Vec<ReviewPrompt>,
 }
 
 /// Public user settings shape; redacts the AI connector token.
@@ -317,6 +339,7 @@ pub struct UserSettingsView {
     pub ai_connector: Option<AiConnectorView>,
     /// Catbus built-in tools offered as checkboxes in the AI connector form.
     pub ai_tool_options: Vec<String>,
+    pub review_prompts: Vec<ReviewPrompt>,
 }
 
 impl UserSettingsView {
@@ -327,6 +350,7 @@ impl UserSettingsView {
             timezone: settings.timezone.clone(),
             ai_connector: settings.ai_connector.as_ref().map(AiConnectorView::new),
             ai_tool_options: CATBUS_TOOLS.iter().map(|name| (*name).to_owned()).collect(),
+            review_prompts: settings.review_prompts.clone(),
         }
     }
 }
@@ -625,6 +649,18 @@ pub struct WorkflowTargetResult {
     pub approval: Option<WorkflowApproval>,
 }
 
+/// Latest progress update reported by a workflow worker for one target.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct WorkflowRunProgress {
+    pub message: String,
+    #[serde(default)]
+    pub step: String,
+    #[serde(default)]
+    pub percent: u8,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
 /// One execution of a system workflow over one or many repositories.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct WorkflowRun {
@@ -641,6 +677,35 @@ pub struct WorkflowRun {
     pub finished_at: Option<u64>,
     #[serde(default)]
     pub results: Vec<WorkflowTargetResult>,
+    /// Live progress messages keyed by repository id, cleared when the target completes.
+    #[serde(default)]
+    pub progress: BTreeMap<String, WorkflowRunProgress>,
+}
+
+/// Internal AI review result attached to one pull request.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct InternalReviewView {
+    pub run_id: String,
+    pub prompt_id: String,
+    pub prompt_name: String,
+    pub status: WorkflowRunStatus,
+    pub target_status: Option<WorkflowTargetStatus>,
+    pub progress: Option<WorkflowRunProgress>,
+    pub summary: String,
+    pub review: String,
+    pub review_html: String,
+    pub verdict: String,
+    pub clean: bool,
+    pub findings: Vec<ReviewFinding>,
+    pub note: String,
+    pub created_at: u64,
+    pub finished_at: Option<u64>,
+}
+
+/// Internal review list for one pull request.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct InternalReviewsResponse {
+    pub reviews: Vec<InternalReviewView>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

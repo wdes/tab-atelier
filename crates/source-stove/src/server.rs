@@ -23,8 +23,8 @@ use crate::realtime::RealtimeHub;
 use crate::users::UserStore;
 use crate::util::ensure_owned_state_dir;
 use crate::workers::{
-    JobCompletion, WorkerPool, bind_worker_socket, default_worker_id, run_worker_client_loop, spawn_scheduler,
-    spawn_worker_server,
+    JobCompletion, JobProgressUpdate, WorkerPool, bind_worker_socket, default_worker_id, run_worker_client_loop,
+    spawn_scheduler, spawn_worker_server,
 };
 
 /// Shared state mounted in Rocket and handed to the IMAP worker.
@@ -39,6 +39,7 @@ pub struct AppState {
     pub realtime: RealtimeHub,
     pub workers: Arc<WorkerPool>,
     pub workflow_completion_rx: Mutex<Option<Receiver<JobCompletion>>>,
+    pub workflow_progress_rx: Mutex<Option<Receiver<JobProgressUpdate>>>,
     pub worker_socket: PathBuf,
     pub web_root: PathBuf,
 }
@@ -60,7 +61,7 @@ impl AppState {
         let sessions = SessionKey::load_or_create(&session_key_path)?;
         let audit = Arc::new(AuditLog::load(&state_dir.join("audit.json"))?);
         let worker_socket = config::resolve_worker_socket(&state_dir);
-        let (workers, workflow_completion_rx) = WorkerPool::new();
+        let (workers, workflow_completion_rx, workflow_progress_rx) = WorkerPool::new_with_progress();
         Ok(Self {
             state_dir,
             users_path,
@@ -72,6 +73,7 @@ impl AppState {
             realtime: RealtimeHub::default(),
             workers,
             workflow_completion_rx: Mutex::new(Some(workflow_completion_rx)),
+            workflow_progress_rx: Mutex::new(Some(workflow_progress_rx)),
             worker_socket,
             web_root,
         })
@@ -202,6 +204,21 @@ pub fn start_workflow_runtime(state: &Arc<AppState>) -> Result<(), String> {
             }
         })
         .map_err(|error| format!("start workflow result handler: {error}"))?;
+    let progress_receiver = state
+        .workflow_progress_rx
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .ok_or_else(|| "workflow runtime already started".to_owned())?;
+    let progress_state = Arc::clone(state);
+    std::thread::Builder::new()
+        .name("source-stove-workflow-progress".to_owned())
+        .spawn(move || {
+            while let Ok(update) = progress_receiver.recv() {
+                crate::service::handle_job_progress(&progress_state, update);
+            }
+        })
+        .map_err(|error| format!("start workflow progress handler: {error}"))?;
     spawn_scheduler(Arc::clone(&state.workers));
     let listener = bind_worker_socket(&state.worker_socket)?;
     spawn_worker_server(Arc::clone(&state.workers), listener);

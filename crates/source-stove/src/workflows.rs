@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::data::{AiConnector, WorkflowStepResult, WorkflowTargetStatus};
+use crate::review;
 use crate::util::{now_unix, random_hex, write_private_atomic};
 
 /// Description of one workflow input rendered by the UI.
@@ -103,6 +104,7 @@ pub enum WorkflowKind {
     },
     Approval,
     CatbusReview,
+    InternalPrReview,
 }
 
 /// A built-in workflow definition.
@@ -263,6 +265,98 @@ const CATBUS_REVIEW_OUTPUTS: &[WorkflowOutputDescriptor] = &[
         label: "Clean",
         kind: "boolean",
         description: "True only when the review ends with VERDICT: clean.",
+    },
+    WorkflowOutputDescriptor {
+        name: "note",
+        label: "Note",
+        kind: "text",
+        description: "Configuration or skip note when no review was produced.",
+    },
+];
+
+const INTERNAL_REVIEW_INPUTS: &[WorkflowInputDescriptor] = &[
+    WorkflowInputDescriptor {
+        name: "review_prompt",
+        label: "Review prompt",
+        kind: "textarea",
+        required: false,
+        placeholder: "Prompt selected for an internal PR review",
+        help: "Prompt instructions selected on the pull request page.",
+    },
+    WorkflowInputDescriptor {
+        name: "prompt_id",
+        label: "Prompt id",
+        kind: "text",
+        required: false,
+        placeholder: "mocking-bird",
+        help: "Identifier of the selected saved review prompt.",
+    },
+    WorkflowInputDescriptor {
+        name: "prompt_name",
+        label: "Prompt name",
+        kind: "text",
+        required: false,
+        placeholder: "Mocking bird (Mounch method)",
+        help: "Display name of the selected review prompt.",
+    },
+    WorkflowInputDescriptor {
+        name: "pull_request_number",
+        label: "Pull request number",
+        kind: "text",
+        required: true,
+        placeholder: "1523",
+        help: "Pull request this internal review belongs to.",
+    },
+    WorkflowInputDescriptor {
+        name: "title",
+        label: "Pull request title",
+        kind: "text",
+        required: false,
+        placeholder: "Fix widget",
+        help: "Title included in the review context.",
+    },
+    WorkflowInputDescriptor {
+        name: "description",
+        label: "Pull request description",
+        kind: "textarea",
+        required: false,
+        placeholder: "What this change does",
+        help: "Description included in the review context.",
+    },
+    WorkflowInputDescriptor {
+        name: "diff",
+        label: "Pull request diff",
+        kind: "textarea",
+        required: false,
+        placeholder: "Unified diff",
+        help: "Combined unified diff of changed pull request files.",
+    },
+];
+
+const INTERNAL_REVIEW_OUTPUTS: &[WorkflowOutputDescriptor] = &[
+    WorkflowOutputDescriptor {
+        name: "review",
+        label: "Internal review",
+        kind: "text",
+        description: "Internal review text produced by the Catbus agent.",
+    },
+    WorkflowOutputDescriptor {
+        name: "verdict",
+        label: "Verdict",
+        kind: "text",
+        description: "approve, request changes, unavailable or unknown.",
+    },
+    WorkflowOutputDescriptor {
+        name: "clean",
+        label: "Clean",
+        kind: "boolean",
+        description: "True when every chunk approved with no blocking finding.",
+    },
+    WorkflowOutputDescriptor {
+        name: "findings",
+        label: "Findings",
+        kind: "json",
+        description: "Structured findings parsed from the review.",
     },
     WorkflowOutputDescriptor {
         name: "note",
@@ -677,6 +771,23 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
         },
         kind: WorkflowKind::CatbusReview,
     },
+    SystemWorkflow {
+        descriptor: WorkflowDescriptor {
+            id: "internal-pr-review",
+            name: "Internal pull request review",
+            description: "Run an internal Catbus review of a pull request with a selected prompt. The review is stored in Source Stove and never posted to the provider.",
+            language: "catbus",
+            kind: "ai",
+            script_name: None,
+            providers: PROVIDERS_ALL,
+            writes_repository: false,
+            inputs: INTERNAL_REVIEW_INPUTS,
+            outputs: INTERNAL_REVIEW_OUTPUTS,
+            steps: NO_STEPS,
+            output_bindings: NO_BINDINGS,
+        },
+        kind: WorkflowKind::InternalPrReview,
+    },
 ];
 
 /// Return descriptors for every system-defined workflow.
@@ -706,7 +817,10 @@ impl SystemWorkflow {
     pub const fn script_source(&self) -> Option<&'static str> {
         match &self.kind {
             WorkflowKind::Script { script, .. } => Some(script),
-            WorkflowKind::Composite { .. } | WorkflowKind::Approval | WorkflowKind::CatbusReview => None,
+            WorkflowKind::Composite { .. }
+            | WorkflowKind::Approval
+            | WorkflowKind::CatbusReview
+            | WorkflowKind::InternalPrReview => None,
         }
     }
 }
@@ -1075,6 +1189,16 @@ pub struct WorkflowJob {
     pub attempt: u32,
 }
 
+/// Live progress update emitted by a worker while a job is running.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowProgress {
+    pub message: String,
+    #[serde(default)]
+    pub step: String,
+    #[serde(default)]
+    pub percent: u8,
+}
+
 /// Result returned by a worker for one job.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkflowJobResult {
@@ -1130,29 +1254,37 @@ fn failed_outcome(message: String, started_at: u64) -> JobOutcome {
     }
 }
 
+pub type WorkflowProgressSink<'a> = &'a mut dyn FnMut(&WorkflowProgress);
+
 /// Execute one workflow job on this worker.
 #[must_use]
 pub fn execute_workflow_job(job: &WorkflowJob) -> WorkflowJobResult {
+    execute_workflow_job_with_progress(job, &mut |_| {})
+}
+
+/// Execute one workflow job while reporting live progress updates.
+#[must_use]
+pub fn execute_workflow_job_with_progress(job: &WorkflowJob, progress: WorkflowProgressSink<'_>) -> WorkflowJobResult {
     let started_at = now_unix();
     let Some(workflow) = find(&job.workflow_id) else {
         let outcome = failed_outcome(format!("unknown workflow `{}`", job.workflow_id), started_at);
         return into_job_result(outcome);
     };
-    let outcome = job.resume.as_ref().map_or_else(
-        || {
-            execute_job_definition(
-                workflow,
-                &job.run_id,
-                &job.repository,
-                &job.inputs,
-                job.ai_connector.as_ref(),
-                0,
-                started_at,
-                None,
-            )
-        },
-        |resume| execute_resumed_job(workflow, job, resume, started_at),
-    );
+    let outcome = if let Some(resume) = job.resume.as_ref() {
+        execute_resumed_job(workflow, job, resume, started_at, progress)
+    } else {
+        execute_job_definition(
+            workflow,
+            &job.run_id,
+            &job.repository,
+            &job.inputs,
+            job.ai_connector.as_ref(),
+            0,
+            started_at,
+            None,
+            progress,
+        )
+    };
     into_job_result(outcome)
 }
 
@@ -1161,6 +1293,7 @@ fn execute_resumed_job(
     job: &WorkflowJob,
     resume: &WorkflowResumeState,
     started_at: u64,
+    progress: WorkflowProgressSink<'_>,
 ) -> JobOutcome {
     match resume {
         WorkflowResumeState::Approval { workflow_id, inputs } => {
@@ -1248,6 +1381,7 @@ fn execute_resumed_job(
                     approval_step_id: approval_step_id.clone(),
                     approval_started_at: *approval_started_at,
                 }),
+                progress,
             )
         }
     }
@@ -1305,6 +1439,7 @@ fn execute_job_definition(
     depth: usize,
     started_at: u64,
     resume: Option<&CompositeResume>,
+    progress: WorkflowProgressSink<'_>,
 ) -> JobOutcome {
     if depth > 8 {
         return failed_outcome("workflow call depth exceeded".to_owned(), started_at);
@@ -1409,6 +1544,7 @@ fn execute_job_definition(
             }
         }
         WorkflowKind::CatbusReview => execute_catbus_review(inputs, ai_connector, started_at),
+        WorkflowKind::InternalPrReview => execute_internal_pr_review(inputs, ai_connector, started_at, progress),
         WorkflowKind::Composite { steps, outputs } => {
             let mut template_context = serde_json::json!({
                 "inputs": inputs,
@@ -1601,6 +1737,7 @@ fn execute_job_definition(
                     depth + 1,
                     step_started,
                     None,
+                    progress,
                 );
                 all_outbound.extend(outcome.outbound.clone());
                 let step_outputs = outcome.outputs.clone();
@@ -1732,6 +1869,7 @@ fn catbus_skipped(summary: &str, note: &str, started_at: u64) -> JobOutcome {
             "review": "",
             "verdict": "unavailable",
             "clean": false,
+            "findings": [],
             "note": note
         }),
         steps: Vec::new(),
@@ -1822,6 +1960,214 @@ fn execute_catbus_review(
             outcome: "ok".to_owned(),
             error: None,
         }],
+        approval: None,
+        resume: None,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn execute_internal_pr_review(
+    inputs: &BTreeMap<String, String>,
+    ai_connector: Option<&AiConnector>,
+    started_at: u64,
+    progress: WorkflowProgressSink<'_>,
+) -> JobOutcome {
+    let diff = inputs.get("diff").map_or("", String::as_str);
+    if diff.trim().is_empty() {
+        return catbus_skipped(
+            "Internal review skipped: no diff to review",
+            "No diff to review.",
+            started_at,
+        );
+    }
+    let Some(connector) = ai_connector else {
+        return catbus_skipped(
+            "Internal review skipped: configure the AI connector",
+            "Configure the AI connector in Settings to run an internal review.",
+            started_at,
+        );
+    };
+    if connector.kind != "catbus" {
+        return catbus_failed(
+            &format!("unsupported AI connector kind `{}`", connector.kind),
+            "",
+            started_at,
+        );
+    }
+    if connector.relay_url.trim().is_empty() || connector.relay_token.trim().is_empty() {
+        return catbus_skipped(
+            "Internal review skipped: AI connector relay is incomplete",
+            "Set the AI connector relay URL and token in Settings.",
+            started_at,
+        );
+    }
+    let review_prompt = inputs
+        .get("review_prompt")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map_or_else(
+            || {
+                review::default_prompts()
+                    .into_iter()
+                    .next()
+                    .map(|prompt| prompt.prompt)
+                    .unwrap_or_default()
+            },
+            str::to_owned,
+        );
+    let title = inputs.get("title").map_or("", String::as_str);
+    let description = inputs.get("description").map_or("", String::as_str);
+    let chunks = review::split_diff_chunks(diff, review::DIFF_CHUNK_BYTES);
+    if chunks.is_empty() {
+        return catbus_skipped(
+            "Internal review skipped: no diff chunks",
+            "No diff chunks to review.",
+            started_at,
+        );
+    }
+    progress(&WorkflowProgress {
+        step: "preparing".to_owned(),
+        message: format!("Preparing {} review chunk(s)", chunks.len()),
+        percent: 3,
+    });
+    let mut answers = Vec::new();
+    let mut findings = Vec::new();
+    let mut any_request_changes = false;
+    let mut any_approve = false;
+    let mut outbound = Vec::new();
+    let mut stderr_all = String::new();
+    let mut last_exit_code = None;
+    for (index, chunk) in chunks.iter().enumerate() {
+        let chunk_number = index + 1;
+        let percent = u8::try_from(5 + (index * 85 / chunks.len())).unwrap_or(100);
+        let files_preview = if chunk.files.is_empty() {
+            "diff".to_owned()
+        } else {
+            let names = chunk.files.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            if chunk.files.len() > 3 {
+                format!("{names} +{} more", chunk.files.len() - 3)
+            } else {
+                names
+            }
+        };
+        progress(&WorkflowProgress {
+            step: "reviewing".to_owned(),
+            message: format!("Reviewing chunk {chunk_number}/{} ({files_preview})", chunks.len()),
+            percent,
+        });
+        let mut answer = String::new();
+        let mut missing = Vec::new();
+        for attempt in 0..2 {
+            let prompt = review::build_chunk_prompt(
+                &review_prompt,
+                title,
+                description,
+                chunk,
+                &missing,
+                chunk_number,
+                chunks.len(),
+            );
+            let run = match run_catbus_agent_prompt(connector, &prompt) {
+                Ok(run) => run,
+                Err(error) => return catbus_failed(&error, "", started_at),
+            };
+            last_exit_code = run.status_code;
+            stderr_all.push_str(&run.stderr);
+            outbound.push(ScriptAuditRecord {
+                provider: "catbus".to_owned(),
+                method: "POST".to_owned(),
+                route: format!("catbus-agent internal PR review chunk {chunk_number}/{}", chunks.len()),
+                status: Some(200),
+                outcome: "ok".to_owned(),
+                error: None,
+            });
+            if run.timed_out {
+                return catbus_failed(
+                    &format!(
+                        "catbus-agent timed out after {} seconds",
+                        connector.timeout_secs.clamp(10, 600)
+                    ),
+                    &run.stderr,
+                    started_at,
+                );
+            }
+            if run.status_code != Some(0) {
+                let detail = last_nonempty_line(&run.stderr)
+                    .or_else(|| last_nonempty_line(&run.stdout))
+                    .unwrap_or_else(|| format!("catbus-agent exited with status {:?}", run.status_code));
+                return catbus_failed(&detail, &run.stderr, started_at);
+            }
+            run.stdout.trim().clone_into(&mut answer);
+            if answer.is_empty() {
+                return catbus_failed("catbus-agent returned an empty review", &run.stderr, started_at);
+            }
+            let missing_now = review::missing_coverage(&answer, &chunk.files);
+            if missing_now.is_empty() || attempt == 1 {
+                break;
+            }
+            missing = missing_now;
+            progress(&WorkflowProgress {
+                step: "coverage".to_owned(),
+                message: format!("Retrying chunk {chunk_number}/{} for uncovered files", chunks.len()),
+                percent,
+            });
+        }
+        if chunks.len() > 1 {
+            answers.push(format!("## Chunk {chunk_number}/{}\n\n{answer}", chunks.len()));
+        } else {
+            answers.push(answer.clone());
+        }
+        for finding in review::parse_findings(&answer) {
+            if !findings.contains(&finding) {
+                findings.push(finding);
+            }
+        }
+        match review::parse_verdict(&answer) {
+            "request changes" => any_request_changes = true,
+            "approve" => any_approve = true,
+            _ => {}
+        }
+        progress(&WorkflowProgress {
+            step: "reviewing".to_owned(),
+            message: format!("Reviewed chunk {chunk_number}/{}", chunks.len()),
+            percent: u8::try_from(5 + ((index + 1) * 85 / chunks.len())).unwrap_or(100),
+        });
+    }
+    let blocking = findings
+        .iter()
+        .any(|finding| matches!(finding.severity.as_str(), "important" | "pre_existing"));
+    let verdict = if any_request_changes || blocking {
+        "request changes"
+    } else if any_approve {
+        "approve"
+    } else {
+        "unknown"
+    };
+    let clean = verdict == "approve" && !blocking;
+    let review = truncate_chars(&answers.join("\n\n---\n\n"), 64_000);
+    progress(&WorkflowProgress {
+        step: "finishing".to_owned(),
+        message: "Finalizing internal review".to_owned(),
+        percent: 99,
+    });
+    JobOutcome {
+        status: WorkflowTargetStatus::Success,
+        summary: format!("Internal review: {verdict}"),
+        stdout: review.clone(),
+        stderr: truncate_chars(&stderr_all, 32_000),
+        outputs: serde_json::json!({
+            "review": review,
+            "verdict": verdict,
+            "clean": clean,
+            "findings": findings,
+            "note": ""
+        }),
+        steps: Vec::new(),
+        runtime: Some("catbus-agent".to_owned()),
+        exit_code: last_exit_code,
+        started_at,
+        finished_at: now_unix(),
+        outbound,
         approval: None,
         resume: None,
     }
@@ -1921,6 +2267,10 @@ struct CatbusRun {
 }
 
 fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) -> Result<CatbusRun, String> {
+    run_catbus_agent_prompt(connector, &catbus_prompt(inputs))
+}
+
+fn run_catbus_agent_prompt(connector: &AiConnector, prompt_text: &str) -> Result<CatbusRun, String> {
     let timeout_secs = connector.timeout_secs.clamp(10, 600);
     let dir = std::env::temp_dir().join(format!("source-stove-catbus-{}", random_hex(16)?));
     fs::create_dir_all(&dir).map_err(|error| format!("create catbus temp dir: {error}"))?;
@@ -1962,11 +2312,7 @@ fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) 
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        run_command_with_timeout(
-            command,
-            catbus_prompt(inputs).as_bytes(),
-            Duration::from_secs(timeout_secs + 5),
-        )
+        run_command_with_timeout(command, prompt_text.as_bytes(), Duration::from_secs(timeout_secs + 5))
     })();
     let _ = fs::remove_dir_all(&dir);
     result

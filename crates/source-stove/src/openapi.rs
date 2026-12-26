@@ -12,16 +12,18 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 
 use crate::audit::AuditEntry;
 use crate::data::{
-    ImapAccountView, LabelsResponse, ProjectView, PullRequestAssigneesResponse, PullRequestDetailView,
-    PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView, SourceView, TitleResponse,
-    UserSettingsView, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
+    ImapAccountView, InternalReviewsResponse, LabelsResponse, ProjectView, PullRequestAssigneesResponse,
+    PullRequestDetailView, PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView,
+    ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView, WorkflowApproval, WorkflowApprovalView,
+    WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
     ApprovalDecisionRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse, Overview,
     ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
     RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetLabelsRequest,
-    SetPullRequestReviewRequest, SetTitleRequest, UpdateSettingsRequest, UpdateSource,
+    SetPullRequestReviewRequest, SetReviewPromptsRequest, SetTitleRequest, StartInternalReviewRequest,
+    UpdateSettingsRequest, UpdateSource,
 };
 use crate::workers::WorkerInfo;
 use crate::workflows::WorkflowDescriptor;
@@ -135,6 +137,21 @@ pub fn routes() -> Vec<Route> {
         )
         .operation_id("repositories.labels")
         .ok::<LabelsResponse>("Repository labels"),
+        Route::get(
+            "/api/repositories/{id}/pull-requests/{number}/internal-reviews",
+            "Repositories",
+            "List internal pull request reviews",
+        )
+        .operation_id("repositories.internalReviews")
+        .ok::<InternalReviewsResponse>("Internal reviews"),
+        Route::post(
+            "/api/repositories/{id}/pull-requests/{number}/internal-reviews",
+            "Repositories",
+            "Start an internal pull request review",
+        )
+        .operation_id("repositories.startInternalReview")
+        .body::<StartInternalReviewRequest>("Selected prompt")
+        .ok::<WorkflowRun>("Started workflow run"),
         Route::put(
             "/api/repositories/{id}/issues/{number}/labels",
             "Repositories",
@@ -307,6 +324,13 @@ pub fn routes() -> Vec<Route> {
         Route::delete("/api/settings/ai-connector", "Settings", "Delete AI connector")
             .operation_id("settings.deleteAiConnector")
             .ok::<UserSettingsView>("Updated settings"),
+        Route::get("/api/review-prompts", "Settings", "List internal review prompts")
+            .operation_id("settings.reviewPrompts")
+            .ok::<ReviewPromptsResponse>("Internal review prompts"),
+        Route::put("/api/review-prompts", "Settings", "Replace internal review prompts")
+            .operation_id("settings.saveReviewPrompts")
+            .body::<SetReviewPromptsRequest>("Review prompts")
+            .ok::<ReviewPromptsResponse>("Saved review prompts"),
         Route::get("/api/icons", "Icons", "Material Design icon paths")
             .operation_id("icons.list")
             .ok::<BTreeMap<String, String>>("Icon path map"),

@@ -442,6 +442,23 @@ onUnmounted(stopPolling)
                 </template>
               </span>
             </div>
+            <div
+              v-for="(progress, repoId) in run.progress"
+              :key="`${run.id}-progress-${repoId}`"
+              class="alert alert-info py-2 small mb-2"
+            >
+              <div class="d-flex align-items-center gap-2">
+                <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                <span class="flex-grow-1">{{ progress.message }}</span>
+                <span class="badge text-bg-info">{{ progress.percent }}%</span>
+              </div>
+              <div class="progress mt-2" style="height: 0.35rem" role="progressbar">
+                <div
+                  class="progress-bar progress-bar-striped progress-bar-animated"
+                  :style="{ width: `${progress.percent}%` }"
+                ></div>
+              </div>
+            </div>
             <div v-if="run.results.length === 0" class="small text-muted">Waiting for results...</div>
             <div
               v-for="result in run.results"

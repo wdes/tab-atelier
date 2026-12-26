@@ -167,6 +167,17 @@ pub struct SetTitleRequest {
     title: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetReviewPromptsRequest {
+    prompts: Vec<crate::data::ReviewPrompt>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct StartInternalReviewRequest {
+    #[serde(default)]
+    prompt_id: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RepositoryIssuesResponse {
     repository: RepositoryView,
@@ -1022,6 +1033,72 @@ pub fn delete_ai_connector(user: AuthUser, state: Held<'_>) -> Reply {
 }
 
 // ---------------------------------------------------------------------------
+// Internal review prompts and pull request reviews
+// ---------------------------------------------------------------------------
+
+#[get("/api/review-prompts")]
+pub fn review_prompts(user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    reply(
+        200,
+        &crate::data::ReviewPromptsResponse {
+            prompts: service::get_review_prompts(&state, &user.username),
+        },
+    )
+}
+
+#[put("/api/review-prompts", data = "<body>")]
+pub fn save_review_prompts(body: Json<SetReviewPromptsRequest>, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    match service::save_review_prompts(&state, &user.username, &body.prompts) {
+        Ok(prompts) => reply(200, &crate::data::ReviewPromptsResponse { prompts }),
+        Err(error) => api_error(400, &error),
+    }
+}
+
+#[get("/api/repositories/<id>/pull-requests/<number>/internal-reviews")]
+pub fn pull_request_internal_reviews(id: &str, number: u64, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    reply(
+        200,
+        &crate::data::InternalReviewsResponse {
+            reviews: service::list_pull_request_internal_reviews(&state, &user.username, id, number),
+        },
+    )
+}
+
+#[post("/api/repositories/<id>/pull-requests/<number>/internal-reviews", data = "<body>")]
+pub async fn start_pull_request_internal_review(
+    id: &str,
+    number: u64,
+    body: Json<StartInternalReviewRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let prompt_id = body.prompt_id.clone();
+    match blocking(move || {
+        service::start_pull_request_internal_review(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &prompt_id,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(run)) => reply(202, &run),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Repository issues / pull requests
 // ---------------------------------------------------------------------------
 
@@ -1587,6 +1664,10 @@ pub fn all() -> Vec<rocket::Route> {
         issue_labels,
         pull_request_title,
         issue_title,
+        review_prompts,
+        save_review_prompts,
+        pull_request_internal_reviews,
+        start_pull_request_internal_review,
         pull_request_image,
         realtime_socket,
         openapi_document,

@@ -1860,7 +1860,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
     let (status, definitions) = request_json(&client, &cookie, Method::Get, "/api/workflows", None);
     assert_eq!(status, Status::Ok);
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 6);
+    assert_eq!(definitions.len(), 7);
     let composite = definitions
         .iter()
         .find(|definition| definition["id"] == "update-gh-actions-pr")
@@ -1898,6 +1898,12 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
         .find(|definition| definition["id"] == "catbus-review")
         .unwrap();
     assert_eq!(review["kind"], "ai");
+    let internal_review = definitions
+        .iter()
+        .find(|definition| definition["id"] == "internal-pr-review")
+        .unwrap();
+    assert_eq!(internal_review["kind"], "ai");
+    assert_eq!(internal_review["writes_repository"], false);
 
     // Invalid inputs and empty selections are rejected.
     let (status, _) = request_json(
@@ -4855,6 +4861,66 @@ fn workflow_test_job(workflow_id: &str, inputs: BTreeMap<String, String>) -> cra
 }
 
 #[test]
+fn internal_pr_review_uses_mounch_method_and_emits_progress() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_support::ScratchDir::new("internal-review");
+    let fake = dir.path().join("catbus-agent");
+    let prompt_capture = dir.path().join("prompt.txt");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file|--tools-config) shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf '%s\\n' '- important | src/a.php:1 | handle the empty case' 'COVERAGE' '- src/a.php | findings' 'VERDICT: request changes'\n",
+            prompt_capture.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let connector = crate::data::AiConnector {
+        id: "ai-1".to_owned(),
+        name: "Catbus".to_owned(),
+        kind: "catbus".to_owned(),
+        binary: fake.to_string_lossy().into_owned(),
+        relay_url: "https://relay.example".to_owned(),
+        relay_token: "relay-secret".to_owned(),
+        system_prompt: "Reviewer.".to_owned(),
+        allowed_tools: Vec::new(),
+        timeout_secs: 20,
+        updated_at: 1,
+    };
+    let diff =
+        "diff --git a/src/a.php b/src/a.php\n--- a/src/a.php\n+++ b/src/a.php\n@@ -1 +1,2 @@\n <?php\n+echo 1;\n";
+    let inputs = BTreeMap::from([
+        ("diff".to_owned(), diff.to_owned()),
+        ("review_prompt".to_owned(), "Find correctness bugs only.".to_owned()),
+        ("title".to_owned(), "Fix widget".to_owned()),
+        ("description".to_owned(), "Adds a line.".to_owned()),
+    ]);
+    let mut job = workflow_test_job("internal-pr-review", inputs);
+    job.ai_connector = Some(connector);
+    let mut progress = Vec::new();
+    let result = crate::workflows::execute_workflow_job_with_progress(&job, &mut |update| {
+        progress.push(update.clone());
+    });
+    assert_eq!(result.status, crate::data::WorkflowTargetStatus::Success, "{result:?}");
+    assert_eq!(result.outputs["verdict"], "request changes");
+    assert_eq!(result.outputs["clean"], false);
+    let findings = result.outputs["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["location"], "src/a.php:1");
+    assert!(result.outputs["review"].as_str().unwrap().contains("COVERAGE"));
+    assert!(progress.len() >= 3, "{progress:?}");
+    assert!(progress.iter().any(|update| update.message.contains("Reviewing chunk")));
+    assert_eq!(progress.last().unwrap().percent, 99);
+    let prompt = std::fs::read_to_string(&prompt_capture).unwrap();
+    assert!(prompt.starts_with("Find correctness bugs only."));
+    assert!(prompt.contains("Expected COVERAGE entries"));
+    assert!(prompt.contains("VERDICT: approve"));
+    assert!(prompt.contains("diff --git a/src/a.php"));
+}
+
+#[test]
 fn catbus_review_action_runs_configured_connector_and_skips_without_one() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -5892,7 +5958,14 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
                 "html_url": "https://github.test/acme/widget/pull/20"
             }))
         } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/files?") {
-            MockResponse::json(json!([]))
+            MockResponse::json(json!([{
+                "filename": "src/a.php",
+                "status": "modified",
+                "additions": 1,
+                "deletions": 0,
+                "patch": "@@ -1 +1,2 @@\n <?php\n+echo 1;",
+                "sha": "blob-text"
+            }]))
         } else if path.starts_with("/api/v3/repos/acme/widget/labels?") {
             fetches.fetch_add(1, Ordering::Relaxed);
             MockResponse::json(json!([
@@ -6041,6 +6114,32 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
     assert_eq!(pr_titled.title, "Renamed pull request");
     let invalid_title = service::set_issue_title(&state, "alice", "repo-widget", 7, "   ", &actor).unwrap_err();
     assert_eq!(invalid_title.0, 400);
+    let saved_prompts = service::save_review_prompts(
+        &state,
+        "alice",
+        &[crate::data::ReviewPrompt {
+            id: String::new(),
+            name: "Focus".to_owned(),
+            description: "Review focus".to_owned(),
+            prompt: "Check edge cases.".to_owned(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(saved_prompts.len(), 1);
+    assert!(!saved_prompts[0].id.is_empty());
+    let prompt_id = saved_prompts[0].id.clone();
+    let run =
+        service::start_pull_request_internal_review(&state, "alice", "repo-widget", 20, &prompt_id, &actor).unwrap();
+    assert_eq!(run.workflow_id, "internal-pr-review");
+    assert_eq!(run.inputs.get("prompt_name").map(String::as_str), Some("Focus"));
+    assert!(
+        run.inputs
+            .get("diff")
+            .is_some_and(|diff| diff.contains("diff --git a/src/a.php"))
+    );
+    let reviews = service::list_pull_request_internal_reviews(&state, "alice", "repo-widget", 20);
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].prompt_name, "Focus");
 }
 
 #[test]
