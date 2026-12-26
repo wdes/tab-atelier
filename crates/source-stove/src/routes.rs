@@ -573,6 +573,7 @@ pub async fn create_source(body: Json<CreateSource>, user: AuthUser, state: Held
         created_at: now_unix(),
         last_sync_at: None,
         last_error: None,
+        token_scopes: crate::data::TokenScopeInfo::default(),
     };
     if source.label.is_empty() {
         return api_error(400, "source label is required");
@@ -649,6 +650,9 @@ pub async fn update_source(id: &str, body: Json<UpdateSource>, user: AuthUser, s
         let needs_sync = updated.provider != previous_provider
             || updated.base_url != previous_base
             || updated.token != previous_token;
+        if needs_sync {
+            updated.token_scopes = crate::data::TokenScopeInfo::default();
+        }
         user_data.sources[index] = updated;
         if let Err(error) = data.save() {
             return api_error(500, &error);
@@ -711,6 +715,23 @@ pub async fn sync_source(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
             };
             reply(200, &service::source_view(&state, user_data, stored))
         }
+        Ok(Err(error)) => api_error(502, &error),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[post("/api/sources/<id>/token-scopes/refresh")]
+pub async fn refresh_source_scopes(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let source_id = id.to_owned();
+    match blocking(move || {
+        service::refresh_source_scopes(&task_state, &username, &source_id, &AuditActor::user(&username))
+    })
+    .await
+    {
+        Ok(Ok(view)) => reply(200, &view),
         Ok(Err(error)) => api_error(502, &error),
         Err(error) => api_error(500, &error),
     }
@@ -1167,6 +1188,7 @@ pub fn all() -> Vec<rocket::Route> {
         update_source,
         delete_source,
         sync_source,
+        refresh_source_scopes,
         list_imap,
         create_imap,
         poll_imap,

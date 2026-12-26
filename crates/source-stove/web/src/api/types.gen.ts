@@ -510,6 +510,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{id}/token-scopes/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh token scopes */
+        post: operations["sources.refreshScopes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workers": {
         parameters: {
             query?: never;
@@ -823,8 +840,29 @@ export interface components {
             provider_name: string;
             /** Format: uint */
             repository_count: number;
+            token_scopes: components["schemas"]["TokenScopeInfo"];
             token_set: boolean;
             username: string;
+        };
+        /** @description Token scopes/capabilities last fetched from the provider. */
+        TokenScopeInfo: {
+            /**
+             * Format: uint64
+             * @default null
+             */
+            checked_at: number | null;
+            /** @default null */
+            error: string | null;
+            /**
+             * @description Provider-reported token type, such as `classic`, `fine-grained`, `personal access token` or `access token`.
+             * @default null
+             */
+            kind: string | null;
+            /**
+             * @description Provider-reported scopes, or probed capability labels for providers that do not expose fine-grained token permissions.
+             * @default []
+             */
+            scopes: string[];
         };
         /** @description Public worker state exposed by `GET /api/workers`. */
         WorkerInfo: {
@@ -896,6 +934,8 @@ export interface components {
             providers: string[];
             script_name?: string | null;
             steps: components["schemas"]["WorkflowStepDefinition"][];
+            /** @description Whether this workflow writes a branch/commit/PR to the remote provider and therefore needs token write scopes checked before running. */
+            writes_repository: boolean;
         };
         /** @description Maps a child workflow input to a template resolved against the caller's context (`{{ inputs.title }}`, `{{ steps.update.outputs.diff }}`). */
         WorkflowInputBinding: {
@@ -2136,6 +2176,7 @@ export interface operations {
                         provider_name: string;
                         /** Format: uint */
                         repository_count: number;
+                        token_scopes: components["schemas"]["TokenScopeInfo"];
                         token_set: boolean;
                         username: string;
                     };
@@ -2206,6 +2247,7 @@ export interface operations {
                         provider_name: string;
                         /** Format: uint */
                         repository_count: number;
+                        token_scopes: components["schemas"]["TokenScopeInfo"];
                         token_set: boolean;
                         username: string;
                     };
@@ -2244,6 +2286,46 @@ export interface operations {
                         provider_name: string;
                         /** Format: uint */
                         repository_count: number;
+                        token_scopes: components["schemas"]["TokenScopeInfo"];
+                        token_set: boolean;
+                        username: string;
+                    };
+                };
+            };
+        };
+    };
+    "sources.refreshScopes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated source */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        base_url: string;
+                        /** Format: uint64 */
+                        created_at: number;
+                        id: string;
+                        label: string;
+                        last_error?: string | null;
+                        /** Format: uint64 */
+                        last_sync_at?: number | null;
+                        provider: string;
+                        provider_name: string;
+                        /** Format: uint */
+                        repository_count: number;
+                        token_scopes: components["schemas"]["TokenScopeInfo"];
                         token_set: boolean;
                         username: string;
                     };

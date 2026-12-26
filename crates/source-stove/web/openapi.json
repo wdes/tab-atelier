@@ -658,6 +658,9 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "token_scopes": {
+            "$ref": "#/components/schemas/TokenScopeInfo"
+          },
           "token_set": {
             "type": "boolean"
           },
@@ -673,9 +676,48 @@
           "provider",
           "provider_name",
           "repository_count",
+          "token_scopes",
           "token_set",
           "username"
         ],
+        "type": "object"
+      },
+      "TokenScopeInfo": {
+        "description": "Token scopes/capabilities last fetched from the provider.",
+        "properties": {
+          "checked_at": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "default": null,
+            "description": "Provider-reported token type, such as `classic`, `fine-grained`, `personal access token` or `access token`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "default": [],
+            "description": "Provider-reported scopes, or probed capability labels for providers that do not expose fine-grained token permissions.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "WorkerInfo": {
@@ -900,6 +942,10 @@
               "$ref": "#/components/schemas/WorkflowStepDefinition"
             },
             "type": "array"
+          },
+          "writes_repository": {
+            "description": "Whether this workflow writes a branch/commit/PR to the remote provider and therefore needs token write scopes checked before running.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -912,7 +958,8 @@
           "output_bindings",
           "outputs",
           "providers",
-          "steps"
+          "steps",
+          "writes_repository"
         ],
         "type": "object"
       },
@@ -3589,6 +3636,9 @@
                       "minimum": 0.0,
                       "type": "integer"
                     },
+                    "token_scopes": {
+                      "$ref": "#/components/schemas/TokenScopeInfo"
+                    },
                     "token_set": {
                       "type": "boolean"
                     },
@@ -3604,6 +3654,7 @@
                     "provider",
                     "provider_name",
                     "repository_count",
+                    "token_scopes",
                     "token_set",
                     "username"
                   ],
@@ -3748,6 +3799,9 @@
                       "minimum": 0.0,
                       "type": "integer"
                     },
+                    "token_scopes": {
+                      "$ref": "#/components/schemas/TokenScopeInfo"
+                    },
                     "token_set": {
                       "type": "boolean"
                     },
@@ -3763,6 +3817,7 @@
                     "provider",
                     "provider_name",
                     "repository_count",
+                    "token_scopes",
                     "token_set",
                     "username"
                   ],
@@ -3840,6 +3895,9 @@
                       "minimum": 0.0,
                       "type": "integer"
                     },
+                    "token_scopes": {
+                      "$ref": "#/components/schemas/TokenScopeInfo"
+                    },
                     "token_set": {
                       "type": "boolean"
                     },
@@ -3855,6 +3913,7 @@
                     "provider",
                     "provider_name",
                     "repository_count",
+                    "token_scopes",
                     "token_set",
                     "username"
                   ],
@@ -3866,6 +3925,102 @@
           }
         },
         "summary": "Sync source",
+        "tags": [
+          "Sources"
+        ]
+      }
+    },
+    "/api/sources/{id}/token-scopes/refresh": {
+      "post": {
+        "operationId": "sources.refreshScopes",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public source shape; never includes the API token.",
+                  "properties": {
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "last_error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "last_sync_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "provider_name": {
+                      "type": "string"
+                    },
+                    "repository_count": {
+                      "format": "uint",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "token_scopes": {
+                      "$ref": "#/components/schemas/TokenScopeInfo"
+                    },
+                    "token_set": {
+                      "type": "boolean"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "base_url",
+                    "created_at",
+                    "id",
+                    "label",
+                    "provider",
+                    "provider_name",
+                    "repository_count",
+                    "token_scopes",
+                    "token_set",
+                    "username"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated source"
+          }
+        },
+        "summary": "Refresh token scopes",
         "tags": [
           "Sources"
         ]

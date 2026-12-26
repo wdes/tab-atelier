@@ -11,11 +11,12 @@ use url::Url;
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
     EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, id_string, json_array, optional_str,
-    parse_labels, parse_people, parse_person, parse_u64_field, required_str, string_field,
+    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, format_scopes, id_string,
+    json_array, normalize_scopes, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
+    require_known_scopes, required_str, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
-use crate::data::{Repository, Source};
+use crate::data::{Repository, Source, TokenScopeInfo};
 
 pub struct GitHubProvider {
     http: OutboundHttp,
@@ -121,6 +122,97 @@ impl GitHubProvider {
             .get("total_count")
             .and_then(Value::as_u64)
             .ok_or_else(|| ProviderError("GitHub search issues: missing total_count".to_owned()))
+    }
+}
+
+impl GitHubProvider {
+    fn token_kind(token: &str) -> &'static str {
+        let token = token.trim();
+        if token.starts_with("github_pat_") {
+            "fine-grained"
+        } else if token.starts_with("ghs_") {
+            "installation"
+        } else if token.starts_with("gho_") {
+            "oauth"
+        } else if token.starts_with("ghu_") {
+            "user-to-server"
+        } else {
+            "github token"
+        }
+    }
+
+    /// Probe Contents: write for tokens that do not expose OAuth scopes.
+    ///
+    /// Creating an existing branch ref is a no-op and returns 422 with write
+    /// permission or 403 without it, so the check cannot mutate the repository.
+    fn probe_contents_write(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        actor: &AuditActor,
+    ) -> Result<Vec<String>, ProviderError> {
+        let mut list_url = with_segments(api, &["user", "repos"])?;
+        list_url
+            .query_pairs_mut()
+            .append_pair("affiliation", "owner,collaborator,organization_member")
+            .append_pair("per_page", "1")
+            .append_pair("sort", "updated");
+        let Some(list) = self.http.get_optional(
+            &list_url,
+            headers,
+            actor,
+            "GitHub token scope probe repositories",
+            &[403, 404],
+        )?
+        else {
+            return Ok(Vec::new());
+        };
+        let items = json_array(&list.body, "GitHub token scope probe repositories")?;
+        let Some(repository) = items.first() else {
+            return Ok(Vec::new());
+        };
+        let Some(full_name) = string_field(repository, "full_name") else {
+            return Ok(Vec::new());
+        };
+        let Some((owner, name)) = full_name.split_once('/') else {
+            return Ok(Vec::new());
+        };
+        let branch = string_field(repository, "default_branch").unwrap_or_else(|| "main".to_owned());
+        let mut segments = vec!["repos", owner, name, "git", "ref", "heads"];
+        segments.extend(branch.split('/'));
+        let ref_url = with_segments(api, &segments)?;
+        let Some(reference) = self.http.get_optional(
+            &ref_url,
+            headers,
+            actor,
+            "GitHub token scope probe reference",
+            &[403, 404, 409],
+        )?
+        else {
+            return Ok(Vec::new());
+        };
+        let value: Value = reference.json("GitHub token scope probe reference")?;
+        let Some(sha) = value.pointer("/object/sha").and_then(Value::as_str) else {
+            return Ok(Vec::new());
+        };
+        let create_url = with_segments(api, &["repos", owner, name, "git", "refs"])?;
+        let payload = serde_json::json!({
+            "ref": format!("refs/heads/{branch}"),
+            "sha": sha,
+        });
+        let result = self.http.post_json_accepted(
+            &create_url,
+            headers,
+            &payload,
+            actor,
+            "GitHub token scope probe branch write",
+            &[403, 409, 422],
+        )?;
+        if result.status == 403 {
+            Ok(vec!["contents:read".to_owned()])
+        } else {
+            Ok(vec!["contents:write".to_owned()])
+        }
     }
 }
 
@@ -248,6 +340,65 @@ impl Provider for GitHubProvider {
 
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
         Ok(Self::api_base(source)?.to_string())
+    }
+
+    fn fetch_token_scopes(&self, source: &Source, actor: &AuditActor) -> Result<TokenScopeInfo, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let url = with_segments(&api, &["user"])?;
+        let response = self.http.get(&url, &borrowed, actor, "GitHub token scopes")?;
+        if let Some(raw_scopes) = response.header("x-oauth-scopes") {
+            let scopes = normalize_scopes(raw_scopes.split(',').map(str::to_owned));
+            if !scopes.is_empty() {
+                return Ok(TokenScopeInfo {
+                    kind: Some("classic".to_owned()),
+                    scopes,
+                    ..TokenScopeInfo::default()
+                });
+            }
+        }
+        let scopes = self.probe_contents_write(&api, &borrowed, actor)?;
+        Ok(TokenScopeInfo {
+            kind: Some(Self::token_kind(&source.token).to_owned()),
+            scopes,
+            ..TokenScopeInfo::default()
+        })
+    }
+
+    fn validate_write_scopes(&self, source: &Source, needs_workflow_write: bool) -> Result<(), String> {
+        require_known_scopes("GitHub", source)?;
+        let info = &source.token_scopes;
+        if info.kind.as_deref() == Some("classic") {
+            let has_repo = info.contains("repo") || info.contains("public_repo");
+            let mut missing = Vec::new();
+            if !has_repo {
+                missing.push("repo (or public_repo)");
+            }
+            if needs_workflow_write && !info.contains("workflow") {
+                missing.push("workflow");
+            }
+            if !missing.is_empty() {
+                return Err(format!(
+                    "GitHub token for source {:?} is missing scope(s): {}. Current scopes: {}. Update the token and refresh token scopes.",
+                    source.label,
+                    missing.join(", "),
+                    format_scopes(&info.scopes)
+                ));
+            }
+            return Ok(());
+        }
+        if !info.contains("contents:write") {
+            return Err(format!(
+                "GitHub token for source {:?} lacks Contents: write permission (current: {}). Update the token permissions and refresh token scopes.",
+                source.label,
+                format_scopes(&info.scopes)
+            ));
+        }
+        Ok(())
     }
 
     fn list_issues(

@@ -123,6 +123,7 @@ fn data_store_roundtrips_and_views_hide_secrets() {
         created_at: 10,
         last_sync_at: Some(20),
         last_error: None,
+        token_scopes: crate::data::TokenScopeInfo::default(),
     };
     let repository = Repository {
         id: "source-1:101".to_owned(),
@@ -1118,6 +1119,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
         created_at: 1,
         last_sync_at: None,
         last_error: None,
+        token_scopes: crate::data::TokenScopeInfo::default(),
     };
     {
         let mut data = state.lock_data();
@@ -2836,6 +2838,27 @@ fn gitea_mock() -> MockServer {
 }
 
 fn source_for(provider: &str, base_url: &str) -> Source {
+    let token_scopes = match provider {
+        "github" => crate::data::TokenScopeInfo {
+            kind: Some("classic".to_owned()),
+            scopes: vec!["repo".to_owned(), "workflow".to_owned()],
+            checked_at: Some(1),
+            error: None,
+        },
+        "gitlab" => crate::data::TokenScopeInfo {
+            kind: Some("personal access token".to_owned()),
+            scopes: vec!["api".to_owned()],
+            checked_at: Some(1),
+            error: None,
+        },
+        "gitea" => crate::data::TokenScopeInfo {
+            kind: Some("access token".to_owned()),
+            scopes: vec!["write:repository".to_owned()],
+            checked_at: Some(1),
+            error: None,
+        },
+        _ => crate::data::TokenScopeInfo::default(),
+    };
     Source {
         id: format!("source-{provider}"),
         provider: provider.to_owned(),
@@ -2846,6 +2869,7 @@ fn source_for(provider: &str, base_url: &str) -> Source {
         created_at: 1,
         last_sync_at: None,
         last_error: None,
+        token_scopes,
     }
 }
 
@@ -3795,4 +3819,285 @@ fn catbus_review_action_runs_configured_connector_and_skips_without_one() {
     assert_eq!(approved.status, crate::data::WorkflowTargetStatus::Success);
     assert_eq!(approved.outputs["approved"], true);
     assert_eq!(approved.outputs["decision"], "approved");
+}
+
+#[test]
+fn provider_token_scopes_fetch_and_validate_for_all_providers() {
+    let registry = crate::providers::ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+
+    let github_mock = MockServer::start(|request| {
+        if request.path == "/api/v3/user" {
+            MockResponse::json(json!({"login": "alice"})).with_header("X-OAuth-Scopes", "workflow, repo")
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let github = registry.get("github").unwrap();
+    let mut github_source = source_for("github", &github_mock.base_url);
+    let github_info = github.fetch_token_scopes(&github_source, &actor).unwrap();
+    assert_eq!(github_info.kind.as_deref(), Some("classic"));
+    assert_eq!(github_info.scopes, vec!["repo", "workflow"]);
+    github_source.token_scopes = crate::data::TokenScopeInfo {
+        checked_at: Some(1),
+        ..github_info
+    };
+    assert!(github.validate_write_scopes(&github_source, true).is_ok());
+    github_source.token_scopes.scopes = vec!["workflow".to_owned()];
+    let github_error = github.validate_write_scopes(&github_source, true).unwrap_err();
+    assert!(github_error.contains("repo"), "{github_error}");
+
+    let gitlab_mock = MockServer::start(|request| {
+        if request.path == "/api/v4/personal_access_tokens/self" {
+            MockResponse::json(json!({"scopes": ["read_api"]}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab = registry.get("gitlab").unwrap();
+    let mut gitlab_source = source_for("gitlab", &gitlab_mock.base_url);
+    let gitlab_info = gitlab.fetch_token_scopes(&gitlab_source, &actor).unwrap();
+    assert_eq!(gitlab_info.kind.as_deref(), Some("personal access token"));
+    assert_eq!(gitlab_info.scopes, vec!["read_api"]);
+    gitlab_source.token_scopes = crate::data::TokenScopeInfo {
+        checked_at: Some(1),
+        ..gitlab_info
+    };
+    let gitlab_error = gitlab.validate_write_scopes(&gitlab_source, false).unwrap_err();
+    assert!(gitlab_error.contains("api"), "{gitlab_error}");
+
+    let gitlab_oauth_mock = MockServer::start(|request| {
+        if request.path == "/api/v4/oauth/token/info" {
+            MockResponse::json(json!({"scopes": ["api"]}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    gitlab_source.base_url = gitlab_oauth_mock.base_url.clone();
+    let gitlab_oauth = gitlab.fetch_token_scopes(&gitlab_source, &actor).unwrap();
+    assert_eq!(gitlab_oauth.kind.as_deref(), Some("oauth"));
+    assert_eq!(gitlab_oauth.scopes, vec!["api"]);
+    gitlab_source.token_scopes = crate::data::TokenScopeInfo {
+        checked_at: Some(1),
+        ..gitlab_oauth
+    };
+    assert!(gitlab.validate_write_scopes(&gitlab_source, false).is_ok());
+
+    let gitea_mock = MockServer::start(|request| {
+        if request.path == "/api/v1/token" {
+            MockResponse::json(json!({"scopes": ["read:repository"]}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea = registry.get("gitea").unwrap();
+    let mut gitea_source = source_for("gitea", &gitea_mock.base_url);
+    let gitea_info = gitea.fetch_token_scopes(&gitea_source, &actor).unwrap();
+    assert_eq!(gitea_info.kind.as_deref(), Some("access token"));
+    assert_eq!(gitea_info.scopes, vec!["read:repository"]);
+    gitea_source.token_scopes = crate::data::TokenScopeInfo {
+        checked_at: Some(1),
+        ..gitea_info
+    };
+    let gitea_error = gitea.validate_write_scopes(&gitea_source, false).unwrap_err();
+    assert!(gitea_error.contains("write:repository"), "{gitea_error}");
+    gitea_source.token_scopes.scopes = vec!["write:repository".to_owned()];
+    assert!(gitea.validate_write_scopes(&gitea_source, false).is_ok());
+}
+
+#[test]
+fn github_fine_grained_token_scopes_use_safe_ref_probe() {
+    let registry = crate::providers::ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let provider = registry.get("github").unwrap();
+
+    let read_only = MockServer::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/api/v3/user") => MockResponse::json(json!({"login": "alice"})),
+        ("GET", path) if path.starts_with("/api/v3/user/repos") => {
+            MockResponse::json(json!([{"full_name": "acme/widget", "default_branch": "main"}]))
+        }
+        ("GET", "/api/v3/repos/acme/widget/git/ref/heads/main") => {
+            MockResponse::json(json!({"ref": "refs/heads/main", "object": {"sha": "abc123"}}))
+        }
+        ("POST", "/api/v3/repos/acme/widget/git/refs") => MockResponse {
+            status: 403,
+            headers: Vec::new(),
+            body: json!({"message": "Resource not accessible by personal access token"}).to_string(),
+        },
+        _ => MockResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: "{}".to_owned(),
+        },
+    });
+    let mut source = source_for("github", &read_only.base_url);
+    source.token = format!("github_pat_{}", random_hex(4).unwrap());
+    let info = provider.fetch_token_scopes(&source, &actor).unwrap();
+    assert_eq!(info.kind.as_deref(), Some("fine-grained"));
+    assert_eq!(info.scopes, vec!["contents:read"]);
+    let post = read_only
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "POST")
+        .expect("probe POST");
+    let payload: Value = serde_json::from_str(&post.body).unwrap();
+    assert_eq!(payload["ref"], "refs/heads/main");
+    assert_eq!(payload["sha"], "abc123");
+    source.token_scopes = crate::data::TokenScopeInfo {
+        checked_at: Some(1),
+        ..info
+    };
+    let error = provider.validate_write_scopes(&source, true).unwrap_err();
+    assert!(error.contains("Contents: write"), "{error}");
+
+    let writable = MockServer::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/api/v3/user") => MockResponse::json(json!({"login": "alice"})),
+        ("GET", path) if path.starts_with("/api/v3/user/repos") => {
+            MockResponse::json(json!([{"full_name": "acme/widget", "default_branch": "main"}]))
+        }
+        ("GET", "/api/v3/repos/acme/widget/git/ref/heads/main") => {
+            MockResponse::json(json!({"ref": "refs/heads/main", "object": {"sha": "abc123"}}))
+        }
+        ("POST", "/api/v3/repos/acme/widget/git/refs") => MockResponse {
+            status: 422,
+            headers: Vec::new(),
+            body: json!({"message": "Reference already exists"}).to_string(),
+        },
+        _ => MockResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: "{}".to_owned(),
+        },
+    });
+    source.base_url = writable.base_url.clone();
+    let writable_info = provider.fetch_token_scopes(&source, &actor).unwrap();
+    assert_eq!(writable_info.scopes, vec!["contents:write"]);
+    source.token_scopes = crate::data::TokenScopeInfo {
+        checked_at: Some(1),
+        ..writable_info
+    };
+    assert!(provider.validate_write_scopes(&source, true).is_ok());
+}
+
+#[test]
+fn http_api_refreshes_token_scopes_and_workflow_preflight_refuses() {
+    let (_dir, state) = test_support::test_app("scope-preflight");
+    let mock = MockServer::start(|request| {
+        if request.path == "/api/v3/user" {
+            MockResponse::json(json!({"login": "alice"})).with_header("X-OAuth-Scopes", "read:org")
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let mut source = source_for("github", &mock.base_url);
+    source.token_scopes = crate::data::TokenScopeInfo::default();
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+            has_issues: None,
+            has_pull_requests: None,
+        });
+        data.save().unwrap();
+    }
+    let mut users = UserStore::load(&state.users_path).unwrap();
+    users.add("alice", "password123").unwrap();
+    users.save().unwrap();
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let response = client
+        .post("/api/auth/login")
+        .header(ContentType::JSON)
+        .body(json!({"username": "alice", "password": "password123"}).to_string())
+        .dispatch();
+    assert_eq!(response.status(), Status::Ok);
+    let set_cookie = response.headers().get_one("set-cookie").unwrap();
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+
+    let run_body = json!({
+        "workflow_id": "open-pr",
+        "repository_ids": ["repo-widget"],
+        "inputs": {
+            "title": "Update",
+            "description": "Test",
+            "diff": "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\n"
+        }
+    });
+    let (status, error) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/workflows/runs",
+        Some(run_body.clone()),
+    );
+    assert_eq!(status, Status::BadRequest);
+    assert!(error.to_string().contains("refresh token scopes"), "{error}");
+
+    let (status, refreshed) = request_json(
+        &client,
+        &cookie,
+        Method::Post,
+        "/api/sources/source-github/token-scopes/refresh",
+        Some(json!({})),
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(refreshed["token_scopes"]["kind"], "classic");
+    assert_eq!(refreshed["token_scopes"]["scopes"], json!(["read:org"]));
+    assert!(refreshed["token_scopes"]["checked_at"].is_number());
+    let persisted = state
+        .lock_data()
+        .user("alice")
+        .unwrap()
+        .sources
+        .iter()
+        .find(|item| item.id == "source-github")
+        .unwrap()
+        .token_scopes
+        .clone();
+    assert_eq!(persisted.scopes, vec!["read:org"]);
+    assert!(persisted.checked_at.is_some());
+    assert!(persisted.error.is_none());
+
+    let (status, refused) = request_json(&client, &cookie, Method::Post, "/api/workflows/runs", Some(run_body));
+    assert_eq!(status, Status::BadRequest);
+    let refused_text = refused.to_string();
+    assert!(refused_text.contains("missing scope"), "{refused_text}");
+    assert!(state.lock_data().user("alice").unwrap().workflow_runs.is_empty());
 }

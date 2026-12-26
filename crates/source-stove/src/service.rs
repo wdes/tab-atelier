@@ -11,9 +11,9 @@ use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, ImapAccount, ImapAccountView, ImapFolder, ProjectView,
     PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewResponse, RepoCounts,
-    Repository, RepositoryView, Source, SourceView, UserData, UserSettings, UserSettingsView, WorkflowApproval,
-    WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
-    WorkflowTargetStatus,
+    Repository, RepositoryView, Source, SourceView, TokenScopeInfo, UserData, UserSettings, UserSettingsView,
+    WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus,
+    WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -69,6 +69,7 @@ pub(crate) fn project_view(user: &UserData, project: &crate::data::Project) -> P
 ///
 /// Returns a provider error after recording it on the source. Storage errors
 /// are also returned.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, actor: &AuditActor) -> Result<(), String> {
     let source = {
         let data = state.lock_data();
@@ -82,6 +83,10 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
         .get(&source.provider)
         .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
     let remote_result = provider.list_repositories(&source, actor);
+    let scope_result = remote_result
+        .as_ref()
+        .ok()
+        .map(|_| provider.fetch_token_scopes(&source, actor));
     let now = now_unix();
 
     let mut data = state.lock_data();
@@ -139,6 +144,20 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
             if let Some(stored_source) = user.sources.iter_mut().find(|stored| stored.id == source_id) {
                 stored_source.last_sync_at = Some(now);
                 stored_source.last_error = None;
+                if let Some(scope_result) = scope_result {
+                    stored_source.token_scopes = match scope_result {
+                        Ok(mut info) => {
+                            info.checked_at = Some(now);
+                            info.error = None;
+                            info
+                        }
+                        Err(error) => TokenScopeInfo {
+                            checked_at: Some(now),
+                            error: Some(error.to_string()),
+                            ..TokenScopeInfo::default()
+                        },
+                    };
+                }
             }
             data.save()
         }
@@ -147,12 +166,74 @@ pub(crate) fn sync_source(state: &AppState, username: &str, source_id: &str, act
             if let Some(stored_source) = user.sources.iter_mut().find(|stored| stored.id == source_id) {
                 stored_source.last_error = Some(message.clone());
                 stored_source.last_sync_at = Some(now);
+                stored_source.token_scopes.error = Some(format!("source sync failed: {message}"));
             }
             data.save()?;
             Err(message)
         }
     };
     result
+}
+
+/// Fetch and persist token scopes for one source without syncing repositories.
+///
+/// # Errors
+///
+/// Returns `source not found`, a provider error, or a storage error.
+pub(crate) fn refresh_source_scopes(
+    state: &AppState,
+    username: &str,
+    source_id: &str,
+    actor: &AuditActor,
+) -> Result<SourceView, String> {
+    let source = {
+        let data = state.lock_data();
+        data.user(username)
+            .and_then(|user| user.sources.iter().find(|source| source.id == source_id))
+            .cloned()
+            .ok_or_else(|| "source not found".to_owned())?
+    };
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
+    let fetched = provider.fetch_token_scopes(&source, actor);
+    let now = now_unix();
+    let mut data = state.lock_data();
+    let user = data.user_mut(username);
+    let stored_source = user
+        .sources
+        .iter_mut()
+        .find(|stored| stored.id == source_id)
+        .ok_or_else(|| "source not found".to_owned())?;
+    let error = match fetched {
+        Ok(mut info) => {
+            info.checked_at = Some(now);
+            info.error = None;
+            stored_source.token_scopes = info;
+            None
+        }
+        Err(error) => {
+            let message = error.to_string();
+            stored_source.token_scopes = TokenScopeInfo {
+                checked_at: Some(now),
+                error: Some(message.clone()),
+                ..TokenScopeInfo::default()
+            };
+            Some(message)
+        }
+    };
+    data.save()?;
+    if let Some(message) = error {
+        return Err(message);
+    }
+    let user = data.user(username).ok_or_else(|| "user not found".to_owned())?;
+    let stored_source = user
+        .sources
+        .iter()
+        .find(|source| source.id == source_id)
+        .ok_or_else(|| "source not found".to_owned())?;
+    Ok(source_view(state, user, stored_source))
 }
 
 /// Refresh issue/PR counts for one repository. Provider failures are stored on
@@ -970,6 +1051,14 @@ fn validate_workflow_inputs(
     Ok(())
 }
 
+fn needs_workflow_file_scope(workflow_id: &str, inputs: &std::collections::BTreeMap<String, String>) -> bool {
+    workflow_id == "update-gh-actions-pr"
+        || (workflow_id == "open-pr"
+            && inputs
+                .get("diff")
+                .is_some_and(|diff| diff.contains(".github/workflows/")))
+}
+
 /// Create and start a workflow run for one or more repositories.
 ///
 /// # Errors
@@ -1018,6 +1107,8 @@ pub fn start_workflow_run(
         }
         let mut jobs = Vec::new();
         let ai_connector = user.settings.ai_connector.clone();
+        let needs_workflow_files = needs_workflow_file_scope(workflow.descriptor.id, inputs);
+        let mut checked_sources = std::collections::BTreeSet::new();
         for id in &selected {
             let repository = user
                 .repositories
@@ -1029,6 +1120,13 @@ pub fn start_workflow_run(
                 .iter()
                 .find(|source| source.id == repository.source_id)
                 .ok_or_else(|| "repository source not found".to_owned())?;
+            if workflow.descriptor.writes_repository && checked_sources.insert(source.id.clone()) {
+                let provider = state
+                    .providers
+                    .get(&source.provider)
+                    .ok_or_else(|| format!("unknown provider `{}`", source.provider))?;
+                provider.validate_write_scopes(source, needs_workflow_files)?;
+            }
             let api_base_url = state
                 .providers
                 .get(&source.provider)
@@ -1363,6 +1461,22 @@ pub(crate) fn decide_workflow_approval(
         };
         if decision == WorkflowApprovalDecision::Approve && !user.workflow_resumes.contains_key(approval_id) {
             return Err((500, "paused workflow job is missing".to_owned()));
+        }
+        if decision == WorkflowApprovalDecision::Approve
+            && let Some(job) = user.workflow_resumes.get(approval_id)
+            && crate::workflows::find(&job.workflow_id).is_some_and(|workflow| workflow.descriptor.writes_repository)
+        {
+            let Some(source) = user.sources.iter().find(|source| source.id == job.repository.source.id) else {
+                return Err((409, "repository source not found".to_owned()));
+            };
+            let provider = state
+                .providers
+                .get(&source.provider)
+                .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+            let needs_workflow_files = needs_workflow_file_scope(&job.workflow_id, &job.inputs);
+            provider
+                .validate_write_scopes(source, needs_workflow_files)
+                .map_err(|message| (409, message))?;
         }
         let now = now_unix();
         {

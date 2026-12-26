@@ -82,6 +82,9 @@ pub struct WorkflowDescriptor {
     pub kind: &'static str,
     pub script_name: Option<&'static str>,
     pub providers: &'static [&'static str],
+    /// Whether this workflow writes a branch/commit/PR to the remote provider
+    /// and therefore needs token write scopes checked before running.
+    pub writes_repository: bool,
     pub inputs: &'static [WorkflowInputDescriptor],
     pub outputs: &'static [WorkflowOutputDescriptor],
     pub steps: &'static [WorkflowStepDefinition],
@@ -380,6 +383,7 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
             kind: "workflow",
             script_name: None,
             providers: &["github"],
+            writes_repository: true,
             inputs: &[
                 WorkflowInputDescriptor {
                     name: "title",
@@ -465,6 +469,7 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
             kind: "script",
             script_name: Some("update-github-actions.php"),
             providers: &["github"],
+            writes_repository: false,
             inputs: NO_INPUTS,
             outputs: UPDATE_OUTPUTS,
             steps: NO_STEPS,
@@ -487,6 +492,7 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
             kind: "script",
             script_name: Some("open-pr.php"),
             providers: &["github", "gitlab", "gitea"],
+            writes_repository: true,
             inputs: &[
                 WorkflowInputDescriptor {
                     name: "diff",
@@ -573,6 +579,7 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
             kind: "script",
             script_name: Some("validate-yaml.php"),
             providers: &["github", "gitlab", "gitea"],
+            writes_repository: false,
             inputs: &[
                 WorkflowInputDescriptor {
                     name: "file_path",
@@ -637,6 +644,7 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
             kind: "approval",
             script_name: None,
             providers: PROVIDERS_ALL,
+            writes_repository: false,
             inputs: APPROVAL_INPUTS,
             outputs: APPROVAL_OUTPUTS,
             steps: NO_STEPS,
@@ -653,6 +661,7 @@ static SYSTEM_WORKFLOWS: &[SystemWorkflow] = &[
             kind: "ai",
             script_name: None,
             providers: PROVIDERS_ALL,
+            writes_repository: false,
             inputs: CATBUS_REVIEW_INPUTS,
             outputs: CATBUS_REVIEW_OUTPUTS,
             steps: NO_STEPS,

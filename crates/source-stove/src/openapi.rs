@@ -169,6 +169,13 @@ pub fn routes() -> Vec<Route> {
         Route::post("/api/sources/{id}/sync", "Sources", "Sync source")
             .operation_id("sources.sync")
             .ok::<SourceView>("Synced source"),
+        Route::post(
+            "/api/sources/{id}/token-scopes/refresh",
+            "Sources",
+            "Refresh token scopes",
+        )
+        .operation_id("sources.refreshScopes")
+        .ok::<SourceView>("Updated source"),
         Route::get("/api/imap", "IMAP", "List IMAP accounts")
             .operation_id("imap.list")
             .ok::<Vec<ImapAccountView>>("IMAP accounts"),

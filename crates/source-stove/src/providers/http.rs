@@ -19,6 +19,7 @@ use crate::util::now_unix;
 const MAX_ERROR_DETAIL_CHARS: usize = 500;
 
 pub struct HttpResponse {
+    pub status: u16,
     pub headers: ureq::http::HeaderMap,
     pub body: String,
 }
@@ -174,10 +175,11 @@ impl OutboundHttp {
         actor: &AuditActor,
         context: &str,
     ) -> Result<HttpResponse, ProviderError> {
-        self.request(url, headers, actor, context, &[])?.map_or_else(
-            || Err(ProviderError(format!("{context}: unexpected empty response"))),
-            Ok,
-        )
+        self.request("GET", url, headers, None, actor, context, &[], &[])?
+            .map_or_else(
+                || Err(ProviderError(format!("{context}: unexpected empty response"))),
+                Ok,
+            )
     }
 
     /// Perform a GET request and treat listed statuses as absent responses.
@@ -193,7 +195,35 @@ impl OutboundHttp {
         context: &str,
         optional_statuses: &[u16],
     ) -> Result<Option<HttpResponse>, ProviderError> {
-        self.request(url, headers, actor, context, optional_statuses)
+        self.request("GET", url, headers, None, actor, context, optional_statuses, &[])
+    }
+
+    /// Perform a JSON POST request and return listed error statuses instead of
+    /// treating them as transport failures.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider error for transport or unexpected error responses.
+    pub fn post_json_accepted(
+        &self,
+        url: &Url,
+        headers: &[(&str, &str)],
+        payload: &Value,
+        actor: &AuditActor,
+        context: &str,
+        accepted_statuses: &[u16],
+    ) -> Result<HttpResponse, ProviderError> {
+        self.request(
+            "POST",
+            url,
+            headers,
+            Some(payload),
+            actor,
+            context,
+            &[],
+            accepted_statuses,
+        )?
+        .ok_or_else(|| ProviderError(format!("{context}: unexpected empty response")))
     }
 
     fn record(&self, actor: &AuditActor, route: String, status: Option<u16>, outcome: &str, error: Option<String>) {
@@ -209,20 +239,38 @@ impl OutboundHttp {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn request(
         &self,
+        method: &str,
         url: &Url,
         headers: &[(&str, &str)],
+        payload: Option<&Value>,
         actor: &AuditActor,
         context: &str,
         optional_statuses: &[u16],
+        accepted_statuses: &[u16],
     ) -> Result<Option<HttpResponse>, ProviderError> {
-        let route = format!("GET {}", url.path());
-        let mut builder = ureq::http::Request::builder().method("GET").uri(url.as_str());
+        let route = format!("{method} {}", url.path());
+        let mut builder = ureq::http::Request::builder().method(method).uri(url.as_str());
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
-        let request = match builder.body(()) {
+        let body_bytes = match payload {
+            Some(value) => match serde_json::to_vec(value) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let message = format!("{context}: encode request: {error}");
+                    self.record(actor, route, None, "error", Some(message.clone()));
+                    return Err(ProviderError(message));
+                }
+            },
+            None => Vec::new(),
+        };
+        if payload.is_some() {
+            builder = builder.header("Content-Type", "application/json");
+        }
+        let request = match builder.body(body_bytes) {
             Ok(request) => request,
             Err(error) => {
                 let message = format!("{context}: build request: {error}");
@@ -257,6 +305,10 @@ impl OutboundHttp {
             self.record(actor, route, Some(status), "ok", None);
             return Ok(None);
         }
+        if status >= 400 && accepted_statuses.contains(&status) {
+            self.record(actor, route, Some(status), "ok", None);
+            return Ok(Some(HttpResponse { status, headers, body }));
+        }
         if status >= 400 {
             let message = provider_error_detail(self.provider, &body).map_or_else(
                 || format!("{context}: upstream returned HTTP {status}"),
@@ -266,7 +318,7 @@ impl OutboundHttp {
             return Err(ProviderError(message));
         }
         self.record(actor, route, Some(status), "ok", None);
-        Ok(Some(HttpResponse { headers, body }))
+        Ok(Some(HttpResponse { status, headers, body }))
     }
 }
 

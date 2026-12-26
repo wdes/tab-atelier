@@ -21,6 +21,37 @@ const fn default_true() -> bool {
     true
 }
 
+/// Token scopes/capabilities last fetched from the provider.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct TokenScopeInfo {
+    /// Provider-reported token type, such as `classic`, `fine-grained`,
+    /// `personal access token` or `access token`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Provider-reported scopes, or probed capability labels for providers
+    /// that do not expose fine-grained token permissions.
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub checked_at: Option<u64>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl TokenScopeInfo {
+    /// Whether the fetched scope list contains a scope or probed capability.
+    #[must_use]
+    pub fn contains(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|item| item.eq_ignore_ascii_case(scope))
+    }
+
+    /// Whether scopes were fetched successfully and can be used for preflight.
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        self.checked_at.is_some() && self.error.is_none()
+    }
+}
+
 /// Stored credential for one provider host/account.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Source {
@@ -38,6 +69,8 @@ pub struct Source {
     pub last_sync_at: Option<u64>,
     #[serde(default)]
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub token_scopes: TokenScopeInfo,
 }
 
 /// Counts shown on an enabled repository card.
@@ -560,6 +593,7 @@ pub struct SourceView {
     pub created_at: u64,
     pub last_sync_at: Option<u64>,
     pub last_error: Option<String>,
+    pub token_scopes: TokenScopeInfo,
     pub repository_count: usize,
 }
 
@@ -578,6 +612,7 @@ impl SourceView {
             created_at: source.created_at,
             last_sync_at: source.last_sync_at,
             last_error: source.last_error.clone(),
+            token_scopes: source.token_scopes.clone(),
             repository_count,
         }
     }

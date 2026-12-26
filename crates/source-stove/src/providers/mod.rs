@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::audit::{AuditActor, AuditLog};
-use crate::data::{Repository, Source};
+use crate::data::{Repository, Source, TokenScopeInfo};
 
 use self::gitea::GiteaProvider;
 use self::github::GitHubProvider;
@@ -279,6 +279,21 @@ pub trait Provider: Send + Sync {
     /// Returns an error when the source's base URL is invalid.
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError>;
 
+    /// Fetch the token's scopes or probed capability labels from the provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error when scopes cannot be fetched.
+    fn fetch_token_scopes(&self, source: &Source, actor: &AuditActor) -> Result<TokenScopeInfo, ProviderError>;
+
+    /// Refuse a repository-writing workflow when the saved token scopes are
+    /// missing or insufficient. Implementations never make network requests.
+    ///
+    /// # Errors
+    ///
+    /// Returns an actionable refusal message for the user.
+    fn validate_write_scopes(&self, source: &Source, needs_workflow_write: bool) -> Result<(), String>;
+
     /// List open issues, labels, assignees and creation dates.
     ///
     /// # Errors
@@ -492,6 +507,59 @@ pub(crate) fn parse_u64_field(value: &Value, field: &str) -> Option<u64> {
 
 pub(crate) fn string_field(value: &Value, field: &str) -> Option<String> {
     value.get(field).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Sort and deduplicate a provider scope list while preserving scope spelling.
+pub(crate) fn normalize_scopes(scopes: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut normalized = scopes
+        .into_iter()
+        .map(|scope| scope.trim().to_owned())
+        .filter(|scope| !scope.is_empty())
+        .collect::<Vec<_>>();
+    normalized.sort();
+    normalized.dedup();
+    normalized
+}
+
+/// Parse a provider response's `scopes` string array.
+pub(crate) fn parse_scopes_field(value: &Value, context: &str) -> Result<Vec<String>, ProviderError> {
+    let items = value
+        .get("scopes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProviderError(format!("{context}: response is missing scopes array")))?;
+    Ok(normalize_scopes(
+        items.iter().filter_map(Value::as_str).map(str::to_owned),
+    ))
+}
+
+/// Render scopes for user-facing refusal messages.
+pub(crate) fn format_scopes(scopes: &[String]) -> String {
+    if scopes.is_empty() {
+        "none".to_owned()
+    } else {
+        scopes.join(", ")
+    }
+}
+
+pub(crate) fn require_known_scopes(provider: &str, source: &Source) -> Result<(), String> {
+    let info = &source.token_scopes;
+    if !info.is_known() {
+        return info.error.as_deref().map_or_else(
+            || {
+                Err(format!(
+                    "{provider} token scopes for source {:?} have not been checked; refresh token scopes first.",
+                    source.label
+                ))
+            },
+            |error| {
+                Err(format!(
+                    "{provider} token scopes for source {:?} are unavailable: {error}. Fix the token and refresh token scopes.",
+                    source.label
+                ))
+            },
+        );
+    }
+    Ok(())
 }
 
 pub(crate) fn sort_issues(issues: &mut [IssueItem]) {

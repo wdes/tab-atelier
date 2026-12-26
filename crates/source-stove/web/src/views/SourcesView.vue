@@ -14,6 +14,7 @@ const error = ref('')
 const formError = ref('')
 const notice = ref('')
 const busyId = ref('')
+const scopesBusyId = ref('')
 const form = reactive({
   provider: '',
   label: '',
@@ -107,6 +108,29 @@ async function sync(source: SourceView): Promise<void> {
     error.value = failure
   } else {
     notice.value = message
+  }
+}
+
+async function refreshScopes(source: SourceView): Promise<void> {
+  scopesBusyId.value = source.id
+  error.value = ''
+  notice.value = ''
+  try {
+    const updated = await api.refreshSourceScopes(source.id)
+    const index = sources.value.findIndex((item) => item.id === source.id)
+    if (index >= 0) {
+      sources.value[index] = updated
+    }
+    notice.value = `Refreshed token scopes for "${updated.label}".`
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+    try {
+      sources.value = await api.sources()
+    } catch {
+      // Keep the current list when the reload also fails.
+    }
+  } finally {
+    scopesBusyId.value = ''
   }
 }
 
@@ -236,6 +260,40 @@ onMounted(load)
               Last sync: {{ formatDateTime(source.last_sync_at) }} | API key enrolled:
               {{ source.token_set ? 'yes' : 'no' }}
             </div>
+            <div class="d-flex flex-wrap align-items-center gap-1 mb-2">
+              <span class="small text-muted me-1">Token scopes:</span>
+              <template v-if="source.token_scopes.checked_at">
+                <span v-if="source.token_scopes.kind" class="badge text-bg-secondary">
+                  {{ source.token_scopes.kind }}
+                </span>
+                <span
+                  v-for="scope in source.token_scopes.scopes"
+                  :key="scope"
+                  class="badge text-bg-info"
+                >
+                  {{ scope }}
+                </span>
+                <span
+                  v-if="source.token_scopes.scopes.length === 0 && !source.token_scopes.error"
+                  class="badge text-bg-warning"
+                >
+                  no scopes reported
+                </span>
+              </template>
+              <span v-else class="badge text-bg-secondary">not checked</span>
+            </div>
+            <div
+              v-if="source.token_scopes.checked_at"
+              class="small text-muted mb-2"
+            >
+              Scopes checked: {{ formatDateTime(source.token_scopes.checked_at) }}
+            </div>
+            <div
+              v-if="source.token_scopes.error"
+              class="alert alert-warning py-2 mb-2 small"
+            >
+              {{ source.token_scopes.error }}
+            </div>
             <div v-if="source.last_error" class="alert alert-warning py-2 mb-0 small">
               {{ source.last_error }}
             </div>
@@ -251,8 +309,17 @@ onMounted(load)
               }}
             </button>
             <button
+              class="btn btn-sm btn-outline-secondary"
+              :disabled="scopesBusyId === source.id"
+              @click="refreshScopes(source)"
+            >
+              <MdIcon name="refresh" :size="14" class="me-1" />{{
+                scopesBusyId === source.id ? 'Refreshing...' : 'Refresh scopes'
+              }}
+            </button>
+            <button
               class="btn btn-sm btn-outline-danger"
-              :disabled="busyId === source.id"
+              :disabled="busyId === source.id || scopesBusyId === source.id"
               @click="removeSource(source)"
             >
               <MdIcon name="close" :size="14" class="me-1" />Remove

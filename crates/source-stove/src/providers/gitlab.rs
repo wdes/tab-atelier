@@ -10,11 +10,12 @@ use url::Url;
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
     EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, count_patch_lines, id_string,
-    json_array, optional_str, parse_labels, parse_people, parse_person, parse_u64_field, required_str, string_field,
+    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, count_patch_lines, format_scopes,
+    id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field, parse_u64_field,
+    require_known_scopes, required_str, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
-use crate::data::{Repository, Source};
+use crate::data::{Repository, Source, TokenScopeInfo};
 
 pub struct GitLabProvider {
     http: OutboundHttp,
@@ -188,6 +189,56 @@ impl Provider for GitLabProvider {
 
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
         Ok(Self::api_base(source)?.to_string())
+    }
+
+    fn fetch_token_scopes(&self, source: &Source, actor: &AuditActor) -> Result<TokenScopeInfo, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let self_url = with_segments(&api, &["personal_access_tokens", "self"])?;
+        if let Some(response) =
+            self.http
+                .get_optional(&self_url, &borrowed, actor, "GitLab token scopes", &[403, 404])?
+        {
+            let value: Value = response.json("GitLab token scopes")?;
+            return Ok(TokenScopeInfo {
+                kind: Some("personal access token".to_owned()),
+                scopes: parse_scopes_field(&value, "GitLab token scopes")?,
+                ..TokenScopeInfo::default()
+            });
+        }
+        let info_url = with_segments(&api, &["oauth", "token", "info"])?;
+        let Some(response) =
+            self.http
+                .get_optional(&info_url, &borrowed, actor, "GitLab OAuth token scopes", &[403, 404])?
+        else {
+            return Err(ProviderError(
+                "GitLab token scope endpoints returned 403/404; the host may be too old or the token type is unsupported"
+                    .to_owned(),
+            ));
+        };
+        let value: Value = response.json("GitLab OAuth token scopes")?;
+        Ok(TokenScopeInfo {
+            kind: Some("oauth".to_owned()),
+            scopes: parse_scopes_field(&value, "GitLab OAuth token scopes")?,
+            ..TokenScopeInfo::default()
+        })
+    }
+
+    fn validate_write_scopes(&self, source: &Source, _needs_workflow_write: bool) -> Result<(), String> {
+        require_known_scopes("GitLab", source)?;
+        let info = &source.token_scopes;
+        if !info.contains("api") {
+            return Err(format!(
+                "GitLab token for source {:?} is missing the `api` scope. Current scopes: {}. Update the token and refresh token scopes.",
+                source.label,
+                format_scopes(&info.scopes)
+            ));
+        }
+        Ok(())
     }
 
     fn list_issues(
