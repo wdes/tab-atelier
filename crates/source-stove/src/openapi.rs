@@ -2,11 +2,12 @@
 
 //! Framework-neutral `OpenAPI` 3.1 document for the source-stove API.
 //!
-//! The document is the input of `scripts/web-api-generate.sh`, which runs
+//! The document is the input of the web API generator, which runs
 //! `openapi-typescript` and the typed facade generator.
 
 use std::collections::BTreeMap;
 
+use serde_json::json;
 use tab_atelier_api::openapi::{Route, SpecInfo, json};
 
 use crate::audit::AuditEntry;
@@ -47,6 +48,14 @@ pub fn info() -> SpecInfo {
             ("Icons", "Material Design icon paths."),
         ],
         security: Vec::new(),
+        security_schemes: json!({
+            "sessionCookie": {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "source_stove_session",
+                "description": "Signed session cookie issued by /api/auth/login.",
+            }
+        }),
     }
 }
 

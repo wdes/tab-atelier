@@ -54,7 +54,7 @@ scripts/cargo.sh build -p source-stove
 # front end assets (generated, never committed; needed for a local run)
 scripts/source-stove-web-build.sh
 
-# regenerate OpenAPI types and the typed typed API facade
+# regenerate OpenAPI types and the typed API facade
 cd crates/source-stove/web
 bun run openapi:generate
 ```
@@ -62,8 +62,8 @@ bun run openapi:generate
 The UI uses the generated OpenAPI client: `source-stove openapi` emits
 `web/openapi.json`, `openapi-typescript` produces `src/api/types.gen.ts`, and
 `scripts/gen-api-facade.mjs` generates `src/api/api.gen.ts` with
-namespace/method helpers. `BaseApiClient`/`ApiClient` provide the typed
-fetch layer. The build runs `scripts/check-no-any-unknown.mjs` and forbids
+namespace/method helpers. `BaseApiClient`/`ApiClient` provide the typed fetch
+layer. The build runs `scripts/check-no-any-unknown.mjs` and forbids
 `any` and `unknown` TypeScript types in the source tree.
 
 `bun run bench:diff <pr.diff>...` benchmarks the `@git-diff-view/vue` file

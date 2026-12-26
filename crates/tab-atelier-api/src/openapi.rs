@@ -244,6 +244,8 @@ pub struct SpecInfo {
     pub tags: Vec<(&'static str, &'static str)>,
     /// Schemes every operation requires unless it overrides them.
     pub security: Vec<&'static str>,
+    /// Definitions emitted under `components.securitySchemes`.
+    pub security_schemes: Value,
 }
 
 /// How a schema is produced when the document is assembled.
@@ -353,8 +355,8 @@ impl Route {
         self
     }
 
-    /// Require the bearer token only: the route is not reachable with a share
-    /// token, so the document says so instead of inheriting the global pair.
+    /// Require the bearer scheme on this operation rather than inheriting the
+    /// document-level security requirement.
     #[must_use]
     pub fn bearer_only(mut self) -> Self {
         self.security = Some(vec!["bearerAuth"]);
@@ -655,18 +657,7 @@ fn document_value(info: &SpecInfo, routes: &[Route]) -> Value {
         },
         "paths": Value::Object(paths),
         "components": {
-            "securitySchemes": {
-                "bearerAuth": {
-                    "type": "http",
-                    "scheme": "bearer",
-                    "description": "The daemon's bearer token, from its state directory.",
-                },
-                "shareToken": {
-                    "type": "http",
-                    "scheme": "bearer",
-                    "description": "A per-tab share token (query `token` or bearer) reaching only that tab at its read/write level. Outbox/inbox files additionally accept one path-bound HMAC `sig` per file link, valid only for that exact file GET.",
-                },
-            },
+            "securitySchemes": info.security_schemes.clone(),
             "responses": {
                 "Unauthorized": { "description": "Missing or invalid credential." },
                 "Forbidden": { "description": "The credential is valid but not allowed here." },
@@ -786,22 +777,10 @@ fn path_params(path: &str) -> Vec<&str> {
 
 fn standard_param(name: &str) -> Value {
     let (schema, description) = match name {
-        "idx" => (
-            json!({ "type": "integer", "minimum": 0 }),
-            "Zero-based index of the tab in `GET /tabs`. Indices shift as tabs open and close; prefer the UUID path when you can remember one.",
-        ),
-        "id" => (
-            json!({ "type": "string", "format": "uuid" }),
-            "Stable per-tab UUID; it survives renames and other tabs opening or closing.",
-        ),
-        "key" => (
-            json!({ "type": "string" }),
-            "Tab selector: either a numeric index or a UUID.",
-        ),
-        "name" => (
-            json!({ "type": "string" }),
-            "A file name inside the tab's directory; path separators are refused.",
-        ),
+        "idx" => (json!({ "type": "integer", "minimum": 0 }), "Numeric path index."),
+        "id" => (json!({ "type": "string" }), "Resource identifier."),
+        "key" => (json!({ "type": "string" }), "Resource key."),
+        "name" => (json!({ "type": "string" }), "Resource name."),
         _ => (json!({ "type": "string" }), ""),
     };
     json!({
