@@ -14,7 +14,7 @@ mod markdown;
 mod page;
 mod pdf;
 
-pub use diff::{diff_to_comment_html, diff_to_html};
+pub use diff::{diff_to_comment_html, diff_to_comment_html_with_language, diff_to_html};
 pub use markdown::{
     DocumentKind, document_kind, markdown_to_html, markdown_to_sanitized_html, rewrite_html_urls,
     rewrite_markdown_for_pdf,

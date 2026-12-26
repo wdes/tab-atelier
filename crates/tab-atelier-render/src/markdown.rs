@@ -127,16 +127,45 @@ fn transform_markdown_ast<'a>(root: &'a AstNode<'a>) {
 }
 
 fn comment_diff_html(info: &str, literal: &str) -> Option<String> {
-    let language = info.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+    let mut tokens = info.split_whitespace();
+    let first = tokens.next().unwrap_or_default();
+    let (kind_token, inline_hint) = first.split_once(':').unwrap_or((first, ""));
+    let language = kind_token.to_ascii_lowercase();
     if !matches!(language.as_str(), "diff" | "patch" | "suggestion") {
         return None;
     }
+    let inline_hint = inline_hint.trim();
+    let hint = tokens
+        .find(|token| !token.is_empty())
+        .or_else(|| {
+            (!inline_hint.is_empty() && inline_hint.chars().all(|character| character.is_ascii_alphabetic()))
+                .then_some(inline_hint)
+        })
+        .map(str::to_ascii_lowercase);
     let normalized = normalize_comment_diff(&language, literal)?;
-    let rendered = crate::diff::diff_to_comment_html(&normalized);
+    let language_hint = hint.as_deref().or_else(|| guess_diff_language(&normalized));
+    let rendered = crate::diff::diff_to_comment_html_with_language(&normalized, language_hint);
     if rendered.trim().is_empty() {
         return None;
     }
     Some(format!("<div class=\"comment-diff\">{rendered}</div>"))
+}
+
+fn guess_diff_language(diff: &str) -> Option<&'static str> {
+    let lower = diff.to_ascii_lowercase();
+    if lower.contains("<?php") || (lower.contains('$') && (lower.contains("->") || lower.contains("function "))) {
+        Some("php")
+    } else if lower.contains("fn ") && lower.contains("let ") {
+        Some("rs")
+    } else if lower.contains("def ") && lower.contains(':') {
+        Some("py")
+    } else if lower.contains("const ") || lower.contains("function ") || lower.contains("=>") {
+        Some("js")
+    } else if lower.contains("select ") || lower.contains("insert into ") || lower.contains("update ") {
+        Some("sql")
+    } else {
+        None
+    }
 }
 
 fn normalize_comment_diff(language: &str, literal: &str) -> Option<String> {
@@ -622,6 +651,32 @@ mod tests {
         assert!(html.contains("let value = 1;"));
         assert!(html.contains("class=\"delta-meta\""));
         assert!(html.contains("style=\"color:#"));
+    }
+
+    #[test]
+    fn comment_diff_uses_php_syntax_highlighting() {
+        let html = markdown_to_sanitized_html(
+            "```diff\n--- a/file.php\n+++ b/file.php\n@@ -1,2 +1,2 @@\n-<?php $value = 1;\n+<?php $value = 2;\n echo $value;\n```\n",
+        );
+        assert!(html.contains("class=\"delta-add\""));
+        assert!(html.contains("class=\"delta-del\""));
+        assert!(html.contains("delta-novel-add"));
+        let colors = html
+            .split("color:#")
+            .skip(1)
+            .filter_map(|part| part.get(..6))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(colors.len() >= 2, "expected multiple syntax colours, got {colors:?}");
+    }
+
+    #[test]
+    fn comment_diff_accepts_language_hint_and_gitlab_suggestion_marker() {
+        let hinted = markdown_to_sanitized_html("```diff php\n-<?php echo 1;\n+<?php echo 2;\n```\n");
+        assert!(hinted.contains("class=\"comment-diff\""));
+        assert!(hinted.contains("style=\"color:#"));
+        let suggestion = markdown_to_sanitized_html("```suggestion:-0+0\n$x = 1;\n```\n");
+        assert!(suggestion.contains("class=\"comment-diff\""));
+        assert!(suggestion.contains("class=\"delta-add\""));
     }
 
     #[test]

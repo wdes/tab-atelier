@@ -43,15 +43,25 @@ fn assets() -> &'static Assets {
     })
 }
 
-fn syntax_for<'a>(assets: &'a Assets, path: &str) -> &'a SyntaxReference {
+fn syntax_for<'a>(assets: &'a Assets, path: &str, hint: Option<&str>) -> &'a SyntaxReference {
     let extension = path
         .rsplit('/')
         .next()
         .and_then(|name| name.rsplit_once('.'))
         .map(|(_, extension)| extension.to_ascii_lowercase());
-    extension
-        .and_then(|extension| assets.syntaxes.find_syntax_by_extension(&extension))
-        .unwrap_or_else(|| assets.syntaxes.find_syntax_plain_text())
+    if let Some(syntax) = extension.and_then(|extension| assets.syntaxes.find_syntax_by_extension(&extension)) {
+        return syntax;
+    }
+    if let Some(hint) = hint
+        && let Some(syntax) = assets
+            .syntaxes
+            .find_syntax_by_token(hint)
+            .or_else(|| assets.syntaxes.find_syntax_by_extension(hint))
+            .or_else(|| assets.syntaxes.find_syntax_by_name(hint))
+    {
+        return syntax;
+    }
+    assets.syntaxes.find_syntax_plain_text()
 }
 
 fn color_hex(color: syntect::highlighting::Color) -> String {
@@ -417,17 +427,24 @@ fn flush_block(out: &mut String, current: &mut Option<FileBlock>, framed: bool) 
 /// highlighted table inside. Stats (`+N -M`) count changed lines.
 #[must_use]
 pub fn diff_to_html(diff: &str) -> String {
-    render_diff_html(diff, true)
+    render_diff_html(diff, true, None)
 }
 
 /// Render a fenced diff inside a Markdown comment without the outer file
 /// header and "Viewed" checkbox.
 #[must_use]
 pub fn diff_to_comment_html(diff: &str) -> String {
-    render_diff_html(diff, false)
+    render_diff_html(diff, false, None)
 }
 
-fn render_diff_html(diff: &str, framed: bool) -> String {
+/// Render a fenced comment diff using an explicit syntax hint when the diff
+/// has no file headers.
+#[must_use]
+pub fn diff_to_comment_html_with_language(diff: &str, language: Option<&str>) -> String {
+    render_diff_html(diff, false, language)
+}
+
+fn render_diff_html(diff: &str, framed: bool, syntax_hint: Option<&str>) -> String {
     let assets = assets();
     let mut out = if framed {
         String::from("<div class=\"delta-review\">\n")
@@ -494,7 +511,7 @@ fn render_diff_html(diff: &str, framed: bool) -> String {
                 header_shown = true;
             }
             block.rows.push_str(&full_row("delta-hunk", line));
-            let syntax = syntax_for(assets, &syntax_path);
+            let syntax = syntax_for(assets, &syntax_path, syntax_hint);
             hunk = Some(HunkState {
                 old_line: old_start,
                 new_line: new_start,
@@ -592,7 +609,9 @@ fn render_diff_html(diff: &str, framed: bool) -> String {
         flush_pending(block, &mut pending, state, assets);
     }
     flush_block(&mut out, &mut current, framed);
-    out.push_str("</div>\n");
+    if framed {
+        out.push_str("</div>\n");
+    }
     out
 }
 
