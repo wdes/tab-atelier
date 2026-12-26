@@ -33,11 +33,8 @@ async function submit(): Promise<void> {
         src="/icons/source-stove-icon-128.svg"
         alt="Source Stove"
         class="login-icon mb-3"
-        width="128"
-        height="128"
       />
       <h1 class="h3">Source Stove</h1>
-      <p class="text-muted">Sign in with the account created by the CLI.</p>
     </div>
     <div class="card repo-card">
       <div class="card-body p-4">
@@ -64,7 +61,7 @@ async function submit(): Promise<void> {
               required
             />
           </div>
-          <button class="btn btn-warning w-100" type="submit" :disabled="busy">
+          <button class="btn btn-primary w-100" type="submit" :disabled="busy">
             {{ busy ? 'Signing in...' : 'Sign in' }}
           </button>
         </form>

@@ -648,9 +648,12 @@ table.table {
 
 .login-icon {
   display: block;
-  width: 7rem;
-  height: 7rem;
+  width: 18rem;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
   margin-inline: auto;
+  object-fit: contain;
   image-rendering: pixelated;
 }
 
