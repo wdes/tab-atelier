@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::data::ReviewPrompt;
+use crate::data::{PromptBudget, ReviewPrompt};
 
 /// Maximum diff bytes sent to one Catbus review call.
 pub const DIFF_CHUNK_BYTES: usize = 250_000;
@@ -55,6 +55,19 @@ pub struct ReviewFinding {
     pub text: String,
 }
 
+fn default_budgets() -> Vec<PromptBudget> {
+    vec![
+        PromptBudget {
+            currency: "EUR".to_owned(),
+            max_micros: 5_000_000,
+        },
+        PromptBudget {
+            currency: "USD".to_owned(),
+            max_micros: 5_000_000,
+        },
+    ]
+}
+
 /// One review prompt configured by a user.
 #[must_use]
 pub fn default_prompts() -> Vec<ReviewPrompt> {
@@ -75,6 +88,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
                 "defect that predates this diff, and `nit` only for a minor actionable point."
             )
             .to_owned(),
+            budgets: default_budgets(),
         },
         ReviewPrompt {
             id: "correctness".to_owned(),
@@ -86,6 +100,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
                 "Report only concrete defects with file and line evidence and a suggested fix."
             )
             .to_owned(),
+            budgets: default_budgets(),
         },
         ReviewPrompt {
             id: "security".to_owned(),
@@ -98,6 +113,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
                 "Report concrete findings with file and line evidence and a fix."
             )
             .to_owned(),
+            budgets: default_budgets(),
         },
         ReviewPrompt {
             id: "tests".to_owned(),
@@ -109,6 +125,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
                 "missing tests and weak assertions with file and line evidence."
             )
             .to_owned(),
+            budgets: default_budgets(),
         },
     ]
 }

@@ -988,6 +988,16 @@ export interface components {
             /** Format: uint */
             repository_count: number;
         };
+        /** @description Maximum spend allowed for one review prompt in one currency. */
+        PromptBudget: {
+            /** @default  */
+            currency: string;
+            /**
+             * Format: uint64
+             * @description Maximum amount in millionths of the currency (`1_000_000` = 1.00).
+             */
+            max_micros: number;
+        };
         /** @description Human-readable provider metadata for the UI's "add source" form. */
         ProviderDescriptor: {
             default_base_url: string;
@@ -1142,6 +1152,11 @@ export interface components {
         };
         /** @description One saved review prompt offered when requesting an internal PR review. */
         ReviewPrompt: {
+            /**
+             * @description Maximum spend for this prompt, one entry per currency.
+             * @default []
+             */
+            budgets: components["schemas"]["PromptBudget"][];
             /** @default  */
             description: string;
             /** @default  */

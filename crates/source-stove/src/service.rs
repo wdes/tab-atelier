@@ -2313,10 +2313,6 @@ pub(crate) fn handle_job_progress(state: &AppState, update: crate::workers::JobP
             kind: update.progress.step.clone(),
             message: update.progress.message.clone(),
         });
-        if entry.lines.len() > 400 {
-            let excess = entry.lines.len() - 400;
-            entry.lines.drain(0..excess);
-        }
         entry.message = update.progress.message;
     }
     entry.step = update.progress.step;
@@ -2540,6 +2536,28 @@ pub(crate) fn save_review_prompts(
         if prompt.chars().count() > 32_000 {
             return Err(format!("prompt `{name}` is too long"));
         }
+        if input.budgets.is_empty() {
+            return Err(format!("prompt `{name}` needs at least one maximum budget"));
+        }
+        let mut budgets = Vec::with_capacity(input.budgets.len());
+        let mut currencies = std::collections::BTreeSet::new();
+        for budget in &input.budgets {
+            let currency = budget.currency.trim().to_ascii_uppercase();
+            if currency.len() != 3 || !currency.chars().all(|ch| ch.is_ascii_alphabetic()) {
+                return Err(format!("prompt `{name}` has an invalid currency code"));
+            }
+            if !currencies.insert(currency.clone()) {
+                return Err(format!("prompt `{name}` has more than one {currency} budget"));
+            }
+            if budget.max_micros == 0 {
+                return Err(format!("prompt `{name}` needs a positive {currency} budget"));
+            }
+            budgets.push(crate::data::PromptBudget {
+                currency,
+                max_micros: budget.max_micros,
+            });
+        }
+        budgets.sort_by(|left, right| left.currency.cmp(&right.currency));
         let mut id = input.id.trim().to_owned();
         if id.is_empty() || seen_ids.contains(&id) {
             id = uuid::Uuid::new_v4().to_string();
@@ -2550,12 +2568,18 @@ pub(crate) fn save_review_prompts(
             name: name.to_owned(),
             description: description.to_owned(),
             prompt: prompt.to_owned(),
+            budgets,
         });
     }
     let mut data = state.lock_data();
     data.user_mut(username).settings.review_prompts.clone_from(&cleaned);
     data.save()?;
     Ok(cleaned)
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn micros_to_amount(micros: u64) -> f64 {
+    micros as f64 / 1_000_000.0
 }
 
 /// Start an internal Catbus review workflow for one pull request.
@@ -2605,6 +2629,17 @@ pub(crate) fn start_pull_request_internal_review(
     if diff.trim().is_empty() {
         return Err((400, "this pull request has no text diff to review".to_owned()));
     }
+    let mut budgets = BTreeMap::new();
+    for budget in &prompt.budgets {
+        budgets.insert(budget.currency.clone(), micros_to_amount(budget.max_micros));
+    }
+    if budgets.is_empty() {
+        return Err((
+            400,
+            "selected review prompt has no maximum budget; add one in Settings".to_owned(),
+        ));
+    }
+    let budget_json = serde_json::to_string(&budgets).map_err(|error| (500, error.to_string()))?;
     let mut inputs = BTreeMap::new();
     inputs.insert("review_prompt".to_owned(), prompt.prompt);
     inputs.insert("prompt_id".to_owned(), prompt.id);
@@ -2613,6 +2648,7 @@ pub(crate) fn start_pull_request_internal_review(
     inputs.insert("title".to_owned(), detail.title);
     inputs.insert("description".to_owned(), detail.description);
     inputs.insert("diff".to_owned(), diff);
+    inputs.insert("max_budgets".to_owned(), budget_json);
     let mut run = start_workflow_run(
         state,
         username,
@@ -2626,6 +2662,7 @@ pub(crate) fn start_pull_request_internal_review(
     run.inputs.remove("diff");
     run.inputs.remove("description");
     run.inputs.remove("review_prompt");
+    run.inputs.remove("max_budgets");
     {
         let mut data = state.lock_data();
         if let Some(stored) = data

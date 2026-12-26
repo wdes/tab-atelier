@@ -20,6 +20,7 @@
 //!   static — the working directory and permission mode are a trailing turn, so
 //!   that changing either does not invalidate the cached prefix.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -260,6 +261,8 @@ pub struct Agent {
     /// worse than showing no cost at all. The amounts are stored for exactly that reason — they
     /// cannot be recomputed without the price list, and the price list may have changed.
     costs: std::sync::Arc<std::sync::Mutex<crate::cost::Costs>>,
+    /// Maximum spend per currency for this process, from `CATBUS_MAX_BUDGETS`.
+    budgets: BTreeMap<String, f64>,
     /// The model this session runs as.
     ///
     /// Session state, not a launch flag: `/model` sets it, the sidecar remembers
@@ -488,7 +491,69 @@ impl Drop for TurnStatus<'_> {
     }
 }
 
+fn budget_from_env() -> BTreeMap<String, f64> {
+    let Ok(raw) = std::env::var("CATBUS_MAX_BUDGETS") else {
+        return BTreeMap::new();
+    };
+    match serde_json::from_str::<BTreeMap<String, f64>>(&raw) {
+        Ok(map) => map
+            .into_iter()
+            .filter(|(currency, max)| {
+                currency.len() == 3
+                    && currency.chars().all(|ch| ch.is_ascii_alphabetic())
+                    && max.is_finite()
+                    && *max > 0.0
+            })
+            .map(|(currency, max)| (currency.to_ascii_uppercase(), max))
+            .collect(),
+        Err(error) => {
+            log::warn!("ignoring invalid CATBUS_MAX_BUDGETS: {error}");
+            BTreeMap::new()
+        }
+    }
+}
+
 impl Agent {
+    /// Whether this process must enforce maximum budgets.
+    #[must_use]
+    pub fn has_budgets(&self) -> bool {
+        !self.budgets.is_empty()
+    }
+
+    fn budget_violation(&self, costs: &crate::cost::Costs) -> Option<String> {
+        if self.budgets.is_empty() {
+            return None;
+        }
+        if !costs.unpriced().is_empty() {
+            return Some("budget cannot be enforced: the relay price list has no price for this model".to_owned());
+        }
+        let amounts = costs.amounts();
+        for (currency, max) in &self.budgets {
+            let spent = amounts
+                .iter()
+                .find(|(code, _)| code == currency)
+                .map_or(0.0, |(_, amount)| *amount);
+            if spent >= *max {
+                return Some(format!("budget exceeded for {currency}: spent {spent:.6} of {max:.6}"));
+            }
+        }
+        for (currency, amount) in &amounts {
+            if !self.budgets.contains_key(currency) && *amount > 0.0 {
+                return Some(format!("budget missing for currency {currency}: spent {amount:.6}"));
+            }
+        }
+        None
+    }
+
+    fn emit_cost_event(costs: &crate::cost::Costs) {
+        let amounts = costs
+            .amounts()
+            .into_iter()
+            .map(|(currency, amount)| crate::events::CostAmount { currency, amount })
+            .collect();
+        crate::events::emit(&crate::events::AgentEvent::Cost { amounts });
+    }
+
     #[must_use]
     pub fn new(relay: Relay, session: Session) -> Self {
         // A session that is opened rather than created already has a transcript:
@@ -564,6 +629,7 @@ impl Agent {
             // Seeded from the sidecar, so a resumed session carries on from what it had spent
             // rather than from zero. See `Session::load_tokens`.
             costs: std::sync::Arc::new(std::sync::Mutex::new(costs)),
+            budgets: budget_from_env(),
             // Built-in behaviour until an operator says otherwise. See
             // `crate::identity`.
             identity: crate::identity::Identity::Auto,
@@ -1192,6 +1258,14 @@ impl Agent {
             if cancel.is_cancelled() {
                 return Err(AgentError::Cancelled);
             }
+            if let Ok(costs) = self.costs.lock()
+                && let Some(reason) = self.budget_violation(&costs)
+            {
+                crate::events::emit(&crate::events::AgentEvent::Error {
+                    message: reason.clone(),
+                });
+                return Err(AgentError::Api(reason));
+            }
             *self.status.lock().expect("status mutex") = Some(crate::statusline::THINKING_MARKER.to_owned());
             let resp = tokio::select! {
                 res = self.call_relay(&self.relay) => res?,
@@ -1223,6 +1297,14 @@ impl Agent {
             // rather than summed into one figure.
             if let Ok(mut costs) = self.costs.lock() {
                 costs.record(&resp.model, resp.usage.tokens());
+                Self::emit_cost_event(&costs);
+                if let Some(reason) = self.budget_violation(&costs) {
+                    drop(costs);
+                    crate::events::emit(&crate::events::AgentEvent::Error {
+                        message: reason.clone(),
+                    });
+                    return Err(AgentError::Api(reason));
+                }
             }
             // Persist a plain copy, not `resp.content` itself. The transcript is
             // a *shared* artifact read by clients with no terminal —

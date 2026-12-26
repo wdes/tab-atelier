@@ -4870,7 +4870,7 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file|--tools-config) shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"request\",\"label\":\"POST https://relay.example/v1/messages\",\"attempt\":1}}' >&2\nprintf '%s\\n' '- important | src/a.php:1 | handle the empty case' 'COVERAGE' '- src/a.php | findings' 'VERDICT: request changes'\n",
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file|--tools-config) shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"request\",\"label\":\"POST https://relay.example/v1/messages\",\"attempt\":1}}' >&2\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"cost\",\"amounts\":[{{\"currency\":\"EUR\",\"amount\":1.25}}]}}' >&2\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"sse_delta\",\"block\":\"thinking\",\"text\":\"  original thinking line\"}}' >&2\nprintf '%s\\n' '- important | src/a.php:1 | handle the empty case' 'COVERAGE' '- src/a.php | findings' 'VERDICT: request changes'\n",
             prompt_capture.display()
         ),
     )
@@ -4896,6 +4896,7 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
         ("review_prompt".to_owned(), "Find correctness bugs only.".to_owned()),
         ("title".to_owned(), "Fix widget".to_owned()),
         ("description".to_owned(), "Adds a line.".to_owned()),
+        ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
     ]);
     let mut job = workflow_test_job("internal-pr-review", inputs);
     job.ai_connector = Some(connector);
@@ -4916,6 +4917,16 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
         progress
             .iter()
             .any(|update| update.step == "request" && update.message.contains("Sending request"))
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|update| update.step == "cost" && update.message.contains("EUR 1.250000"))
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|update| update.message.contains("thinking |   original thinking line"))
     );
     assert!(!result.stderr.contains("@@CATBUS_EVENT"));
     assert_eq!(progress.last().unwrap().percent, 99);
@@ -6128,11 +6139,29 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             name: "Focus".to_owned(),
             description: "Review focus".to_owned(),
             prompt: "Check edge cases.".to_owned(),
+            budgets: vec![crate::data::PromptBudget {
+                currency: "EUR".to_owned(),
+                max_micros: 5_000_000,
+            }],
         }],
     )
     .unwrap();
     assert_eq!(saved_prompts.len(), 1);
     assert!(!saved_prompts[0].id.is_empty());
+    assert_eq!(saved_prompts[0].budgets[0].currency, "EUR");
+    let missing_budget = service::save_review_prompts(
+        &state,
+        "alice",
+        &[crate::data::ReviewPrompt {
+            id: String::new(),
+            name: "No budget".to_owned(),
+            description: String::new(),
+            prompt: "Check.".to_owned(),
+            budgets: Vec::new(),
+        }],
+    )
+    .unwrap_err();
+    assert!(missing_budget.contains("at least one maximum budget"));
     let prompt_id = saved_prompts[0].id.clone();
     let run =
         service::start_pull_request_internal_review(&state, "alice", "repo-widget", 20, &prompt_id, &actor).unwrap();

@@ -14,8 +14,15 @@ use serde::Serialize;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// Spend for one currency in a cumulative cost snapshot.
+#[derive(Debug, Clone, Serialize)]
+pub struct CostAmount {
+    pub currency: String,
+    pub amount: f64,
+}
+
 /// Structured event emitted while a prompt or tool turn runs.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum AgentEvent {
     Request {
@@ -37,7 +44,7 @@ pub enum AgentEvent {
     },
     SseDelta {
         block: String,
-        preview: String,
+        text: String,
     },
     SseBlockStop,
     SseMessageDelta {
@@ -57,6 +64,9 @@ pub enum AgentEvent {
         status: u16,
         wait_ms: u64,
         next_attempt: u32,
+    },
+    Cost {
+        amounts: Vec<CostAmount>,
     },
     Answer {
         answer_chars: usize,

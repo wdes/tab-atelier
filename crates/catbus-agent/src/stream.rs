@@ -76,10 +76,9 @@ pub struct Assembler {
     started: bool,
     /// Whether `message_stop` has been seen.
     done: bool,
-    /// Throttling state for streaming delta trace lines.
-    trace_bytes: u64,
-    trace_last: Option<std::time::Instant>,
-    trace_preview: String,
+    /// Buffer for original streaming text lines until a newline arrives.
+    trace_pending: String,
+    trace_kind: String,
 }
 
 /// A content block that is still being built.
@@ -392,39 +391,47 @@ impl Assembler {
         }
     }
 
-    /// Emit a throttled preview of streaming text so supervising logs show
-    /// progress without one line per token.
+    /// Publish original streaming text line by line without truncation or
+    /// whitespace rewriting.
     fn trace_delta(&mut self, kind: &str, piece: &str) {
         if !crate::events::enabled() {
             return;
         }
-        self.trace_preview.push_str(piece);
-        self.trace_bytes = self.trace_bytes.saturating_add(piece.len() as u64);
-        let now = std::time::Instant::now();
-        let due = self
-            .trace_last
-            .is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_millis(900));
-        if !due && self.trace_bytes < 1024 {
+        if self.trace_kind != kind {
+            self.flush_trace();
+            kind.clone_into(&mut self.trace_kind);
+        }
+        self.trace_pending.push_str(piece);
+        while let Some(index) = self.trace_pending.find('\n') {
+            let line = self.trace_pending[..index]
+                .strip_suffix('\r')
+                .unwrap_or(&self.trace_pending[..index])
+                .to_owned();
+            self.trace_pending.drain(..=index);
+            crate::events::emit(&crate::events::AgentEvent::SseDelta {
+                block: kind.to_owned(),
+                text: line,
+            });
+        }
+    }
+
+    /// Flush the final unterminated streaming line, if any.
+    fn flush_trace(&mut self) {
+        if self.trace_pending.is_empty() {
             return;
         }
-        self.trace_last = Some(now);
-        self.trace_bytes = 0;
-        let compact = self.trace_preview.split_whitespace().collect::<Vec<_>>().join(" ");
-        let preview = if compact.chars().count() > 100 {
-            let start = compact.chars().count() - 100;
-            compact.chars().skip(start).collect::<String>()
+        let text = std::mem::take(&mut self.trace_pending);
+        let block = if self.trace_kind.is_empty() {
+            "text".to_owned()
         } else {
-            compact
+            self.trace_kind.clone()
         };
-        self.trace_preview.clear();
-        crate::events::emit(&crate::events::AgentEvent::SseDelta {
-            block: kind.to_owned(),
-            preview,
-        });
+        crate::events::emit(&crate::events::AgentEvent::SseDelta { block, text });
     }
 
     /// Closes a block, which is where a tool call's arguments become usable.
     fn block_stop(&mut self, event: &Value) {
+        self.flush_trace();
         let index = index_of(event);
         if let Some(Partial::Tool { json, opened, .. }) = self.at(index) {
             if json.is_empty() {

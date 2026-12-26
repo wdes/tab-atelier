@@ -324,6 +324,18 @@ pub struct ReviewPrompt {
     #[serde(default)]
     pub description: String,
     pub prompt: String,
+    /// Maximum spend for this prompt, one entry per currency.
+    #[serde(default)]
+    pub budgets: Vec<PromptBudget>,
+}
+
+/// Maximum spend allowed for one review prompt in one currency.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct PromptBudget {
+    #[serde(default)]
+    pub currency: String,
+    /// Maximum amount in millionths of the currency (`1_000_000` = 1.00).
+    pub max_micros: u64,
 }
 
 /// Response with the user's selectable review prompts.

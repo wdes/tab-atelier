@@ -448,6 +448,25 @@
         ],
         "type": "object"
       },
+      "PromptBudget": {
+        "description": "Maximum spend allowed for one review prompt in one currency.",
+        "properties": {
+          "currency": {
+            "default": "",
+            "type": "string"
+          },
+          "max_micros": {
+            "description": "Maximum amount in millionths of the currency (`1_000_000` = 1.00).",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_micros"
+        ],
+        "type": "object"
+      },
       "ProviderDescriptor": {
         "description": "Human-readable provider metadata for the UI's \"add source\" form.",
         "properties": {
@@ -897,6 +916,14 @@
       "ReviewPrompt": {
         "description": "One saved review prompt offered when requesting an internal PR review.",
         "properties": {
+          "budgets": {
+            "default": [],
+            "description": "Maximum spend for this prompt, one entry per currency.",
+            "items": {
+              "$ref": "#/components/schemas/PromptBudget"
+            },
+            "type": "array"
+          },
           "description": {
             "default": "",
             "type": "string"

@@ -331,6 +331,14 @@ const INTERNAL_REVIEW_INPUTS: &[WorkflowInputDescriptor] = &[
         placeholder: "Unified diff",
         help: "Combined unified diff of changed pull request files.",
     },
+    WorkflowInputDescriptor {
+        name: "max_budgets",
+        label: "Maximum budgets",
+        kind: "text",
+        required: false,
+        placeholder: "{\"EUR\":5.0}",
+        help: "JSON map of currency to maximum spend for the selected prompt.",
+    },
 ];
 
 const INTERNAL_REVIEW_OUTPUTS: &[WorkflowOutputDescriptor] = &[
@@ -2030,6 +2038,18 @@ fn execute_internal_pr_review(
         message: format!("Preparing {} review chunk(s)", chunks.len()),
         percent: 3,
     });
+    let max_budgets: BTreeMap<String, f64> = inputs
+        .get("max_budgets")
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    if max_budgets.is_empty() {
+        return catbus_failed(
+            "review prompt has no maximum budget; add one in Settings",
+            "",
+            started_at,
+        );
+    }
+    let mut spent: BTreeMap<String, f64> = BTreeMap::new();
     let review_timeout = connector.timeout_secs.clamp(600, 3600);
     let mut answers = Vec::new();
     let mut findings = Vec::new();
@@ -2071,8 +2091,27 @@ fn execute_internal_pr_review(
                 chunk_number,
                 chunks.len(),
             );
+            let baseline = spent.clone();
+            let mut chunk_spent = BTreeMap::new();
+            let mut remaining = BTreeMap::new();
+            for (currency, max) in &max_budgets {
+                let already = spent.get(currency).copied().unwrap_or(0.0);
+                if already >= *max {
+                    let detail = format!("budget exceeded for {currency}: spent {already:.6} of {max:.6}");
+                    progress(&WorkflowProgress {
+                        step: "error".to_owned(),
+                        message: format!("AI review failed: {detail}"),
+                        percent: live_percent,
+                    });
+                    return catbus_failed(&detail, "", started_at);
+                }
+                remaining.insert(currency.clone(), max - already);
+            }
             let run_result = {
                 let mut emit_event = |kind: &str, message: &str| {
+                    if kind == "cost" {
+                        parse_cost_message(message, &mut chunk_spent);
+                    }
                     let bump = match kind {
                         "sse" | "tool" => 2,
                         "error" => 0,
@@ -2085,8 +2124,14 @@ fn execute_internal_pr_review(
                         percent: live_percent,
                     });
                 };
-                run_catbus_agent_prompt(connector, &prompt, review_timeout, &mut emit_event)
+                run_catbus_agent_prompt(connector, &prompt, review_timeout, &remaining, &mut emit_event)
             };
+            for (currency, amount) in chunk_spent {
+                spent.insert(
+                    currency.clone(),
+                    baseline.get(&currency).copied().unwrap_or(0.0) + amount,
+                );
+            }
             let run = match run_result {
                 Ok(run) => run,
                 Err(error) => {
@@ -2304,10 +2349,12 @@ struct CatbusRun {
 }
 
 fn run_catbus_agent(connector: &AiConnector, inputs: &BTreeMap<String, String>) -> Result<CatbusRun, String> {
+    let no_budgets = BTreeMap::new();
     run_catbus_agent_prompt(
         connector,
         &catbus_prompt(inputs),
         connector.timeout_secs.clamp(10, 600),
+        &no_budgets,
         &mut |_, _| {},
     )
 }
@@ -2316,6 +2363,7 @@ fn run_catbus_agent_prompt(
     connector: &AiConnector,
     prompt_text: &str,
     timeout_secs: u64,
+    budgets: &BTreeMap<String, f64>,
     on_event: &mut dyn FnMut(&str, &str),
 ) -> Result<CatbusRun, String> {
     let timeout_secs = timeout_secs.clamp(10, 3600);
@@ -2360,6 +2408,11 @@ fn run_catbus_agent_prompt(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if !budgets.is_empty() {
+            let encoded =
+                serde_json::to_string(budgets).map_err(|error| format!("encode CATBUS_MAX_BUDGETS: {error}"))?;
+            command.env("CATBUS_MAX_BUDGETS", encoded);
+        }
         run_command_with_timeout(
             command,
             prompt_text.as_bytes(),
@@ -2389,6 +2442,7 @@ fn event_u64(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
+#[allow(clippy::too_many_lines)]
 fn format_catbus_event(payload: &str) -> Option<(String, String)> {
     let value: Value = serde_json::from_str(payload).ok()?;
     let event = value.get("event").and_then(Value::as_str)?;
@@ -2431,11 +2485,31 @@ fn format_catbus_event(payload: &str) -> Option<(String, String)> {
         "sse_delta" => (
             "sse",
             format!(
-                "content_block_delta | {} | \"{}\"",
+                "content_block_delta | {} | {}",
                 event_text(&value, "block"),
-                event_text(&value, "preview")
+                value.get("text").and_then(Value::as_str).unwrap_or("")
             ),
         ),
+        "cost" => {
+            let parts = value
+                .get("amounts")
+                .and_then(Value::as_array)
+                .map(|amounts| {
+                    amounts
+                        .iter()
+                        .map(|entry| {
+                            format!(
+                                "{} {:.6}",
+                                event_text(entry, "currency"),
+                                entry.get("amount").and_then(Value::as_f64).unwrap_or(0.0)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                })
+                .unwrap_or_default();
+            ("cost", format!("Cost so far | {parts}"))
+        }
         "sse_block_stop" => ("sse", "content_block_stop".to_owned()),
         "sse_message_delta" => (
             "sse",
@@ -2580,6 +2654,20 @@ fn run_command_with_timeout(
     })
 }
 
+fn parse_cost_message(message: &str, out: &mut BTreeMap<String, f64>) {
+    for part in message.split('|').skip(1) {
+        let mut fields = part.split_whitespace();
+        let (Some(currency), Some(amount)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        if let Ok(amount) = amount.parse::<f64>()
+            && amount.is_finite()
+        {
+            out.insert(currency.to_owned(), amount);
+        }
+    }
+}
+
 fn emit_catbus_stderr_line(line: &str, on_event: &mut dyn FnMut(&str, &str)) -> bool {
     if let Some(payload) = line.strip_prefix("@@CATBUS_EVENT ") {
         if let Some((kind, message)) = format_catbus_event(payload) {
@@ -2588,7 +2676,7 @@ fn emit_catbus_stderr_line(line: &str, on_event: &mut dyn FnMut(&str, &str)) -> 
         return true;
     }
     if !line.trim().is_empty() {
-        on_event("log", &truncate_chars(line.trim(), 400));
+        on_event("log", line.trim());
         return true;
     }
     false

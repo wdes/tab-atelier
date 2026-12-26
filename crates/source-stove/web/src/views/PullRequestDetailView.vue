@@ -18,6 +18,7 @@ import { navigate, repositoryItemsPath } from '../router'
 import type {
   InternalReviewView,
   LabelItem,
+  PromptBudget,
   PullRequestDetailView,
   PullRequestFileView,
   PullRequestThread,
@@ -108,6 +109,20 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
 const imageViewModes = ref<Record<string, ImageViewMode>>({})
 const imageErrors = ref<Record<string, boolean>>({})
 const imageAttempts = ref<Record<string, number>>({})
+
+const selectedReviewPrompt = computed(
+  () => reviewPrompts.value.find((prompt) => prompt.id === selectedReviewPromptId.value) ?? null,
+)
+
+const selectedReviewPromptBudgets = computed(() =>
+  (selectedReviewPrompt.value?.budgets ?? [])
+    .map((budget) => formatPromptBudget(budget))
+    .join(' | '),
+)
+
+function formatPromptBudget(budget: PromptBudget): string {
+  return `${budget.currency} ${(budget.max_micros / 1_000_000).toFixed(2)}`
+}
 
 const internalReviewRunning = computed(() =>
   internalReviews.value.some(
@@ -966,8 +981,11 @@ function reviewStateClass(state: string | null | undefined): string {
               {{ internalReviewBusy ? 'Starting...' : 'Request internal review' }}
             </button>
           </div>
-          <p v-if="selectedReviewPromptId" class="small text-muted mb-2">
-            {{ reviewPrompts.find((prompt) => prompt.id === selectedReviewPromptId)?.description }}
+          <p v-if="selectedReviewPrompt" class="small text-muted mb-2">
+            {{ selectedReviewPrompt.description }}
+            <span v-if="selectedReviewPromptBudgets" class="d-block">
+              Maximum budget: {{ selectedReviewPromptBudgets }}
+            </span>
           </p>
           <p v-if="!reviewPrompts.length && !internalReviewBusy" class="small text-muted mb-2">
             No review prompts configured.

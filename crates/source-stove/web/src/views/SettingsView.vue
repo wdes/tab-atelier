@@ -6,7 +6,7 @@ import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { formatDateTime, getTimeZone, setTimeZone } from '../datetime'
-import type { AiConnectorView, ReviewPrompt } from '../types'
+import type { AiConnectorView, PromptBudget, ReviewPrompt } from '../types'
 
 const timezone = ref(getTimeZone())
 const loading = ref(true)
@@ -170,7 +170,34 @@ function addReviewPrompt(): void {
     name: '',
     description: '',
     prompt: '',
+    budgets: [
+      { currency: 'EUR', max_micros: 5_000_000 },
+      { currency: 'USD', max_micros: 5_000_000 },
+    ],
   })
+}
+
+function addPromptBudget(prompt: ReviewPrompt): void {
+  const currencies = new Set(prompt.budgets.map((budget) => budget.currency.toUpperCase()))
+  const currency = !currencies.has('EUR') ? 'EUR' : !currencies.has('USD') ? 'USD' : ''
+  prompt.budgets.push({ currency, max_micros: 5_000_000 })
+}
+
+function removePromptBudget(prompt: ReviewPrompt, index: number): void {
+  prompt.budgets.splice(index, 1)
+}
+
+function promptBudgetAmount(budget: PromptBudget): number {
+  return budget.max_micros / 1_000_000
+}
+
+function setPromptBudgetCurrency(budget: PromptBudget, event: Event): void {
+  budget.currency = (event.target as HTMLInputElement).value.toUpperCase()
+}
+
+function setPromptBudgetAmount(budget: PromptBudget, event: Event): void {
+  const value = Number((event.target as HTMLInputElement).value)
+  budget.max_micros = Number.isFinite(value) && value > 0 ? Math.round(value * 1_000_000) : 0
 }
 
 function removeReviewPrompt(index: number): void {
@@ -449,6 +476,56 @@ onMounted(load)
                   placeholder="Instructions for the Catbus review agent"
                   required
                 ></textarea>
+              </div>
+              <div class="col-12">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                  <span class="small fw-semibold">Maximum budgets</span>
+                  <button
+                    type="button"
+                    class="btn btn-link btn-sm p-0 ms-auto"
+                    @click="addPromptBudget(prompt)"
+                  >
+                    Add currency
+                  </button>
+                </div>
+                <p class="small text-muted mb-1">
+                  One limit per currency. The prompt cannot spend past these limits.
+                </p>
+                <div
+                  v-for="(budget, budgetIndex) in prompt.budgets"
+                  :key="`prompt-${index}-budget-${budgetIndex}`"
+                  class="d-flex flex-wrap align-items-center gap-2 mb-1"
+                >
+                  <input
+                    class="form-control form-control-sm budget-currency-input"
+                    list="budget-currencies"
+                    maxlength="3"
+                    placeholder="EUR"
+                    aria-label="Budget currency"
+                    :value="budget.currency"
+                    @input="setPromptBudgetCurrency(budget, $event)"
+                  />
+                  <input
+                    type="number"
+                    class="form-control form-control-sm budget-amount-input"
+                    min="0.01"
+                    step="0.01"
+                    aria-label="Maximum budget"
+                    :value="promptBudgetAmount(budget)"
+                    @input="setPromptBudgetAmount(budget, $event)"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-link btn-sm text-danger p-0"
+                    @click="removePromptBudget(prompt, budgetIndex)"
+                  >
+                    Remove
+                  </button>
+                </div>
+                <datalist id="budget-currencies">
+                  <option value="EUR"></option>
+                  <option value="USD"></option>
+                </datalist>
               </div>
             </div>
           </div>

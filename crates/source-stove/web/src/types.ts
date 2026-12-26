@@ -46,6 +46,7 @@ export type WorkflowRun = Schemas['WorkflowRun']
 export type WorkflowRunProgress = Schemas['WorkflowRunProgress']
 export type WorkflowLogLine = Schemas['WorkflowLogLine']
 export type ReviewPrompt = Schemas['ReviewPrompt']
+export type PromptBudget = Schemas['PromptBudget']
 export type InternalReviewView = Schemas['InternalReviewView']
 export type InternalReviewsResponse = { reviews: InternalReviewView[] }
 

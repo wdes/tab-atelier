@@ -400,6 +400,7 @@ fn fetch_prices_in_background(agent: &Arc<agent::Agent>) {
     });
 }
 
+#[allow(clippy::too_many_lines)]
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     events::enable_from_env();
@@ -524,9 +525,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Fetching prices and announcing the tab are both network traffic; a dry
-    // run says so itself and goes nowhere.
+    // run says so itself and goes nowhere. A budgeted run waits for the price
+    // list and fails closed when it cannot enforce the configured limits.
     if !args.dry_run {
-        fetch_prices_in_background(&agent);
+        if agent.has_budgets() {
+            if let Err(why) = agent.fetch_prices().await {
+                return Err(format!("cannot enforce CATBUS_MAX_BUDGETS: {why}").into());
+            }
+        } else {
+            fetch_prices_in_background(&agent);
+        }
     }
 
     let spawn_depth = std::env::var("CATBUS_SPAWN_DEPTH")

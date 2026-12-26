@@ -768,6 +768,17 @@ table.table {
   box-shadow: 0 0 0 0.15rem rgb(56 139 253 / 25%);
 }
 
+.budget-currency-input {
+  width: 6rem;
+  flex: 0 0 auto;
+  text-transform: uppercase;
+}
+
+.budget-amount-input {
+  width: 9rem;
+  flex: 0 0 auto;
+}
+
 .repo-card .project-link {
   color: var(--stove-accent);
 }
