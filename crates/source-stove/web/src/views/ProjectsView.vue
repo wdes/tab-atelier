@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api'
 import AutocompleteSelect from '../components/AutocompleteSelect.vue'
 import FormError from '../components/FormError.vue'
 import MdIcon from '../components/MdIcon.vue'
+import { navigate, projectPath } from '../router'
 import type { ProjectView, RepositoryView } from '../types'
 
 const projects = ref<ProjectView[]>([])
@@ -36,6 +37,10 @@ async function load(): Promise<void> {
   }
 }
 
+function notifyProjectsChanged(): void {
+  window.dispatchEvent(new Event('stove:projects-changed'))
+}
+
 async function createProject(): Promise<void> {
   createError.value = ''
   if (!newName.value.trim()) {
@@ -46,6 +51,7 @@ async function createProject(): Promise<void> {
     await api.createProject(newName.value.trim())
     newName.value = ''
     await load()
+    notifyProjectsChanged()
   } catch (caught) {
     createError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
@@ -68,6 +74,7 @@ async function saveRename(project: ProjectView): Promise<void> {
     await api.renameProject(project.id, renameDraft.value.trim())
     editingId.value = null
     await load()
+    notifyProjectsChanged()
   } catch (caught) {
     projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
   } finally {
@@ -84,6 +91,7 @@ async function deleteProject(project: ProjectView): Promise<void> {
   try {
     await api.deleteProject(project.id)
     await load()
+    notifyProjectsChanged()
   } catch (caught) {
     projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
   } finally {
@@ -199,7 +207,11 @@ onMounted(load)
             </template>
             <template v-else>
               <div>
-                <span class="fw-semibold">{{ project.name }}</span>
+                <a
+                  class="fw-semibold text-decoration-none project-link"
+                  :href="projectPath(project.id)"
+                  @click.prevent="navigate(projectPath(project.id))"
+                >{{ project.name }}</a>
                 <span class="badge text-bg-light ms-2">{{ project.repository_count }}</span>
               </div>
               <div class="d-flex gap-1">

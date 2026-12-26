@@ -45,6 +45,9 @@
   --stove-add-bg: rgba(116, 201, 145, 0.17);
   --stove-del-bg: rgba(255, 120, 130, 0.24);
   --stove-shadow: rgba(0, 15, 35, 0.36);
+  --stove-control-border: #2f6096;
+  --stove-control-bg: #0e325e;
+  --stove-control-hover-bg: #164577;
   --stove-nav-bg: #001126;
   --stove-nav-ink: #ffffff;
   --stove-nav-muted: rgba(255, 255, 255, 0.63);
@@ -96,12 +99,12 @@
 
 [data-bs-theme='light'] {
   color-scheme: light;
-  --stove-bg: #ffffff;
-  --stove-panel: #f2f2f2;
-  --stove-elevated: #f2f2f2;
-  --stove-title: #f2f2f2;
-  --stove-border: #f2f2f2;
-  --stove-border-strong: #dedede;
+  --stove-bg: #f4f4f2;
+  --stove-panel: #fbfbfa;
+  --stove-elevated: #ededeb;
+  --stove-title: #ededeb;
+  --stove-border: #e4e3df;
+  --stove-border-strong: #d1d0ca;
   --stove-ink: #60605f;
   --stove-muted: rgba(0, 0, 0, 0.45);
   --stove-hint: #63666e;
@@ -123,11 +126,11 @@
   --stove-on-accent: #ffffff;
   --stove-on-bright: #ffffff;
   --stove-warning-on: #001126;
-  --stove-active-line: #f2f2f2;
-  --stove-hover: rgba(96, 96, 95, 0.12);
-  --stove-selected: rgba(222, 222, 222, 0.75);
-  --stove-ghost-hover: #e9e9e9;
-  --stove-ghost-selected: #dedede;
+  --stove-active-line: #ebeae6;
+  --stove-hover: rgba(96, 96, 95, 0.10);
+  --stove-selected: rgba(82, 134, 188, 0.16);
+  --stove-ghost-hover: #e9e8e4;
+  --stove-ghost-selected: #deddd8;
   --stove-search: rgba(240, 198, 116, 0.56);
   --stove-info-bg: rgba(82, 134, 188, 0.12);
   --stove-success-bg: rgba(132, 155, 0, 0.12);
@@ -136,12 +139,15 @@
   --stove-add-bg: rgba(132, 155, 0, 0.14);
   --stove-del-bg: rgba(212, 62, 54, 0.13);
   --stove-shadow: rgba(96, 96, 95, 0.16);
-  --stove-nav-bg: #f2f2f2;
+  --stove-control-border: #c7c6c0;
+  --stove-control-bg: #f1f1ef;
+  --stove-control-hover-bg: #e8e7e3;
+  --stove-nav-bg: #ededeb;
   --stove-nav-ink: #60605f;
   --stove-nav-muted: rgba(0, 0, 0, 0.45);
   --stove-nav-active: #5286bc;
-  --stove-nav-border: #dedede;
-  --stove-nav-hover: #dedede;
+  --stove-nav-border: #d6d5d0;
+  --stove-nav-hover: #e0dfdb;
   --stove-syntax-keyword: #9c71b7;
   --stove-syntax-string: #849b00;
   --stove-syntax-comment: #9fa19e;
@@ -155,9 +161,9 @@
   --bs-body-color-rgb: 96, 96, 95;
   --bs-secondary-color: var(--stove-muted);
   --bs-secondary-bg: var(--stove-panel);
-  --bs-secondary-bg-rgb: 242, 242, 242;
+  --bs-secondary-bg-rgb: 251, 251, 250;
   --bs-tertiary-bg: var(--stove-elevated);
-  --bs-tertiary-bg-rgb: 242, 242, 242;
+  --bs-tertiary-bg-rgb: 237, 237, 235;
   --bs-emphasis-color: #60605f;
   --bs-border-color: var(--stove-border-strong);
   --bs-border-color-translucent: rgba(96, 96, 95, 0.16);
@@ -255,6 +261,7 @@ mark {
 
 .navbar-stove .btn-outline-light {
   --bs-btn-color: var(--stove-nav-ink);
+  --bs-btn-bg: var(--stove-nav-hover);
   --bs-btn-border-color: var(--stove-nav-border);
   --bs-btn-hover-color: var(--stove-nav-ink);
   --bs-btn-hover-bg: var(--stove-nav-hover);
@@ -265,8 +272,7 @@ mark {
 }
 
 .card,
-.modal-content,
-.dropdown-menu {
+.modal-content {
   --bs-card-bg: var(--stove-panel);
   --bs-card-border-color: var(--stove-border);
   --bs-card-cap-bg: transparent;
@@ -276,6 +282,32 @@ mark {
   border-color: var(--stove-border);
 }
 
+.dropdown-menu {
+  --bs-dropdown-bg: var(--stove-panel);
+  --bs-dropdown-color: var(--stove-ink);
+  --bs-dropdown-border-color: var(--stove-border-strong);
+  --bs-dropdown-link-color: var(--stove-ink);
+  --bs-dropdown-link-hover-color: var(--stove-ink);
+  --bs-dropdown-link-hover-bg: var(--stove-ghost-hover);
+  --bs-dropdown-link-active-color: var(--stove-ink);
+  --bs-dropdown-link-active-bg: var(--stove-selected);
+  --bs-dropdown-divider-bg: var(--stove-border-strong);
+  --bs-dropdown-header-color: var(--stove-muted);
+  background-color: var(--stove-panel);
+  border-color: var(--stove-border-strong);
+  color: var(--stove-ink);
+}
+
+.dropdown-item.active,
+.dropdown-item:active {
+  color: var(--stove-ink);
+  background-color: var(--stove-selected);
+}
+
+.dropdown-item-text {
+  color: var(--stove-muted);
+}
+
 .card-header,
 .card-footer {
   border-color: var(--stove-border);
@@ -283,9 +315,9 @@ mark {
 
 .form-control,
 .form-select {
-  background-color: var(--stove-elevated);
+  background-color: var(--stove-control-bg);
   color: var(--stove-ink);
-  border-color: var(--stove-border-strong);
+  border-color: var(--stove-control-border);
 }
 
 .form-control::placeholder {
@@ -296,7 +328,7 @@ mark {
 .form-select:focus,
 .form-control:disabled,
 .form-select:disabled {
-  background-color: var(--stove-elevated);
+  background-color: var(--stove-control-bg);
   color: var(--stove-ink);
   border-color: var(--stove-accent);
   box-shadow: 0 0 0 0.2rem var(--bs-focus-ring-color);
@@ -309,8 +341,8 @@ mark {
 }
 
 .form-check-input {
-  background-color: var(--stove-elevated);
-  border-color: var(--stove-border-strong);
+  background-color: var(--stove-control-bg);
+  border-color: var(--stove-control-border);
 }
 
 .form-check-input:checked {
@@ -447,19 +479,22 @@ table.table {
 .btn-outline-secondary,
 .btn-outline-dark {
   --bs-btn-color: var(--stove-ink);
-  --bs-btn-border-color: var(--stove-border-strong);
+  --bs-btn-bg: var(--stove-control-bg);
+  --bs-btn-border-color: var(--stove-control-border);
   --bs-btn-hover-color: var(--stove-ink);
-  --bs-btn-hover-bg: var(--stove-ghost-hover);
+  --bs-btn-hover-bg: var(--stove-control-hover-bg);
   --bs-btn-hover-border-color: var(--stove-accent);
   --bs-btn-active-color: var(--stove-ink);
   --bs-btn-active-bg: var(--stove-ghost-selected);
   --bs-btn-active-border-color: var(--stove-accent);
   --bs-btn-disabled-color: var(--stove-muted);
-  --bs-btn-disabled-border-color: var(--stove-border-strong);
+  --bs-btn-disabled-bg: var(--stove-control-bg);
+  --bs-btn-disabled-border-color: var(--stove-control-border);
 }
 
 .btn-outline-primary {
   --bs-btn-color: var(--stove-accent);
+  --bs-btn-bg: var(--stove-control-bg);
   --bs-btn-border-color: var(--stove-accent);
   --bs-btn-hover-color: var(--stove-on-accent);
   --bs-btn-hover-bg: var(--stove-accent);
@@ -468,11 +503,13 @@ table.table {
   --bs-btn-active-bg: color-mix(in srgb, var(--stove-accent) 82%, var(--stove-bg));
   --bs-btn-active-border-color: var(--stove-accent);
   --bs-btn-disabled-color: var(--stove-accent);
+  --bs-btn-disabled-bg: var(--stove-control-bg);
   --bs-btn-disabled-border-color: var(--stove-accent);
 }
 
 .btn-outline-success {
   --bs-btn-color: var(--stove-success-ink);
+  --bs-btn-bg: var(--stove-control-bg);
   --bs-btn-border-color: var(--stove-success);
   --bs-btn-hover-color: var(--stove-on-bright);
   --bs-btn-hover-bg: var(--stove-success);
@@ -481,11 +518,13 @@ table.table {
   --bs-btn-active-bg: color-mix(in srgb, var(--stove-success) 82%, var(--stove-bg));
   --bs-btn-active-border-color: var(--stove-success);
   --bs-btn-disabled-color: var(--stove-success-ink);
+  --bs-btn-disabled-bg: var(--stove-control-bg);
   --bs-btn-disabled-border-color: var(--stove-success);
 }
 
 .btn-outline-danger {
   --bs-btn-color: var(--stove-danger-ink);
+  --bs-btn-bg: var(--stove-control-bg);
   --bs-btn-border-color: var(--stove-danger);
   --bs-btn-hover-color: var(--stove-on-bright);
   --bs-btn-hover-bg: var(--stove-danger);
@@ -494,6 +533,7 @@ table.table {
   --bs-btn-active-bg: color-mix(in srgb, var(--stove-danger) 82%, var(--stove-bg));
   --bs-btn-active-border-color: var(--stove-danger);
   --bs-btn-disabled-color: var(--stove-danger-ink);
+  --bs-btn-disabled-bg: var(--stove-control-bg);
   --bs-btn-disabled-border-color: var(--stove-danger);
 }
 
@@ -581,6 +621,15 @@ table.table {
   box-shadow: 0 0.5rem 1.4rem var(--stove-shadow);
 }
 
+.repo-card .project-link {
+  color: var(--stove-accent);
+}
+
+.repo-card .project-link:hover {
+  color: var(--stove-link-hover);
+  text-decoration: underline !important;
+}
+
 .repo-path {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.82rem;
@@ -640,6 +689,23 @@ table.table {
   border: 1px solid var(--stove-border-strong);
   border-radius: 0.5rem;
   background: var(--stove-bg);
+}
+
+/* Ensure the unified line-number column paints its full width in both themes. */
+.diff-tailwindcss-wrapper .unified-diff-table-num-col {
+  width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
+  background-color: var(--diff-plain-lineNumber--);
+}
+
+.diff-tailwindcss-wrapper .unified-diff-table-content-col {
+  width: auto !important;
+}
+
+.diff-tailwindcss-wrapper .unified-diff-table .diff-line-num,
+.diff-tailwindcss-wrapper .unified-diff-table .diff-line-hunk-action {
+  width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
+  min-width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
+  max-width: calc(var(--diff-aside-width--) * 2 + 8px) !important;
 }
 
 /* Diff viewer palette overrides */

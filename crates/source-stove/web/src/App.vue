@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, errorMessage } from './api'
 import AppFooter from './components/AppFooter.vue'
 import MdIcon from './components/MdIcon.vue'
 import { loadIcons } from './icons'
 import { setTimeZone } from './datetime'
-import { currentPath, navigate, parseProjectPath, parsePullRequestPath, parseRepositoryItemsPath } from './router'
+import { currentPath, navigate, parseProjectPath, parsePullRequestPath, parseRepositoryItemsPath, projectPath } from './router'
 import ApprovalView from './views/ApprovalsView.vue'
 import AuditView from './views/AuditView.vue'
 import DismissedView from './views/DismissedView.vue'
@@ -21,10 +21,12 @@ import RepositoryItemsView from './views/RepositoryItemsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import SourcesView from './views/SourcesView.vue'
 import WorkflowsView from './views/WorkflowsView.vue'
+import type { ProjectView } from './types'
 
 const username = ref<string | null>(null)
 const checked = ref(false)
 const authError = ref('')
+const projects = ref<ProjectView[]>([])
 
 const links = [
   { path: '/', label: 'Home', icon: 'home' },
@@ -43,16 +45,44 @@ const itemRoute = computed(() => parseRepositoryItemsPath(currentPath.value))
 const pullRequestRoute = computed(() => parsePullRequestPath(currentPath.value))
 const projectRoute = computed(() => parseProjectPath(currentPath.value))
 
+async function loadProjects(): Promise<void> {
+  if (!username.value) {
+    projects.value = []
+    return
+  }
+  try {
+    projects.value = await api.projects()
+  } catch {
+    projects.value = []
+  }
+}
+
+function reloadProjects(): void {
+  void loadProjects()
+}
+
 onMounted(async () => {
   void loadIcons()
+  window.addEventListener('stove:projects-changed', reloadProjects)
   try {
     const me = await api.me()
     username.value = me.username
-    await applyUserSettings()
+    await Promise.all([applyUserSettings(), loadProjects()])
   } catch {
     username.value = null
+    projects.value = []
   } finally {
     checked.value = true
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('stove:projects-changed', reloadProjects)
+})
+
+watch(currentPath, () => {
+  if (username.value) {
+    void loadProjects()
   }
 })
 
@@ -68,6 +98,7 @@ async function applyUserSettings(): Promise<void> {
 function signedIn(name: string): void {
   username.value = name
   void applyUserSettings()
+  void loadProjects()
   navigate('/')
 }
 
@@ -79,6 +110,7 @@ async function signOut(): Promise<void> {
     authError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
   username.value = null
+  projects.value = []
   setTimeZone('UTC')
   navigate('/')
 }
@@ -114,15 +146,51 @@ async function signOut(): Promise<void> {
           </button>
           <div id="stove-nav" class="collapse navbar-collapse">
             <ul class="navbar-nav me-auto mb-2 mb-lg-0">
-              <li v-for="link in links" :key="link.path" class="nav-item">
+              <li
+                v-for="link in links"
+                :key="link.path"
+                class="nav-item"
+                :class="{ dropdown: link.path === '/projects' }"
+              >
+                <template v-if="link.path === '/projects'">
+                  <a
+                    class="nav-link dropdown-toggle"
+                    :class="{ active: currentPath === '/projects' || projectRoute !== null }"
+                    href="/projects"
+                    role="button"
+                    data-bs-toggle="dropdown"
+                    aria-expanded="false"
+                    @click.prevent
+                  >
+                    <MdIcon :name="link.icon" :size="16" class="me-1" />{{ link.label }}
+                  </a>
+                  <ul class="dropdown-menu">
+                    <li>
+                      <a
+                        class="dropdown-item"
+                        :class="{ active: currentPath === '/projects' }"
+                        href="/projects"
+                        @click.prevent="navigate('/projects')"
+                      >All projects</a>
+                    </li>
+                    <li v-if="projects.length > 0"><hr class="dropdown-divider" /></li>
+                    <li v-for="project in projects" :key="project.id">
+                      <a
+                        class="dropdown-item"
+                        :class="{ active: projectRoute === project.id }"
+                        :href="projectPath(project.id)"
+                        @click.prevent="navigate(projectPath(project.id))"
+                      >{{ project.name }}</a>
+                    </li>
+                    <li v-if="projects.length === 0">
+                      <span class="dropdown-item-text small text-muted">No projects yet</span>
+                    </li>
+                  </ul>
+                </template>
                 <a
+                  v-else
                   class="nav-link"
-                  :class="{
-                    active:
-                      link.path === '/projects'
-                        ? currentPath === '/projects' || projectRoute !== null
-                        : currentPath === link.path,
-                  }"
+                  :class="{ active: currentPath === link.path }"
                   :href="link.path"
                   @click.prevent="navigate(link.path)"
                 >
