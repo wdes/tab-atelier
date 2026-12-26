@@ -125,6 +125,8 @@ pub struct PullRequestComment {
     pub kind: String,
     #[serde(default)]
     pub state: Option<String>,
+    #[serde(default)]
+    pub reply_to_id: Option<String>,
 }
 
 /// One inline review thread on a pull/merge request file.

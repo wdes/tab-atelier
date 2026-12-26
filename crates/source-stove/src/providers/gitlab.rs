@@ -157,8 +157,12 @@ impl GitLabProvider {
                     .iter()
                     .any(|note| note.get("position").is_some_and(Value::is_object));
                 if !is_thread {
-                    for note in active_notes {
-                        if let Some(comment) = parse_gitlab_note(note, "comment", None, mr_web_url) {
+                    let root_id = active_notes.first().and_then(|note| optional_id_string(note));
+                    for (note_index, note) in active_notes.iter().enumerate() {
+                        if let Some(mut comment) = parse_gitlab_note(note, "comment", None, mr_web_url) {
+                            if note_index > 0 {
+                                comment.reply_to_id.clone_from(&root_id);
+                            }
                             comments.push(comment);
                         }
                     }
@@ -709,6 +713,7 @@ fn parse_gitlab_note(note: &Value, kind: &str, state: Option<String>, mr_web_url
         web_url,
         kind: kind.to_owned(),
         state,
+        reply_to_id: None,
     })
 }
 

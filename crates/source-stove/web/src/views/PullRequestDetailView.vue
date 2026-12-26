@@ -7,10 +7,12 @@ const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue
 import BackButton from '../components/BackButton.vue'
 import FormError from '../components/FormError.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
+import MarkdownBody from '../components/MarkdownBody.vue'
 import MdIcon from '../components/MdIcon.vue'
+import ReviewThread from '../components/ReviewThread.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { repositoryItemsPath } from '../router'
-import type { PullRequestDetailView, PullRequestFileView } from '../types'
+import type { PullRequestDetailView, PullRequestFileView, PullRequestThread } from '../types'
 
 const props = defineProps<{
   repositoryId: string
@@ -194,6 +196,26 @@ function clearImageErrors(file: PullRequestFileView): void {
     imageErrors.value = nextErrors
   }
 }
+
+function threadsForFile(file: PullRequestFileView): PullRequestThread[] {
+  return (detail.value?.threads ?? []).filter(
+    (thread) =>
+      thread.path === file.path ||
+      (file.old_path !== null && file.old_path !== undefined && thread.path === file.old_path),
+  )
+}
+
+const orphanThreads = computed(() => {
+  const files = detail.value?.files ?? []
+  return (detail.value?.threads ?? []).filter(
+    (thread) =>
+      !files.some(
+        (file) =>
+          thread.path === file.path ||
+          (file.old_path !== null && file.old_path !== undefined && thread.path === file.old_path),
+      ),
+  )
+})
 
 function disconnectLargeDiffObserver(): void {
   if (largeDiffObserver !== null) {
@@ -578,6 +600,10 @@ function reviewStateClass(state: string | null | undefined): string {
             v-for="comment in detail.comments"
             :key="`${comment.kind}-${comment.id}`"
             class="pr-comment"
+            :class="{
+              'pr-comment-reply':
+                comment.reply_to_id !== null && comment.reply_to_id !== undefined,
+            }"
           >
             <div class="d-flex flex-wrap align-items-center gap-2 mb-1 small">
               <strong>{{ comment.author?.name || comment.author?.username || 'Unknown' }}</strong>
@@ -602,62 +628,7 @@ function reviewStateClass(state: string | null | undefined): string {
                 Open
               </a>
             </div>
-            <div class="comment-body">{{ comment.body }}</div>
-          </article>
-        </div>
-      </section>
-
-      <section v-if="detail.threads.length > 0" class="card repo-card mb-3">
-        <div class="card-header bg-transparent d-flex align-items-center gap-2">
-          <strong>Review threads</strong>
-          <span class="badge text-bg-light">{{ detail.threads.length }}</span>
-        </div>
-        <div class="card-body d-flex flex-column gap-3">
-          <article v-for="thread in detail.threads" :key="`thread-${thread.id}`" class="review-thread">
-            <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small">
-              <code>{{ thread.path }}</code>
-              <span v-if="thread.line !== null && thread.line !== undefined" class="text-muted">
-                line {{ thread.line }}{{
-                  thread.side === 'old' ? ' (before)' : thread.side === 'new' ? ' (after)' : ''
-                }}
-              </span>
-              <span v-if="thread.outdated" class="badge text-bg-secondary">Outdated</span>
-              <span
-                class="badge"
-                :class="thread.resolved ? 'text-bg-success' : 'text-bg-warning'"
-              >
-                {{ thread.resolved ? 'Resolved' : 'Unresolved' }}
-              </span>
-            </div>
-            <pre v-if="thread.diff_hunk" class="thread-diff-hunk mb-2">{{ thread.diff_hunk }}</pre>
-            <div class="d-flex flex-column gap-2">
-              <div
-                v-for="(comment, commentIndex) in thread.comments"
-                :key="`${thread.id}-${comment.id}`"
-                class="pr-thread-comment"
-                :class="{ 'pr-thread-reply': commentIndex > 0 }"
-              >
-                <div class="d-flex flex-wrap align-items-center gap-2 mb-1 small">
-                  <strong>{{ comment.author?.name || comment.author?.username || 'Unknown' }}</strong>
-                  <span v-if="comment.author?.username" class="text-muted">
-                    @{{ comment.author.username }}
-                  </span>
-                  <span v-if="comment.created_at" class="text-muted">
-                    {{ formatDateTime(comment.created_at) }}
-                  </span>
-                  <a
-                    v-if="comment.web_url"
-                    :href="comment.web_url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="ms-auto small"
-                  >
-                    Open
-                  </a>
-                </div>
-                <div class="comment-body">{{ comment.body }}</div>
-              </div>
-            </div>
+            <MarkdownBody :source="comment.body" />
           </article>
         </div>
       </section>
@@ -745,52 +716,103 @@ function reviewStateClass(state: string | null | undefined): string {
                 <p v-if="file.binary" class="text-muted small mb-0">
                   No text source was provided for this SVG.
                 </p>
-                <DiffBlock v-else :diff="file.diff" :path="file.path" />
+                <DiffBlock
+                  v-else
+                  :diff="file.diff"
+                  :path="file.path"
+                  :threads="threadsForFile(file)"
+                />
               </div>
-              <div v-else class="image-diff-sides">
-                <figure v-for="side in imageSides(file)" :key="side.key" class="image-diff-side mb-0">
-                  <figcaption class="small text-muted mb-1">
-                    {{ side.label }} <code>{{ side.path }}</code>
-                  </figcaption>
-                  <p v-if="!side.sha" class="text-muted small mb-0">
-                    No commit reference is available for this side.
-                  </p>
-                  <template v-else>
-                    <a
-                      v-if="!imageErrors[side.key]"
-                      :href="side.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="image-diff-link"
-                      :aria-label="`Open ${side.label} image`"
-                    >
-                      <img
-                        :key="`${side.key}:${imageAttempts[side.key] ?? 0}`"
-                        :src="side.url"
-                        :alt="`${side.label} image for ${side.path}`"
-                        class="image-diff-preview"
-                        @error="markImageError(side.key)"
-                      />
-                    </a>
-                    <div v-else class="d-flex flex-wrap align-items-center gap-2">
-                      <p class="text-danger small mb-0">
-                        Could not load this image from the provider.
-                      </p>
-                      <button type="button" class="btn btn-outline-secondary btn-sm" @click="retryImage(side.key)">
-                        Retry
-                      </button>
-                    </div>
-                  </template>
-                </figure>
-              </div>
+              <template v-else>
+                <div class="image-diff-sides">
+                  <figure v-for="side in imageSides(file)" :key="side.key" class="image-diff-side mb-0">
+                    <figcaption class="small text-muted mb-1">
+                      {{ side.label }} <code>{{ side.path }}</code>
+                    </figcaption>
+                    <p v-if="!side.sha" class="text-muted small mb-0">
+                      No commit reference is available for this side.
+                    </p>
+                    <template v-else>
+                      <a
+                        v-if="!imageErrors[side.key]"
+                        :href="side.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="image-diff-link"
+                        :aria-label="`Open ${side.label} image`"
+                      >
+                        <img
+                          :key="`${side.key}:${imageAttempts[side.key] ?? 0}`"
+                          :src="side.url"
+                          :alt="`${side.label} image for ${side.path}`"
+                          class="image-diff-preview"
+                          @error="markImageError(side.key)"
+                        />
+                      </a>
+                      <div v-else class="d-flex flex-wrap align-items-center gap-2">
+                        <p class="text-danger small mb-0">
+                          Could not load this image from the provider.
+                        </p>
+                        <button
+                          type="button"
+                          class="btn btn-outline-secondary btn-sm"
+                          @click="retryImage(side.key)"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    </template>
+                  </figure>
+                </div>
+                <div
+                  v-if="threadsForFile(file).length > 0"
+                  class="d-flex flex-column gap-2 mt-3"
+                >
+                  <ReviewThread
+                    v-for="thread in threadsForFile(file)"
+                    :key="`image-${thread.id}`"
+                    :thread="thread"
+                  />
+                </div>
+              </template>
             </div>
-            <p v-else-if="file.binary" class="text-muted small mb-0">
-              No text diff was provided for this file (binary, rename-only or too large).
-            </p>
-            <DiffBlock v-else :diff="file.diff" :path="file.path" />
+            <template v-else-if="file.binary">
+              <p class="text-muted small mb-0">
+                No text diff was provided for this file (binary, rename-only or too large).
+              </p>
+              <div
+                v-if="threadsForFile(file).length > 0"
+                class="d-flex flex-column gap-2 mt-3"
+              >
+                <ReviewThread
+                  v-for="thread in threadsForFile(file)"
+                  :key="`binary-${thread.id}`"
+                  :thread="thread"
+                />
+              </div>
+            </template>
+            <DiffBlock
+              v-else
+              :diff="file.diff"
+              :path="file.path"
+              :threads="threadsForFile(file)"
+            />
           </div>
         </article>
       </div>
+      <section v-if="orphanThreads.length > 0" class="card repo-card mb-3">
+        <div class="card-header bg-transparent d-flex align-items-center gap-2">
+          <strong>Other review threads</strong>
+          <span class="badge text-bg-light">{{ orphanThreads.length }}</span>
+        </div>
+        <div class="card-body d-flex flex-column gap-3">
+          <ReviewThread
+            v-for="thread in orphanThreads"
+            :key="`orphan-${thread.id}`"
+            :thread="thread"
+          />
+        </div>
+      </section>
       <div class="d-flex justify-content-end mt-3">
         <button type="button" class="btn btn-primary" @click="openReviewModal('comment')">
           Leave review

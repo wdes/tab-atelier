@@ -837,6 +837,64 @@ table.table {
   overflow-wrap: anywhere;
 }
 
+.markdown-body {
+  overflow-wrap: anywhere;
+}
+
+.markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-paragraph {
+  margin: 0 0 0.5rem;
+  white-space: pre-wrap;
+}
+
+.markdown-heading {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0.5rem 0;
+}
+
+.markdown-inline-code {
+  padding: 0.05rem 0.3rem;
+  background: var(--stove-elevated);
+  border-radius: 0.25rem;
+  font-size: 0.85em;
+}
+
+.markdown-code {
+  padding: 0.6rem 0.75rem;
+  margin: 0 0 0.5rem;
+  background: var(--stove-elevated);
+  color: var(--stove-ink);
+  border-radius: 0.375rem;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.markdown-quote {
+  border-left: 3px solid var(--stove-border-strong);
+  padding-left: 0.75rem;
+  color: var(--stove-muted);
+  margin: 0 0 0.5rem;
+}
+
+.markdown-list {
+  padding-left: 1.25rem;
+  margin: 0 0 0.5rem;
+}
+
+.markdown-rule {
+  border-color: var(--stove-border);
+  margin: 0.75rem 0;
+}
+
+.markdown-body a {
+  color: var(--stove-accent);
+}
+
 .thread-diff-hunk {
   padding: 0.5rem 0.65rem;
   background: var(--stove-elevated);
@@ -848,10 +906,38 @@ table.table {
   white-space: pre;
 }
 
-.pr-thread-reply {
+.review-thread {
+  padding: 0.75rem;
+  border: 1px solid var(--stove-border);
+  border-radius: 0.375rem;
+  background: var(--stove-panel);
+  margin-bottom: 0.5rem;
+}
+
+.review-thread-embedded {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  margin-bottom: 0;
+}
+
+.diff-review-threads {
+  padding: 0.5rem 0.75rem;
+}
+
+.diff-unmatched-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.pr-thread-reply,
+.pr-comment-reply {
   margin-left: 1.25rem;
   padding-left: 0.75rem;
-  border-left: 2px solid var(--stove-border);
+  border-left: 3px solid var(--stove-border-strong);
 }
 
 .text-bg-merged {

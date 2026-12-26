@@ -847,6 +847,8 @@ export interface components {
             /** @default  */
             kind: string;
             /** @default null */
+            reply_to_id: string | null;
+            /** @default null */
             state: string | null;
             /** @default null */
             updated_at: string | null;

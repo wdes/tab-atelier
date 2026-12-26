@@ -1,10 +1,14 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
 import { computed } from 'vue'
-import { DiffModeEnum, DiffView } from '@git-diff-view/vue'
+import { DiffModeEnum, DiffView, highlighter } from '@git-diff-view/vue'
 import { resolvedTheme } from '../theme'
+import type { PullRequestThread } from '../types'
+import ReviewThread from './ReviewThread.vue'
 
-const props = defineProps<{ diff: string; path?: string }>()
+const props = defineProps<{ diff: string; path?: string; threads?: PullRequestThread[] }>()
+
+highlighter.setMaxLineToIgnoreSyntax(20_000)
 
 function parseFileNames(diff: string, fallback: string): { oldName: string; newName: string } {
   let oldName = fallback
@@ -44,7 +48,13 @@ function languageFor(path: string): string {
     json: 'json',
     jsx: 'javascript',
     md: 'markdown',
+    phtml: 'php',
     php: 'php',
+    php3: 'php',
+    php4: 'php',
+    php5: 'php',
+    phps: 'php',
+    inc: 'php',
     py: 'python',
     rb: 'ruby',
     rs: 'rust',
@@ -80,11 +90,105 @@ const gutterStyle = computed(() => ({
   '--stove-diff-digits': String(maxLineDigits(props.diff)),
 }))
 
+function collectDiffLines(diff: string): { old: Set<number>; new: Set<number> } {
+  const oldLines = new Set<number>()
+  const newLines = new Set<number>()
+  let oldLine = 0
+  let newLine = 0
+  let inHunk = false
+  for (const line of diff.split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line)
+    if (hunk) {
+      oldLine = Number(hunk[1] ?? 0)
+      newLine = Number(hunk[3] ?? 0)
+      inHunk = true
+      continue
+    }
+    if (!inHunk) {
+      continue
+    }
+    if (line.startsWith('+')) {
+      newLines.add(newLine)
+      newLine += 1
+    } else if (line.startsWith('-')) {
+      oldLines.add(oldLine)
+      oldLine += 1
+    } else if (line.startsWith(' ')) {
+      oldLines.add(oldLine)
+      newLines.add(newLine)
+      oldLine += 1
+      newLine += 1
+    }
+  }
+  return { old: oldLines, new: newLines }
+}
+
+interface ThreadExtendData {
+  oldFile: Record<string, { data: PullRequestThread[] }>
+  newFile: Record<string, { data: PullRequestThread[] }>
+}
+
+const lineThreads = computed(() => {
+  const oldFile: ThreadExtendData['oldFile'] = {}
+  const newFile: ThreadExtendData['newFile'] = {}
+  const unmatched: PullRequestThread[] = []
+  const lines = collectDiffLines(props.diff)
+  const push = (
+    bucket: Record<string, { data: PullRequestThread[] }>,
+    key: string,
+    thread: PullRequestThread,
+  ): void => {
+    const existing = bucket[key]
+    if (existing) {
+      existing.data.push(thread)
+    } else {
+      bucket[key] = { data: [thread] }
+    }
+  }
+  for (const thread of props.threads ?? []) {
+    const lineNumber = thread.line
+    if (lineNumber === null || lineNumber === undefined) {
+      unmatched.push(thread)
+      continue
+    }
+    const key = String(lineNumber)
+    const oldMatch = lines.old.has(lineNumber)
+    const newMatch = lines.new.has(lineNumber)
+    if (thread.side === 'old' && oldMatch) {
+      push(oldFile, key, thread)
+      continue
+    }
+    if (thread.side === 'new' && newMatch) {
+      push(newFile, key, thread)
+      continue
+    }
+    if (newMatch) {
+      push(newFile, key, thread)
+      continue
+    }
+    if (oldMatch) {
+      push(oldFile, key, thread)
+      continue
+    }
+    unmatched.push(thread)
+  }
+  return { oldFile, newFile, unmatched }
+})
+
+const extendData = computed<ThreadExtendData>(() => ({
+  oldFile: lineThreads.value.oldFile,
+  newFile: lineThreads.value.newFile,
+}))
+
+function slotThreads(data: PullRequestThread[] | undefined): PullRequestThread[] {
+  return data ?? []
+}
+
 const prepared = computed(() => {
   try {
     const fallback = props.path?.split('/').pop() ?? 'file'
     const { oldName, newName } = parseFileNames(props.diff, fallback)
-    const language = languageFor(newName)
+    const language = languageFor(props.path ?? newName)
     return {
       oldFile: { fileName: oldName, fileLang: language },
       newFile: { fileName: newName, fileLang: language },
@@ -101,11 +205,30 @@ const prepared = computed(() => {
     <DiffView
       v-if="prepared"
       :data="prepared"
+      :extend-data="extendData"
       :diff-view-mode="DiffModeEnum.Unified"
       :diff-view-theme="resolvedTheme"
-      :diff-view-highlight="props.diff.length <= 120000"
+      :diff-view-highlight="props.diff.length <= 500000"
       diff-view-wrap
-    />
+    >
+      <template #extend="{ data }">
+        <div class="diff-review-threads">
+          <ReviewThread
+            v-for="thread in slotThreads(data)"
+            :key="thread.id"
+            :thread="thread"
+            :show-location="false"
+          />
+        </div>
+      </template>
+    </DiffView>
     <pre v-else class="small bg-dark text-light rounded p-2 mb-0 workflow-output">{{ props.diff }}</pre>
+    <div v-if="lineThreads.unmatched.length > 0" class="diff-unmatched-threads">
+      <ReviewThread
+        v-for="thread in lineThreads.unmatched"
+        :key="`unmatched-${thread.id}`"
+        :thread="thread"
+      />
+    </div>
   </div>
 </template>

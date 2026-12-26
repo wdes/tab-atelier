@@ -850,6 +850,7 @@ fn parse_gitea_comment(item: &Value, kind: &str, state: Option<String>) -> Optio
         web_url: string_field(item, "html_url"),
         kind: kind.to_owned(),
         state,
+        reply_to_id: None,
     })
 }
 

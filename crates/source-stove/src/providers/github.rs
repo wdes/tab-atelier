@@ -504,6 +504,7 @@ fn parse_github_comment(item: &Value, kind: &str, state: Option<String>) -> Opti
         web_url: string_field(item, "html_url"),
         kind: kind.to_owned(),
         state,
+        reply_to_id: None,
     })
 }
 

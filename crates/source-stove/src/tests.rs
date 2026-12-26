@@ -575,10 +575,16 @@ fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
         }
         if path.starts_with("/api/v4/projects/42/merge_requests/9/discussions?") {
             return MockResponse::json(json!([
-                {"id": "disc-general", "notes": [{
-                    "id": 1, "body": "General note", "system": false, "resolvable": false,
-                    "author": {"name": "Alice", "username": "alice"}, "created_at": "2026-01-01T00:01:00Z"
-                }]},
+                {"id": "disc-general", "notes": [
+                    {
+                        "id": 1, "body": "General note", "system": false, "resolvable": false,
+                        "author": {"name": "Alice", "username": "alice"}, "created_at": "2026-01-01T00:01:00Z"
+                    },
+                    {
+                        "id": 5, "body": "General reply", "system": false, "resolvable": false,
+                        "author": {"name": "Bob", "username": "bob"}, "created_at": "2026-01-01T00:01:30Z"
+                    }
+                ]},
                 {"id": "disc-open", "notes": [
                     {"id": 2, "body": "Line note", "system": false, "resolvable": true, "resolved": false,
                      "author": {"name": "Alice", "username": "alice"}, "created_at": "2026-01-01T00:02:00Z",
@@ -630,8 +636,11 @@ fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
         .unwrap()
         .fetch_pull_request_detail(&source, &repository, 9, &actor)
         .unwrap();
-    assert_eq!(detail.comments.len(), 1);
+    assert_eq!(detail.comments.len(), 2);
     assert_eq!(detail.comments[0].body, "General note");
+    assert_eq!(detail.comments[0].reply_to_id, None);
+    assert_eq!(detail.comments[1].body, "General reply");
+    assert_eq!(detail.comments[1].reply_to_id.as_deref(), Some("1"));
     assert_eq!(
         detail.comments[0].web_url.as_deref(),
         Some("https://gitlab.test/acme/widget/-/merge_requests/9#note_1")

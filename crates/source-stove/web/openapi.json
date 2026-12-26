@@ -411,6 +411,13 @@
             "default": "",
             "type": "string"
           },
+          "reply_to_id": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "default": null,
             "type": [
