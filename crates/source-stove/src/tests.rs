@@ -234,11 +234,195 @@ fn email_headers_unfold_and_provider_headers_are_recognised() {
 }
 
 #[test]
+fn provider_email_headers_extract_instance_kind_and_number() {
+    let registry = ProviderRegistry::builtin(Arc::new(crate::audit::AuditLog::memory()));
+
+    let github = EmailHeaders::parse(
+        b"X-GitHub-Reason: pull\r\nMessage-Id: <acme/widget/pull/20738@github.com>\r\nX-GitHub-Event: pull_request\r\n",
+    );
+    let github = registry.match_email(&github).unwrap();
+    assert_eq!(github.provider, "github");
+    assert_eq!(github.repo_path, "acme/widget");
+    assert_eq!(github.instance, "github.com");
+    assert_eq!(github.kind, Some(crate::providers::EmailEventKind::PullRequest));
+    assert_eq!(github.number, Some(20738));
+
+    let gitea = EmailHeaders::parse(
+        b"X-Gitea-Issue-ID: 1522\r\nX-Gitea-Issue-Link: https://git.example.test/acme/widget/pulls/1522\r\nX-Gitea-Reason: pull\r\nX-Gitea-Repository-Link: https://git.example.test/acme/widget\r\nX-Gitea-Repository-Path: acme/widget\r\nX-Gitea-Sender: bot\r\n",
+    );
+    let gitea = registry.match_email(&gitea).unwrap();
+    assert_eq!(gitea.provider, "gitea");
+    assert_eq!(gitea.repo_path, "acme/widget");
+    assert_eq!(gitea.instance, "git.example.test");
+    assert_eq!(gitea.kind, Some(crate::providers::EmailEventKind::PullRequest));
+    assert_eq!(gitea.number, Some(1522));
+
+    let gitlab_issue = EmailHeaders::parse(
+        b"X-GitLab-Project: widget\r\nX-GitLab-Project-Id: 12\r\nX-GitLab-Project-Path: team/widget\r\nList-Id: team/widget <12.widget.team.git.example.test>\r\nList-Unsubscribe: <https://git.example.test/-/namespace/21/sent_notifications/token/unsubscribe>\r\nX-GitLab-Issue-ID: 252\r\nX-GitLab-Issue-IID: 11\r\nX-GitLab-Issue-State: opened\r\nX-Origin-Message-Id: <issue_252@git.example.test>\r\n",
+    );
+    let gitlab_issue = registry.match_email(&gitlab_issue).unwrap();
+    assert_eq!(gitlab_issue.provider, "gitlab");
+    assert_eq!(gitlab_issue.repo_path, "team/widget");
+    assert_eq!(gitlab_issue.instance, "git.example.test");
+    assert_eq!(gitlab_issue.kind, Some(crate::providers::EmailEventKind::Issue));
+    assert_eq!(gitlab_issue.number, Some(11));
+
+    let gitlab_mr = EmailHeaders::parse(
+        b"X-GitLab-Project-Path: team/widget\r\nX-GitLab-MergeRequest-ID: 1246\r\nX-GitLab-MergeRequest-IID: 366\r\nX-GitLab-MergeRequest-State: opened\r\nX-Origin-Message-Id: <digest@git.example.test>\r\nList-Id: team/widget <12.widget.team.git.example.test>\r\n",
+    );
+    let gitlab_mr = registry.match_email(&gitlab_mr).unwrap();
+    assert_eq!(gitlab_mr.provider, "gitlab");
+    assert_eq!(gitlab_mr.repo_path, "team/widget");
+    assert_eq!(gitlab_mr.instance, "git.example.test");
+    assert_eq!(gitlab_mr.kind, Some(crate::providers::EmailEventKind::PullRequest));
+    assert_eq!(gitlab_mr.number, Some(366));
+}
+
+#[test]
+fn event_instance_matching_is_scoped_to_source_host_and_port() {
+    use crate::providers::instance_matches_source;
+    assert!(instance_matches_source("git.example.test", "https://git.example.test"));
+    assert!(instance_matches_source(
+        "repo.org.git.example.test",
+        "https://git.example.test"
+    ));
+    assert!(!instance_matches_source("git.other.test", "https://git.example.test"));
+    assert!(instance_matches_source(
+        "git.example.test:8443",
+        "https://git.example.test:8443"
+    ));
+    assert!(!instance_matches_source(
+        "git.example.test:9999",
+        "https://git.example.test:8443"
+    ));
+    assert!(instance_matches_source("127.0.0.1:4321", "http://127.0.0.1:4321"));
+    assert!(!instance_matches_source("127.0.0.1:4000", "http://127.0.0.1:4321"));
+}
+
+#[test]
+fn realtime_hub_delivers_messages_only_to_the_subscribed_user() {
+    let hub = crate::realtime::RealtimeHub::default();
+    let (alice_id, mut alice) = hub.subscribe("alice");
+    let (_bob_id, mut bob) = hub.subscribe("bob");
+    hub.publish("alice", &crate::realtime::RealtimeMessage::Ping { at: 1_700_000_000 });
+    let text = alice.try_recv().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["type"], "ping");
+    assert_eq!(value["at"], 1_700_000_000);
+    assert!(bob.try_recv().is_err());
+    hub.unsubscribe("alice", alice_id);
+    hub.publish("alice", &crate::realtime::RealtimeMessage::Ping { at: 1_700_000_001 });
+    assert!(alice.try_recv().is_err());
+}
+
+#[test]
+fn realtime_websocket_requires_authentication() {
+    let (_dir, state) = test_support::test_app("realtime-auth");
+    let rocket = build_rocket(Arc::clone(&state), "127.0.0.1:0".parse().unwrap());
+    let client = Client::tracked(rocket).unwrap();
+    let response = client.get("/api/ws").dispatch();
+    assert_eq!(response.status(), Status::Unauthorized);
+}
+
+#[test]
+fn apply_event_publishes_scoped_realtime_update_for_matching_instance() {
+    let (_dir, state) = test_support::test_app("event-live");
+    let mut source_one = source_for("gitea", "https://git-one.test");
+    source_one.id = "source-one".to_owned();
+    let mut source_two = source_for("gitea", "https://git-two.test");
+    source_two.id = "source-two".to_owned();
+    let repo_one = Repository {
+        id: "repo-one".to_owned(),
+        source_id: source_one.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "1".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://git-one.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: false,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    let repo_two = Repository {
+        id: "repo-two".to_owned(),
+        source_id: source_two.id.clone(),
+        ..repo_one.clone()
+    };
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source_one);
+        user.sources.push(source_two);
+        user.repositories.push(repo_one);
+        user.repositories.push(repo_two);
+        data.save().unwrap();
+    }
+    let (alice_id, mut alice) = state.realtime.subscribe("alice");
+    let (_bob_id, mut bob) = state.realtime.subscribe("bob");
+    let event = EmailEvent::new(
+        "imap-1",
+        "INBOX",
+        7,
+        EmailSignal {
+            provider: "gitea".to_owned(),
+            repo_path: "acme/widget".to_owned(),
+            instance: "git-one.test".to_owned(),
+            event_type: Some("pull".to_owned()),
+            kind: Some(crate::providers::EmailEventKind::PullRequest),
+            number: Some(42),
+        },
+        EmailHeaders::default(),
+    );
+    service::apply_event(&state, "alice", &event, &crate::audit::AuditActor::automation()).unwrap();
+    let text = alice.try_recv().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["type"], "email_event");
+    assert_eq!(value["repository_id"], "repo-one");
+    assert_eq!(value["repository_path"], "acme/widget");
+    assert_eq!(value["repository_name"], "widget");
+    assert_eq!(value["provider"], "gitea");
+    assert_eq!(value["instance"], "git-one.test");
+    assert_eq!(value["event_kind"], "pull_request");
+    assert_eq!(value["number"], 42);
+    assert_eq!(value["event_type"], "pull");
+    assert!(alice.try_recv().is_err());
+    assert!(bob.try_recv().is_err());
+    state.realtime.unsubscribe("alice", alice_id);
+    let data = state.lock_data();
+    let user = data.user("alice").unwrap();
+    let one = user
+        .repositories
+        .iter()
+        .find(|repository| repository.id == "repo-one")
+        .unwrap();
+    let two = user
+        .repositories
+        .iter()
+        .find(|repository| repository.id == "repo-two")
+        .unwrap();
+    assert!(one.last_event_at.is_some());
+    assert!(two.last_event_at.is_none());
+}
+
+#[test]
 fn event_router_allows_future_event_types_to_be_filtered() {
     let signal = EmailSignal {
         provider: "github".to_owned(),
         repo_path: "acme/widget".to_owned(),
+        instance: "github.com".to_owned(),
         event_type: Some("pull_request".to_owned()),
+        kind: None,
+        number: None,
     };
     let event = EmailEvent::new("account", "INBOX", 10, signal, EmailHeaders::default());
     let mut router = EventRouter::default_routes();
@@ -254,7 +438,10 @@ fn event_router_allows_future_event_types_to_be_filtered() {
     let issue_signal = EmailSignal {
         provider: "github".to_owned(),
         repo_path: "acme/widget".to_owned(),
+        instance: "github.com".to_owned(),
         event_type: Some("issues".to_owned()),
+        kind: None,
+        number: None,
     };
     let issue_event = EmailEvent::new("account", "INBOX", 11, issue_signal, EmailHeaders::default());
     assert_eq!(router.actions_for(&issue_event).len(), 1);
@@ -345,11 +532,11 @@ fn serve_imap_connection(mut stream: TcpStream) {
                     let headers = [
                         (
                             10_u32,
-                            "List-ID: acme/widget <widget.acme.github.com>\r\nX-GitHub-Event: issues\r\n\r\n",
+                            "List-ID: acme/widget <widget.acme.github.com>\r\nX-GitHub-Event: issues\r\nMessage-ID: <acme/widget/issues/10@127.0.0.1>\r\n\r\n",
                         ),
                         (
                             11_u32,
-                            "X-Gitea-Repository-Path: acme/widget\r\nX-Gitea-Event: pull_request\r\n\r\n",
+                            "X-Gitea-Repository-Path: acme/widget\r\nX-Gitea-Repository-Link: https://127.0.0.1/acme/widget\r\nX-Gitea-Issue-ID: 11\r\nX-Gitea-Issue-Link: https://127.0.0.1/acme/widget/pulls/11\r\nX-Gitea-Event: pull_request\r\nX-Gitea-Reason: pull\r\n\r\n",
                         ),
                     ];
                     let mut result = std::io::Result::Ok(());
@@ -430,9 +617,15 @@ fn imap_connector_lists_folders_baselines_and_fetches_new_headers() {
     let github = registry.match_email(&folder.emails[0].headers).unwrap();
     assert_eq!(github.provider, "github");
     assert_eq!(github.repo_path, "acme/widget");
+    assert_eq!(github.instance, "127.0.0.1");
+    assert_eq!(github.kind, Some(crate::providers::EmailEventKind::Issue));
+    assert_eq!(github.number, Some(10));
     let gitea = registry.match_email(&folder.emails[1].headers).unwrap();
     assert_eq!(gitea.provider, "gitea");
     assert_eq!(gitea.repo_path, "acme/widget");
+    assert_eq!(gitea.instance, "127.0.0.1");
+    assert_eq!(gitea.kind, Some(crate::providers::EmailEventKind::PullRequest));
+    assert_eq!(gitea.number, Some(11));
 
     watched.folders[0].last_uid = 11;
     let no_new = crate::imap::poll_account(&watched).unwrap();
@@ -2067,7 +2260,10 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
         EmailSignal {
             provider: "github".to_owned(),
             repo_path: "acme/widget".to_owned(),
+            instance: "127.0.0.1".to_owned(),
             event_type: Some("issues".to_owned()),
+            kind: None,
+            number: None,
         },
         EmailHeaders::default(),
     );
@@ -3322,7 +3518,10 @@ fn apply_event_refreshes_only_enabled_repositories() {
         EmailSignal {
             provider: "github".to_owned(),
             repo_path: "ACME/WIDGET".to_owned(),
+            instance: "127.0.0.1".to_owned(),
             event_type: Some("issues".to_owned()),
+            kind: None,
+            number: None,
         },
         EmailHeaders::default(),
     );

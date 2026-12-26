@@ -7,6 +7,7 @@ import MdIcon from './components/MdIcon.vue'
 import { loadIcons } from './icons'
 import { setTimeZone } from './datetime'
 import { currentPath, navigate, parseProjectPath, parsePullRequestPath, parseRepositoryItemsPath, projectPath } from './router'
+import { connectRealtime, disconnectRealtime } from './realtime'
 import ApprovalView from './views/ApprovalsView.vue'
 import AuditView from './views/AuditView.vue'
 import DismissedView from './views/DismissedView.vue'
@@ -78,6 +79,15 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('stove:projects-changed', reloadProjects)
+  disconnectRealtime()
+})
+
+watch(username, (name) => {
+  if (name) {
+    connectRealtime(name)
+  } else {
+    disconnectRealtime()
+  }
 })
 
 watch(currentPath, () => {
@@ -110,6 +120,7 @@ async function signOut(): Promise<void> {
     authError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
   username.value = null
+  disconnectRealtime()
   projects.value = []
   setTimeZone('UTC')
   navigate('/')

@@ -17,7 +17,10 @@ use crate::data::{
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
-use crate::providers::{IssueItem, PullRequestItem, image_content_type_for_path, sort_issues, sort_pull_requests};
+use crate::providers::{
+    IssueItem, PullRequestItem, image_content_type_for_path, instance_matches_source, sort_issues, sort_pull_requests,
+};
+use crate::realtime::RealtimeMessage;
 use crate::server::AppState;
 use crate::util::now_unix;
 
@@ -368,21 +371,39 @@ pub(crate) fn apply_event(
     if actions.is_empty() || !actions.contains(&EventAction::RefreshCounts) {
         return Ok(());
     }
-    let refresh_ids = {
+    let (refresh_ids, notifications, event_at) = {
         let mut data = state.lock_data();
         let user = data.user_mut(username);
         let now = now_unix();
+        let source_instances = user
+            .sources
+            .iter()
+            .map(|source| (source.id.clone(), source.base_url.clone()))
+            .collect::<Vec<_>>();
         let mut refresh_ids = Vec::new();
         let mut matched_ids = Vec::new();
+        let mut notifications = Vec::new();
         let mut changed = false;
-        for repository in user.repositories.iter_mut().filter(|repository| {
-            !repository.archived
-                && repository.available
-                && repository.provider == event.provider
-                && repository.path.eq_ignore_ascii_case(&event.repo_path)
-        }) {
+        for repository in &mut user.repositories {
+            if repository.archived
+                || !repository.available
+                || repository.provider != event.provider
+                || !repository.path.eq_ignore_ascii_case(&event.repo_path)
+            {
+                continue;
+            }
+            let Some((_, source_base_url)) = source_instances
+                .iter()
+                .find(|(source_id, _)| source_id == &repository.source_id)
+            else {
+                continue;
+            };
+            if !instance_matches_source(&event.instance, source_base_url) {
+                continue;
+            }
             repository.last_event_at = Some(now);
             matched_ids.push(repository.id.clone());
+            notifications.push((repository.id.clone(), repository.path.clone(), repository.name.clone()));
             changed = true;
             if repository.setup && !repository.dismissed {
                 refresh_ids.push(repository.id.clone());
@@ -400,8 +421,27 @@ pub(crate) fn apply_event(
         if changed {
             data.save()?;
         }
-        refresh_ids
+        (refresh_ids, notifications, now)
     };
+    let event_id = uuid::Uuid::new_v4().to_string();
+    let event_kind = event.kind_label().to_owned();
+    for (repository_id, repository_path, repository_name) in notifications {
+        state.realtime.publish(
+            username,
+            &RealtimeMessage::EmailEvent {
+                id: event_id.clone(),
+                at: event_at,
+                repository_id,
+                repository_path,
+                repository_name,
+                provider: event.provider.clone(),
+                instance: event.instance.clone(),
+                event_kind: event_kind.clone(),
+                number: event.number,
+                event_type: event.event_type.clone(),
+            },
+        );
+    }
     for repository_id in refresh_ids {
         refresh_counts(state, username, &repository_id, actor)?;
     }

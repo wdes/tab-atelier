@@ -4932,6 +4932,23 @@
           "Workflows"
         ]
       }
+    },
+    "/api/ws": {
+      "get": {
+        "operationId": "realtime.websocket",
+        "responses": {
+          "101": {
+            "description": "Switching protocols to the authenticated WebSocket stream"
+          },
+          "401": {
+            "description": "Missing or invalid credential."
+          }
+        },
+        "summary": "Authenticated live update WebSocket",
+        "tags": [
+          "Realtime"
+        ]
+      }
     }
   },
   "servers": [
@@ -4984,6 +5001,10 @@
     {
       "description": "Workflow worker pool.",
       "name": "Workers"
+    },
+    {
+      "description": "Authenticated live update WebSocket.",
+      "name": "Realtime"
     },
     {
       "description": "Material Design icon paths.",

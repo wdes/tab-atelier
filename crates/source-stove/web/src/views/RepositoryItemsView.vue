@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, errorMessage } from '../api'
 import { formatDate } from '../datetime'
 import BackButton from '../components/BackButton.vue'
+import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
+import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { navigate, pullRequestPath } from '../router'
 import type {
   IssueItem,
@@ -25,6 +27,8 @@ const error = ref('')
 const repository = ref<RepositoryView | null>(null)
 const issues = ref<IssueItem[]>([])
 const pullRequests = ref<PullRequestItem[]>([])
+const pendingUpdate = ref<RealtimeUpdate | null>(null)
+let stopRealtimeUpdates: (() => void) | null = null
 
 async function fetchListing(): Promise<void> {
   if (props.kind === 'issues') {
@@ -65,8 +69,34 @@ async function refreshAll(): Promise<void> {
   }
 }
 
-watch(() => [props.repositoryId, props.kind], load)
-onMounted(load)
+async function refreshFromToast(): Promise<void> {
+  pendingUpdate.value = null
+  await refreshAll()
+}
+
+function onRouteChange(): void {
+  pendingUpdate.value = null
+  void load()
+}
+
+watch(() => [props.repositoryId, props.kind], onRouteChange)
+onMounted(() => {
+  stopRealtimeUpdates = onRealtimeUpdate((update) => {
+    if (update.repositoryId !== props.repositoryId) {
+      return
+    }
+    const expectedKind = props.kind === 'issues' ? 'issue' : 'pull_request'
+    if (update.eventKind !== expectedKind) {
+      return
+    }
+    pendingUpdate.value = update
+  })
+  void load()
+})
+onBeforeUnmount(() => {
+  stopRealtimeUpdates?.()
+  stopRealtimeUpdates = null
+})
 
 const pullRequestGroups = computed(() => {
   const groups = new Map<string, PullRequestItem[]>()
@@ -358,5 +388,11 @@ function initials(person: Person): string {
         </section>
       </div>
     </template>
+    <LiveUpdateToast
+      :update="pendingUpdate"
+      :busy="refreshing"
+      @refresh="refreshFromToast"
+      @dismiss="pendingUpdate = null"
+    />
   </div>
 </template>

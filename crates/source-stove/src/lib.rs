@@ -16,6 +16,7 @@ pub mod icons;
 pub mod imap;
 pub mod openapi;
 pub mod providers;
+pub mod realtime;
 mod routes;
 pub mod server;
 pub mod service;

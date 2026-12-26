@@ -19,6 +19,7 @@ use crate::config;
 use crate::data::DataStore;
 use crate::events::EventRouter;
 use crate::providers::ProviderRegistry;
+use crate::realtime::RealtimeHub;
 use crate::users::UserStore;
 use crate::util::ensure_owned_state_dir;
 use crate::workers::{
@@ -35,6 +36,7 @@ pub struct AppState {
     pub providers: Arc<ProviderRegistry>,
     pub events: Arc<EventRouter>,
     pub audit: Arc<AuditLog>,
+    pub realtime: RealtimeHub,
     pub workers: Arc<WorkerPool>,
     pub workflow_completion_rx: Mutex<Option<Receiver<JobCompletion>>>,
     pub worker_socket: PathBuf,
@@ -67,6 +69,7 @@ impl AppState {
             providers: Arc::new(ProviderRegistry::builtin(Arc::clone(&audit))),
             events: Arc::new(EventRouter::default_routes()),
             audit,
+            realtime: RealtimeHub::default(),
             workers,
             workflow_completion_rx: Mutex::new(Some(workflow_completion_rx)),
             worker_socket,

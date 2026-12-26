@@ -6,7 +6,9 @@
 
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use rocket::futures::{SinkExt, StreamExt};
 use rocket::serde::Deserialize;
 use rocket::serde::json::Json;
 use rocket::{State, delete, get, options, patch, post, put};
@@ -22,6 +24,7 @@ use crate::data::{
 use crate::imap::validate_security;
 use crate::providers::ProviderDescriptor;
 use crate::providers::{IssueItem, PullRequestItem};
+use crate::realtime::RealtimeMessage;
 use crate::server::{AppState, AuthUser, api_error};
 use crate::service;
 use crate::util::now_unix;
@@ -1168,6 +1171,57 @@ pub async fn pull_request_image(
     }
 }
 
+#[get("/api/ws")]
+pub fn realtime_socket(user: AuthUser, ws: ws::WebSocket, state: Held<'_>) -> ws::Channel<'static> {
+    let state = state_of(state);
+    let username = user.username;
+    ws.channel(move |mut stream| {
+        Box::pin(async move {
+            let (subscriber_id, mut receiver) = state.realtime.subscribe(&username);
+            let hello = RealtimeMessage::Connected { at: now_unix() };
+            if stream.send(ws::Message::Text(hello.json_text())).await.is_err() {
+                state.realtime.unsubscribe(&username, subscriber_id);
+                return Ok(());
+            }
+            let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
+            heartbeat.tick().await;
+            loop {
+                tokio::select! {
+                    incoming = stream.next() => {
+                        match incoming {
+                            Some(Ok(ws::Message::Close(_)) | Err(_)) | None => break,
+                            Some(Ok(ws::Message::Ping(payload))) => {
+                                if stream.send(ws::Message::Pong(payload)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Some(Ok(_)) => {}
+                        }
+                    }
+                    outgoing = receiver.recv() => {
+                        match outgoing {
+                            Some(text) => {
+                                if stream.send(ws::Message::Text(text)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    _ = heartbeat.tick() => {
+                        let ping = RealtimeMessage::Ping { at: now_unix() };
+                        if stream.send(ws::Message::Text(ping.json_text())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            state.realtime.unsubscribe(&username, subscriber_id);
+            Ok(())
+        })
+    })
+}
+
 #[get("/openapi.json")]
 pub fn openapi_document() -> (rocket::http::ContentType, String) {
     (rocket::http::ContentType::JSON, crate::openapi::json_document())
@@ -1355,6 +1409,7 @@ pub fn all() -> Vec<rocket::Route> {
         pull_request_file_review,
         pull_request_review_action,
         pull_request_image,
+        realtime_socket,
         openapi_document,
         icons,
         list_workflows,

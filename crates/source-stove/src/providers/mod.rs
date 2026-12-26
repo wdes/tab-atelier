@@ -232,12 +232,155 @@ impl EmailHeaders {
     }
 }
 
+/// What kind of repository item an email notification refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailEventKind {
+    Issue,
+    PullRequest,
+}
+
+impl EmailEventKind {
+    /// Stable lowercase label used in events and the frontend.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Issue => "issue",
+            Self::PullRequest => "pull_request",
+        }
+    }
+}
+
 /// A repository event recognised in an email by a provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EmailSignal {
     pub provider: String,
     pub repo_path: String,
+    pub instance: String,
     pub event_type: Option<String>,
+    pub kind: Option<EmailEventKind>,
+    pub number: Option<u64>,
+}
+
+fn format_host_port(host: String, port: Option<u16>) -> String {
+    match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    }
+}
+
+fn host_port_from_url(url: &Url) -> Option<String> {
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some(format_host_port(host, url.port()))
+}
+
+/// Lower-cased host (with non-default port when present) from an absolute URL.
+#[must_use]
+pub(crate) fn host_from_url(value: &str) -> Option<String> {
+    let trimmed = value.trim().trim_matches(['<', '>']);
+    let url = Url::parse(trimmed).ok()?;
+    host_port_from_url(&url)
+}
+
+/// Lower-cased host from a header that may contain an angle-bracketed URL.
+#[must_use]
+pub(crate) fn host_from_url_header(value: &str) -> Option<String> {
+    for token in value
+        .split(|character: char| character.is_whitespace() || character == ',' || character == '<' || character == '>')
+    {
+        let token = token.trim();
+        if (token.starts_with("http://") || token.starts_with("https://"))
+            && let Some(host) = host_from_url(token)
+        {
+            return Some(host);
+        }
+    }
+    None
+}
+
+fn host_port_from_token(value: &str) -> Option<String> {
+    let trimmed = value.trim().trim_matches(['<', '>', ',', ';']).trim_end_matches('.');
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return None;
+    }
+    let url = Url::parse(&format!("https://{trimmed}")).ok()?;
+    host_port_from_url(&url)
+}
+
+/// Lower-cased host from an email Message-Id domain.
+#[must_use]
+pub(crate) fn host_from_message_id(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let inner = trimmed
+        .split_once('<')
+        .map_or(trimmed, |(_, rest)| {
+            rest.split_once('>').map_or(rest, |(inside, _)| inside)
+        })
+        .trim();
+    let (_, domain) = inner.rsplit_once('@')?;
+    host_port_from_token(domain)
+}
+
+/// Lower-cased host suffix from a List-Id bracket domain.
+#[must_use]
+pub(crate) fn host_from_list_id(value: &str) -> Option<String> {
+    let (_, rest) = value.split_once('<')?;
+    let inside = rest.split_once('>').map_or(rest, |(inside, _)| inside).trim();
+    let token = inside.split_whitespace().next()?;
+    host_port_from_token(token)
+}
+
+/// Lower-cased host from a value that may be a URL, header list, or bare host.
+#[must_use]
+pub(crate) fn host_from_value(value: &str) -> Option<String> {
+    host_from_url_header(value)
+        .or_else(|| host_from_url(value))
+        .or_else(|| host_port_from_token(value))
+}
+
+/// Extract the trailing numeric path segment from a provider link.
+#[must_use]
+pub(crate) fn trailing_path_number(value: &str) -> Option<u64> {
+    let trimmed = value.trim().trim_matches(['<', '>']);
+    let url = Url::parse(trimmed).ok()?;
+    let segment = url.path_segments()?.rfind(|part| !part.is_empty())?;
+    segment.parse::<u64>().ok()
+}
+
+/// Match an event's provider instance host against a source's base URL host.
+#[must_use]
+pub(crate) fn instance_matches_source(instance: &str, source_base_url: &str) -> bool {
+    let Some((source_host, source_port)) = Url::parse(source_base_url.trim()).ok().as_ref().and_then(|url| {
+        let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() {
+            return None;
+        }
+        Some((host, url.port().map(|port| port.to_string())))
+    }) else {
+        return false;
+    };
+    let Some(event_instance) = host_port_from_token(instance) else {
+        return false;
+    };
+    let (event_host, event_port) = match event_instance.rsplit_once(':') {
+        Some((host, port)) => (host.to_owned(), Some(port.to_owned())),
+        None => (event_instance, None),
+    };
+    let host_matches = event_host == source_host || event_host.ends_with(&format!(".{source_host}"));
+    if !host_matches {
+        return false;
+    }
+    event_port
+        .as_deref()
+        .is_none_or(|event_port| source_port.as_deref() == Some(event_port))
 }
 
 /// One source provider layer.

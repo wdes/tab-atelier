@@ -50,6 +50,9 @@ export function createApiFacade(client: BaseApiClient) {
         providers: {
             list: get('/api/providers'),
         },
+        realtime: {
+            websocket: get('/api/ws'),
+        },
         repositories: {
             dismiss: post('/api/repositories/{id}/dismiss'),
             dismissed: get('/api/repositories/dismissed'),

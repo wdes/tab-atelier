@@ -29,6 +29,7 @@ imap = { version = "3.0.0-alpha.15", default-features = false, features = ["rust
 log = "0.4"
 material-design-icons = "7.4.48"
 rocket = { workspace = true }
+ws = { package = "rocket_ws", version = "0.1.1" }
 schemars = { workspace = true }
 rpassword = "8"
 serde = { version = "1", features = ["derive"] }
@@ -37,7 +38,7 @@ sha2 = { version = "0.10", default-features = false }
 tab-atelier-api = { path = "../tab-atelier-api" }
 tab-atelier-web = { path = "../tab-atelier-web" }
 tungstenite = "0.29"
-tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal"] }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }
 ureq = { version = "3", features = ["json"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }

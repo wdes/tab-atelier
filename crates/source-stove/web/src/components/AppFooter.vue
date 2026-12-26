@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { applyTheme, cycleTheme, theme } from '../theme'
+import RealtimeConsoleModal from './RealtimeConsoleModal.vue'
 
 const currentYear = new Date().getFullYear()
 const appVersion = `${__APP_VERSION__} (${__GIT_HASH__}, ${__BUILD_DATE__})`
 const themeLabel = computed(() => `Theme: ${theme.value}`)
+const consoleOpen = ref(false)
 let themeMql: MediaQueryList | null = null
 
 function onSystemThemeChange(): void {
@@ -41,6 +43,13 @@ onBeforeUnmount(() => {
         title="Click to cycle theme (auto / light / dark)"
         @click="cycleTheme"
       >{{ themeLabel }}</button>
+      <button
+        type="button"
+        class="btn btn-link p-0 m-0 ms-3 align-baseline text-muted text-decoration-none small"
+        title="Open the WebSocket message console"
+        @click="consoleOpen = true"
+      >Console</button>
+      <RealtimeConsoleModal :open="consoleOpen" @close="consoleOpen = false" />
     </div>
   </footer>
 </template>

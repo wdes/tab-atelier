@@ -46,6 +46,7 @@ pub fn info() -> SpecInfo {
             ("Settings", "User timezone and AI connector."),
             ("Audit", "Outbound provider HTTP audit log."),
             ("Workers", "Workflow worker pool."),
+            ("Realtime", "Authenticated live update WebSocket."),
             ("Icons", "Material Design icon paths."),
         ],
         security: Vec::new(),
@@ -238,6 +239,10 @@ pub fn routes() -> Vec<Route> {
         Route::get("/api/workers", "Workers", "List workers")
             .operation_id("workers.list")
             .ok::<Vec<WorkerInfo>>("Workers"),
+        Route::get("/api/ws", "Realtime", "Authenticated live update WebSocket")
+            .operation_id("realtime.websocket")
+            .described(101, "Switching protocols to the authenticated WebSocket stream")
+            .unauthorized(),
         Route::get("/api/audit", "Audit", "Latest outbound provider requests")
             .operation_id("audit.list")
             .ok::<Vec<AuditEntry>>("Audit entries"),

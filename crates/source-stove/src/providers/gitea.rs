@@ -10,10 +10,10 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, format_scopes, id_string,
-    json_array, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field, parse_u64_field,
-    require_known_scopes, required_str, string_field,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
+    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, format_scopes, host_from_list_id,
+    host_from_value, id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field,
+    parse_u64_field, require_known_scopes, required_str, string_field, trailing_path_number,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -607,12 +607,52 @@ impl Provider for GiteaProvider {
             .map(str::trim)
             .filter(|value| !value.is_empty())?
             .to_owned();
+        let issue_link = headers.get("x-gitea-issue-link");
+        let event_header = headers.get("x-gitea-event").map(str::to_owned);
+        let reason = headers.get("x-gitea-reason").map(str::to_owned);
+        let kind = issue_link.and_then(gitea_link_kind).or_else(|| {
+            let label = event_header.as_deref().or(reason.as_deref())?.to_ascii_lowercase();
+            if label == "pull" || label.contains("pull_request") || label.contains("pull request") {
+                Some(EmailEventKind::PullRequest)
+            } else if label.contains("issue") {
+                Some(EmailEventKind::Issue)
+            } else {
+                None
+            }
+        });
+        let number = issue_link.and_then(trailing_path_number).or_else(|| {
+            headers
+                .get("x-gitea-issue-id")
+                .and_then(|value| value.trim().parse::<u64>().ok())
+        });
+        let instance = headers
+            .get("x-gitea-repository-link")
+            .and_then(host_from_value)
+            .or_else(|| issue_link.and_then(host_from_value))
+            .or_else(|| headers.get("list-id").and_then(host_from_list_id))
+            .unwrap_or_default();
+        let event_type = event_header.or(reason);
         Some(EmailSignal {
             provider: "gitea".to_owned(),
             repo_path,
-            event_type: headers.get("x-gitea-event").map(str::to_owned),
+            instance,
+            event_type,
+            kind,
+            number,
         })
     }
+}
+
+fn gitea_link_kind(link: &str) -> Option<EmailEventKind> {
+    let url = Url::parse(link.trim().trim_matches(['<', '>'])).ok()?;
+    for segment in url.path_segments()? {
+        match segment.to_ascii_lowercase().as_str() {
+            "pulls" | "pull" => return Some(EmailEventKind::PullRequest),
+            "issues" | "issue" => return Some(EmailEventKind::Issue),
+            _ => {}
+        }
+    }
+    None
 }
 
 #[derive(Clone)]

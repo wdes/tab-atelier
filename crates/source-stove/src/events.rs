@@ -7,7 +7,7 @@
 //! refreshing repository counts; a future filter can inspect `event_type` or
 //! individual headers to route issue/pull-request/comment events differently.
 
-use crate::providers::{EmailHeaders, EmailSignal};
+use crate::providers::{EmailEventKind, EmailHeaders, EmailSignal};
 
 /// A repository event extracted from one new email.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +17,10 @@ pub struct EmailEvent {
     pub uid: u32,
     pub provider: String,
     pub repo_path: String,
+    pub instance: String,
     pub event_type: Option<String>,
+    pub kind: Option<EmailEventKind>,
+    pub number: Option<u64>,
     pub headers: EmailHeaders,
 }
 
@@ -31,8 +34,27 @@ impl EmailEvent {
             uid,
             provider: signal.provider,
             repo_path: signal.repo_path,
+            instance: signal.instance,
             event_type: signal.event_type,
+            kind: signal.kind,
+            number: signal.number,
             headers,
+        }
+    }
+
+    /// Stable event kind used by live updates and the UI.
+    #[must_use]
+    pub fn kind_label(&self) -> &'static str {
+        if let Some(kind) = self.kind {
+            return kind.as_str();
+        }
+        let label = self.event_type.as_deref().unwrap_or_default().to_ascii_lowercase();
+        if label.contains("pull") || label.contains("merge request") || label.contains("merge_request") {
+            "pull_request"
+        } else if label.contains("issue") {
+            "issue"
+        } else {
+            "repository"
         }
     }
 }

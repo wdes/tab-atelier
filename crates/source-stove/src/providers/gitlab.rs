@@ -9,10 +9,10 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
     PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, count_patch_lines, format_scopes,
-    id_string, json_array, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field, parse_u64_field,
-    require_known_scopes, required_str, string_field,
+    host_from_list_id, host_from_message_id, host_from_value, id_string, json_array, optional_str, parse_labels,
+    parse_people, parse_person, parse_scopes_field, parse_u64_field, require_known_scopes, required_str, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -525,11 +525,60 @@ impl Provider for GitLabProvider {
             .map(str::trim)
             .filter(|value| !value.is_empty())?
             .to_owned();
+        let (kind, number) = gitlab_event_kind_and_number(headers);
+        let instance = [
+            "x-gitlab-instance",
+            "list-unsubscribe",
+            "x-gitlab-project-url",
+            "x-origin-message-id",
+        ]
+        .iter()
+        .find_map(|name| {
+            let value = headers.get(name)?;
+            if *name == "x-origin-message-id" {
+                host_from_message_id(value)
+            } else {
+                host_from_value(value)
+            }
+        })
+        .or_else(|| headers.get("list-id").and_then(host_from_list_id))
+        .unwrap_or_default();
+        let event_type = headers
+            .get("x-gitlab-event")
+            .map(str::to_owned)
+            .or_else(|| kind.map(|kind| kind.as_str().to_owned()));
         Some(EmailSignal {
             provider: "gitlab".to_owned(),
             repo_path,
-            event_type: headers.get("x-gitlab-event").map(str::to_owned),
+            instance,
+            event_type,
+            kind,
+            number,
         })
+    }
+}
+
+fn gitlab_header<'a>(headers: &'a EmailHeaders, names: &[&str]) -> Option<&'a str> {
+    names.iter().find_map(|name| headers.get(name))
+}
+
+fn gitlab_event_kind_and_number(headers: &EmailHeaders) -> (Option<EmailEventKind>, Option<u64>) {
+    let mr_local = gitlab_header(headers, &["x-gitlab-mergerequest-iid", "x-gitlab-merge-request-iid"]);
+    let mr_global = gitlab_header(headers, &["x-gitlab-mergerequest-id", "x-gitlab-merge-request-id"]);
+    let issue_local = gitlab_header(headers, &["x-gitlab-issue-iid"]);
+    let issue_global = gitlab_header(headers, &["x-gitlab-issue-id"]);
+    if mr_local.is_some() || mr_global.is_some() {
+        (
+            Some(EmailEventKind::PullRequest),
+            mr_local.and_then(|value| value.trim().parse::<u64>().ok()),
+        )
+    } else if issue_local.is_some() || issue_global.is_some() {
+        (
+            Some(EmailEventKind::Issue),
+            issue_local.and_then(|value| value.trim().parse::<u64>().ok()),
+        )
+    } else {
+        (None, None)
     }
 }
 

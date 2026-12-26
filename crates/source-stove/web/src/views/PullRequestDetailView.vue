@@ -6,7 +6,9 @@ import { formatDateTime } from '../datetime'
 const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue'))
 import BackButton from '../components/BackButton.vue'
 import FormError from '../components/FormError.vue'
+import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
+import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { repositoryItemsPath } from '../router'
 import type { PullRequestDetailView, PullRequestFileView } from '../types'
 
@@ -31,6 +33,8 @@ const reviewNotice = ref('')
 const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
+const pendingUpdate = ref<RealtimeUpdate | null>(null)
+let stopRealtimeUpdates: (() => void) | null = null
 
 type ImageViewMode = 'preview' | 'source'
 
@@ -255,13 +259,34 @@ function onReviewModalKeydown(event: KeyboardEvent): void {
   attemptCloseReviewModal()
 }
 
-watch(() => [props.repositoryId, props.number], load)
+async function refreshFromToast(): Promise<void> {
+  pendingUpdate.value = null
+  await load()
+}
+
+function onRouteChange(): void {
+  pendingUpdate.value = null
+  void load()
+}
+
+watch(() => [props.repositoryId, props.number], onRouteChange)
 onMounted(() => {
   window.addEventListener('keydown', onReviewModalKeydown)
+  stopRealtimeUpdates = onRealtimeUpdate((update) => {
+    if (update.repositoryId !== props.repositoryId || update.eventKind !== 'pull_request') {
+      return
+    }
+    if (update.number !== null && update.number !== props.number) {
+      return
+    }
+    pendingUpdate.value = update
+  })
   void load()
 })
 onBeforeUnmount(() => {
   disconnectLargeDiffObserver()
+  stopRealtimeUpdates?.()
+  stopRealtimeUpdates = null
   window.removeEventListener('keydown', onReviewModalKeydown)
 })
 
@@ -683,5 +708,11 @@ function fileTitle(file: PullRequestFileView): string {
         </div>
       </div>
     </Teleport>
+    <LiveUpdateToast
+      :update="pendingUpdate"
+      :busy="loading"
+      @refresh="refreshFromToast"
+      @dismiss="pendingUpdate = null"
+    />
   </div>
 </template>

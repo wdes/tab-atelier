@@ -10,10 +10,10 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, format_scopes, id_string,
-    json_array, normalize_scopes, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
-    require_known_scopes, required_str, string_field,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
+    PullRequestDetail, PullRequestItem, RemoteRepository, build_pull_request_file, format_scopes, host_from_list_id,
+    host_from_message_id, id_string, json_array, normalize_scopes, optional_str, parse_labels, parse_people,
+    parse_person, parse_u64_field, require_known_scopes, required_str, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -679,13 +679,93 @@ impl Provider for GitHubProvider {
     }
 
     fn match_email(&self, headers: &EmailHeaders) -> Option<EmailSignal> {
-        let repo_path = headers.get("list-id").and_then(parse_github_list_id)?;
+        let message_id = headers.get("message-id");
+        let message_parts = message_id.and_then(parse_github_message_id);
+        let has_github_header = headers.iter().any(|(name, _)| name.starts_with("x-github-"));
+        let has_github_message = message_parts.as_ref().is_some_and(|parts| parts.kind.is_some());
+        let has_github_list = headers
+            .get("list-id")
+            .and_then(host_from_list_id)
+            .is_some_and(|host| host == "github.com" || host.ends_with(".github.com"));
+        if !has_github_header && !has_github_message && !has_github_list {
+            return None;
+        }
+        let message_repo = message_parts
+            .as_ref()
+            .filter(|parts| parts.kind.is_some())
+            .map(|parts| parts.repo_path.clone());
+        let repo_path = message_repo.or_else(|| headers.get("list-id").and_then(parse_github_list_id))?;
+        let event_header = headers.get("x-github-event").map(str::to_owned);
+        let kind = message_parts.as_ref().and_then(|parts| parts.kind).or_else(|| {
+            let label = event_header.as_deref()?.to_ascii_lowercase();
+            if label.contains("pull_request") {
+                Some(EmailEventKind::PullRequest)
+            } else if label.contains("issue") {
+                Some(EmailEventKind::Issue)
+            } else {
+                None
+            }
+        });
+        let number = message_parts.and_then(|parts| parts.number);
+        let instance = message_id
+            .and_then(host_from_message_id)
+            .or_else(|| headers.get("list-id").and_then(host_from_list_id))
+            .unwrap_or_default();
+        let event_type = event_header.or_else(|| kind.map(|kind| kind.as_str().to_owned()));
         Some(EmailSignal {
             provider: "github".to_owned(),
             repo_path,
-            event_type: headers.get("x-github-event").map(str::to_owned),
+            instance,
+            event_type,
+            kind,
+            number,
         })
     }
+}
+
+struct GitHubMessageParts {
+    repo_path: String,
+    kind: Option<EmailEventKind>,
+    number: Option<u64>,
+}
+
+fn parse_github_message_id(value: &str) -> Option<GitHubMessageParts> {
+    let trimmed = value.trim();
+    let inner = trimmed
+        .split_once('<')
+        .map_or(trimmed, |(_, rest)| {
+            rest.split_once('>').map_or(rest, |(inside, _)| inside)
+        })
+        .trim();
+    let local = inner.split_once('@').map_or(inner, |(local, _)| local).trim();
+    let segments = local
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    if segments.len() < 2 {
+        return None;
+    }
+    let repo_path = format!("{}/{}", segments[0], segments[1]);
+    let mut kind = None;
+    let mut number = None;
+    for index in 2..segments.len() {
+        let token = segments[index].to_ascii_lowercase();
+        if token == "pull" || token == "pulls" {
+            kind = Some(EmailEventKind::PullRequest);
+            number = segments.get(index + 1).and_then(|value| value.parse::<u64>().ok());
+            break;
+        }
+        if token == "issues" || token == "issue" {
+            kind = Some(EmailEventKind::Issue);
+            number = segments.get(index + 1).and_then(|value| value.parse::<u64>().ok());
+            break;
+        }
+    }
+    Some(GitHubMessageParts {
+        repo_path,
+        kind,
+        number,
+    })
 }
 
 fn parse_github_repo(item: &Value, source: &Source) -> Result<RemoteRepository, ProviderError> {
