@@ -85,7 +85,8 @@ async function observeLargeDiffs(): Promise<void> {
         }
         const target = entry.target as HTMLElement
         const path = target.dataset.filePath
-        if (path && next[path] !== true) {
+        const file = detail.value?.files.find((item) => item.path === path)
+        if (path && file && !file.reviewed && next[path] !== true) {
           next[path] = true
           changed = true
         }
@@ -111,7 +112,8 @@ async function load(): Promise<void> {
     detail.value = result
     const nextExpanded: Record<string, boolean> = {}
     for (const file of result.files) {
-      nextExpanded[file.path] = !isLargeDiff(file)
+      // Approved files start folded; small unapproved files expand immediately.
+      nextExpanded[file.path] = !file.reviewed && !isLargeDiff(file)
     }
     expanded.value = nextExpanded
   } catch (caught) {
@@ -352,7 +354,7 @@ function fileTitle(file: PullRequestFileView): string {
           v-for="(file, fileIndex) in detail.files"
           :key="file.path"
           class="card repo-card mb-2"
-          :data-large-diff="isLargeDiff(file) ? 'true' : undefined"
+          :data-large-diff="!file.reviewed && isLargeDiff(file) ? 'true' : undefined"
           :data-file-path="file.path"
         >
         <div class="card-header bg-transparent d-flex flex-wrap align-items-center gap-2">
