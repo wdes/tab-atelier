@@ -124,6 +124,21 @@ async function load(): Promise<void> {
   await observeLargeDiffs()
 }
 
+async function refreshDetailFromProvider(): Promise<void> {
+  const result = await api.repositoryPullRequest(props.repositoryId, props.number)
+  detail.value = result
+  const nextExpanded: Record<string, boolean> = { ...expanded.value }
+  for (const file of result.files) {
+    if (file.reviewed) {
+      nextExpanded[file.path] = false
+    } else if (nextExpanded[file.path] === undefined) {
+      nextExpanded[file.path] = !isLargeDiff(file)
+    }
+  }
+  expanded.value = nextExpanded
+  await observeLargeDiffs()
+}
+
 function onReviewModalKeydown(event: KeyboardEvent): void {
   if (!reviewModalOpen.value || event.key !== 'Escape') {
     return
@@ -241,8 +256,14 @@ async function submitReviewAction(): Promise<void> {
         : action === 'comment'
           ? 'Comment submitted.'
           : 'Review rejected.'
+    await refreshDetailFromProvider()
   } catch (caught) {
-    reviewModalError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+    const message = errorMessage(caught instanceof Error ? caught : String(caught))
+    if (reviewModalOpen.value) {
+      reviewModalError.value = message
+    } else {
+      error.value = message
+    }
   } finally {
     reviewBusy.value = ''
   }
