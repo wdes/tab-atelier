@@ -129,7 +129,7 @@ async function signOut(): Promise<void> {
 
 <template>
   <div class="app-shell d-flex flex-column min-vh-100">
-    <div v-if="!checked" class="container py-5 text-center text-muted flex-grow-1">Loading...</div>
+    <div v-if="!checked" class="container stove-container py-5 text-center text-muted flex-grow-1">Loading...</div>
 
     <template v-else-if="!username">
       <div class="flex-grow-1">
@@ -139,7 +139,7 @@ async function signOut(): Promise<void> {
 
     <template v-else>
       <nav class="navbar navbar-expand-lg navbar-stove">
-        <div class="container">
+        <div class="container stove-container">
           <a class="navbar-brand d-flex align-items-center gap-2" href="/" @click.prevent="navigate('/')">
             <img
               src="/icons/source-stove-icon.svg"
@@ -223,7 +223,7 @@ async function signOut(): Promise<void> {
         </div>
       </nav>
 
-      <main class="container py-4 flex-grow-1">
+      <main class="container stove-container py-4 flex-grow-1">
         <div v-if="authError" class="alert alert-warning">{{ authError }}</div>
         <HomeView v-if="currentPath === '/'" />
         <RepositoriesView v-else-if="currentPath === '/repositories'" />

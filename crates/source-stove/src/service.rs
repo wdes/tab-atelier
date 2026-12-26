@@ -919,6 +919,9 @@ pub(crate) fn get_pull_request_detail(
         files,
         comments: detail.comments,
         threads: detail.threads,
+        labels: detail.labels,
+        assignees: detail.assignees,
+        viewer: detail.viewer,
         reviewed_count,
         total_count,
     })
@@ -1040,6 +1043,7 @@ pub(crate) fn set_pull_request_file_review(
 /// # Errors
 ///
 /// Returns `(status, message)` for validation, missing repositories or provider failures.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn submit_pull_request_review(
     state: &AppState,
     username: &str,
@@ -1047,6 +1051,7 @@ pub(crate) fn submit_pull_request_review(
     number: u64,
     action: &str,
     body: &str,
+    assign_self: bool,
     actor: &AuditActor,
 ) -> Result<PullRequestReviewActionResponse, (u16, String)> {
     if number == 0 {
@@ -1071,6 +1076,11 @@ pub(crate) fn submit_pull_request_review(
     provider
         .submit_pull_request_review(&source, &repository, number, &action, body, actor)
         .map_err(|error| (502, error.to_string()))?;
+    if assign_self {
+        provider
+            .assign_pull_request_to_self(&source, &repository, number, actor)
+            .map_err(|error| (502, error.to_string()))?;
+    }
     Ok(PullRequestReviewActionResponse { action })
 }
 

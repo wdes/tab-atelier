@@ -81,6 +81,174 @@ pub fn markdown_to_html(markdown: &str, base_dir: &str, resolver: &dyn LinkResol
     out
 }
 
+/// Render Markdown authored by a third party to a sanitized HTML fragment.
+///
+/// HTML comments and raw markup are parsed as HTML (not shown as literal
+/// text), while scripts, event handlers, styles and unsafe URLs are removed.
+#[must_use]
+pub fn markdown_to_sanitized_html(markdown: &str) -> String {
+    let arena = Arena::new();
+    let options = options();
+    let root = parse_document(&arena, markdown, &options);
+    let mut out = String::new();
+    format_html_with_plugins(root, &options, &mut out, &comrak::options::Plugins::default())
+        .expect("formatting into a String cannot fail");
+    sanitize_comment_html(&out)
+}
+
+fn sanitize_comment_html(html: &str) -> String {
+    let settings = RewriteStrSettings::new().append_element_content_handler(element!("*", |element| {
+        let tag = element.tag_name().to_ascii_lowercase();
+        if !is_allowed_comment_tag(&tag) {
+            if is_dangerous_tag(&tag) {
+                element.remove();
+            } else {
+                element.remove_and_keep_content();
+            }
+            return Ok(());
+        }
+        let attributes = element
+            .attributes()
+            .iter()
+            .map(|attribute| (attribute.name(), attribute.value()))
+            .collect::<Vec<_>>();
+        for (name, _) in &attributes {
+            element.remove_attribute(name);
+        }
+        for (name, value) in attributes {
+            if let Some(clean) = sanitized_attribute(&tag, &name, &value) {
+                let _ = element.set_attribute(&name, &clean);
+                if tag == "a" && name == "href" {
+                    let _ = element.set_attribute("target", "_blank");
+                    let _ = element.set_attribute("rel", "noopener noreferrer");
+                }
+            }
+        }
+        if tag == "input" {
+            let _ = element.set_attribute("disabled", "");
+        }
+        Ok(())
+    }));
+    rewrite_str(html, settings).unwrap_or_else(|_| html.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"))
+}
+
+fn is_allowed_comment_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "a" | "p"
+            | "br"
+            | "hr"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "ul"
+            | "ol"
+            | "li"
+            | "blockquote"
+            | "pre"
+            | "code"
+            | "em"
+            | "strong"
+            | "del"
+            | "s"
+            | "sub"
+            | "sup"
+            | "kbd"
+            | "span"
+            | "div"
+            | "table"
+            | "thead"
+            | "tbody"
+            | "tfoot"
+            | "tr"
+            | "th"
+            | "td"
+            | "img"
+            | "input"
+            | "details"
+            | "summary"
+    )
+}
+
+fn is_dangerous_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "script"
+            | "style"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "template"
+            | "noscript"
+            | "svg"
+            | "math"
+            | "form"
+            | "textarea"
+            | "select"
+            | "option"
+            | "button"
+            | "link"
+            | "meta"
+            | "base"
+            | "title"
+            | "audio"
+            | "video"
+            | "source"
+    )
+}
+
+fn sanitized_attribute(tag: &str, name: &str, value: &str) -> Option<String> {
+    match (tag, name) {
+        ("a", "href") => safe_url(value, false),
+        ("img", "src") => safe_url(value, true),
+        ("a" | "img", "alt" | "title") => Some(value.to_owned()),
+        ("img", "width" | "height") => value
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse::<u32>()
+            .ok()
+            .map(|number| number.to_string()),
+        ("code", "class") if value.starts_with("language-") => value
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '+'))
+            .then(|| value.to_owned()),
+        ("input", "type") if value.eq_ignore_ascii_case("checkbox") => Some("checkbox".to_owned()),
+        ("input", "checked" | "disabled") => Some(String::new()),
+        ("th" | "td", "colspan" | "rowspan") => value
+            .parse::<u32>()
+            .ok()
+            .filter(|number| *number > 0 && *number <= 100)
+            .map(|number| number.to_string()),
+        ("details", "open") => Some(String::new()),
+        _ => None,
+    }
+}
+
+fn safe_url(raw: &str, allow_image_data: bool) -> Option<String> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with('#')
+    {
+        return Some(trimmed.to_owned());
+    }
+    if allow_image_data
+        && (lower.starts_with("data:image/png;")
+            || lower.starts_with("data:image/jpeg;")
+            || lower.starts_with("data:image/gif;")
+            || lower.starts_with("data:image/webp;"))
+    {
+        return Some(trimmed.to_owned());
+    }
+    None
+}
+
 /// Rewrite relative link and image destinations into root-relative paths, for
 /// PDF engines whose image root is the sandbox root.
 ///
@@ -301,6 +469,20 @@ mod tests {
     fn gfm_tables_and_task_lists_render() {
         let html = markdown_to_html("| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] done\n", "", &Resolver);
         assert!(html.contains("<table>"));
+        assert!(html.contains("type=\"checkbox\""));
+    }
+
+    #[test]
+    fn sanitized_markdown_hides_comments_and_removes_active_content() {
+        let html = markdown_to_sanitized_html(
+            "<!-- hidden -->\n\n**bold** <script>alert(1)</script> [bad](javascript:alert(1)) [ok](https://example.com)\n\n- [x] done\n",
+        );
+        assert!(!html.contains("&lt;!--"));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("javascript:"));
+        assert!(html.contains("<strong>bold</strong>"));
+        assert!(html.contains("href=\"https://example.com\""));
+        assert!(html.contains("target=\"_blank\""));
         assert!(html.contains("type=\"checkbox\""));
     }
 

@@ -10,12 +10,12 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Person, Provider, ProviderCounts, ProviderDescriptor,
+    ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
     build_pull_request_file, format_scopes, host_from_list_id, host_from_value, id_string, json_array,
     optional_id_string, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field, parse_u64_field,
-    require_known_scopes, required_str, sort_pull_request_comments, sort_pull_request_threads, string_field,
-    trailing_path_number,
+    render_comment_html, require_known_scopes, required_str, sort_pull_request_comments, sort_pull_request_threads,
+    string_field, trailing_path_number,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -178,6 +178,17 @@ impl GiteaProvider {
 }
 
 impl GiteaProvider {
+    fn fetch_current_user(&self, api: &Url, headers: &[(&str, &str)], actor: &AuditActor) -> Option<Person> {
+        let url = with_segments(api, &["user"]).ok()?;
+        let response = self
+            .http
+            .get_optional(&url, headers, actor, "Gitea current user", &[403, 404])
+            .ok()
+            .flatten()?;
+        let value = response.json::<Value>("Gitea current user").ok()?;
+        parse_person(&value, &["login", "username"], &["full_name", "name", "login"])
+    }
+
     fn fetch_gitea_pages(
         &self,
         api: &Url,
@@ -631,6 +642,7 @@ impl Provider for GiteaProvider {
         )?;
         let comments = build_gitea_comments(&issue_comments, &reviews);
         let threads = self.fetch_gitea_threads(&api, repository, number, &reviews, &borrowed, actor)?;
+        let viewer = self.fetch_current_user(&api, &borrowed, actor);
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
@@ -665,6 +677,9 @@ impl Provider for GiteaProvider {
             files,
             comments,
             threads,
+            labels: parse_labels(meta.get("labels")),
+            assignees: parse_people(meta.get("assignees"), &["login"], &["full_name", "login"]),
+            viewer,
         })
     }
 
@@ -692,6 +707,33 @@ impl Provider for GiteaProvider {
             return Ok(bytes);
         }
         self.fetch_file_contents_fallback(&api, repository, path, git_ref, &borrowed, actor)
+    }
+
+    fn assign_pull_request_to_self(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let viewer = self
+            .fetch_current_user(&api, &borrowed, actor)
+            .ok_or_else(|| ProviderError("Gitea current user: unavailable".to_owned()))?;
+        if viewer.username.is_empty() {
+            return Err(ProviderError("Gitea current user: missing login".to_owned()));
+        }
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["issues", &number_text, "assignees"])?;
+        let payload = serde_json::json!({"assignees": [viewer.username]});
+        self.http
+            .post_json_accepted(&url, &borrowed, &payload, actor, "Gitea assign pull request", &[])?;
+        Ok(())
     }
 
     fn submit_pull_request_review(
@@ -844,6 +886,7 @@ fn parse_gitea_comment(item: &Value, kind: &str, state: Option<String>) -> Optio
         author: item
             .get("user")
             .and_then(|user| parse_person(user, &["login"], &["full_name", "login"])),
+        body_html: render_comment_html(&body),
         body,
         created_at: string_field(item, "submitted_at").or_else(|| string_field(item, "created_at")),
         updated_at: string_field(item, "updated_at"),

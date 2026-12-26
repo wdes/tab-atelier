@@ -26,7 +26,7 @@ either way: **what in here must not be published?**
 These names are already public and are not findings. They are named explicitly
 because a reviewer cannot otherwise tell a vendor from a customer:
 
-Debian, Anthropic, DeepSeek, OpenAI, Claude, Rust, catbus, tab-atelier.
+Debian, Anthropic, DeepSeek, OpenAI, Claude, Rust, catbus, tab-atelier, Wdes SAS, Wdes, wdes.fr.
 
 The list is data, not a rule about categories. A company name is **not**
 automatically safe: an unsuspected client, a former employer, a vendor under NDA,

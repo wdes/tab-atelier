@@ -3,7 +3,6 @@
 import { computed } from 'vue'
 import { formatDateTime } from '../datetime'
 import type { PullRequestThread } from '../types'
-import MarkdownBody from './MarkdownBody.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -74,7 +73,7 @@ function isReply(commentIndex: number, replyToId: string | null | undefined): bo
             Open
           </a>
         </div>
-        <MarkdownBody :source="comment.body" />
+        <div class="markdown-body" v-html="comment.body_html"></div>
       </div>
     </div>
   </article>

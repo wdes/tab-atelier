@@ -397,6 +397,10 @@
           "body": {
             "type": "string"
           },
+          "body_html": {
+            "default": "",
+            "type": "string"
+          },
           "created_at": {
             "default": null,
             "type": [
@@ -3036,6 +3040,12 @@
                 "schema": {
                   "description": "Pull request detail page payload.",
                   "properties": {
+                    "assignees": {
+                      "items": {
+                        "$ref": "#/components/schemas/Person"
+                      },
+                      "type": "array"
+                    },
                     "author": {
                       "anyOf": [
                         {
@@ -3072,6 +3082,12 @@
                     },
                     "head_sha": {
                       "type": "string"
+                    },
+                    "labels": {
+                      "items": {
+                        "$ref": "#/components/schemas/LabelItem"
+                      },
+                      "type": "array"
                     },
                     "number": {
                       "format": "uint64",
@@ -3115,16 +3131,28 @@
                         "null"
                       ]
                     },
+                    "viewer": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Person"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "web_url": {
                       "type": "string"
                     }
                   },
                   "required": [
+                    "assignees",
                     "base_sha",
                     "comments",
                     "draft",
                     "files",
                     "head_sha",
+                    "labels",
                     "number",
                     "repository",
                     "reviewed_count",
@@ -3332,6 +3360,10 @@
                 "properties": {
                   "action": {
                     "type": "string"
+                  },
+                  "assign_self": {
+                    "default": false,
+                    "type": "boolean"
                   },
                   "body": {
                     "type": "string"

@@ -127,6 +127,8 @@ pub struct PullRequestComment {
     pub state: Option<String>,
     #[serde(default)]
     pub reply_to_id: Option<String>,
+    #[serde(default)]
+    pub body_html: String,
 }
 
 /// One inline review thread on a pull/merge request file.
@@ -177,6 +179,12 @@ pub struct PullRequestDetail {
     pub comments: Vec<PullRequestComment>,
     #[serde(default)]
     pub threads: Vec<PullRequestThread>,
+    #[serde(default)]
+    pub labels: Vec<LabelItem>,
+    #[serde(default)]
+    pub assignees: Vec<Person>,
+    #[serde(default)]
+    pub viewer: Option<Person>,
 }
 
 /// A repository as reported by a provider's API.
@@ -545,6 +553,24 @@ pub trait Provider: Send + Sync {
     ) -> Result<Vec<u8>, ProviderError> {
         Err(ProviderError(
             "this provider does not support reading repository files".to_owned(),
+        ))
+    }
+
+    /// Assign the authenticated provider account to a pull/merge request.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn assign_pull_request_to_self(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        Err(ProviderError(
+            "this provider does not support assigning pull requests".to_owned(),
         ))
     }
 
@@ -920,6 +946,12 @@ pub(crate) fn image_content_type_for_path(path: &str) -> Option<&'static str> {
         "tga" => Some("image/x-tga"),
         _ => None,
     }
+}
+
+/// Render a comment body to sanitized HTML.
+#[must_use]
+pub(crate) fn render_comment_html(body: &str) -> String {
+    tab_atelier_render::markdown_to_sanitized_html(body)
 }
 
 /// Build a unified file diff and its review state hash from provider fields.

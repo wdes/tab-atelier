@@ -152,6 +152,8 @@ pub struct SetPullRequestReviewRequest {
 pub struct PullRequestReviewActionRequest {
     action: String,
     body: String,
+    #[serde(default)]
+    assign_self: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1112,6 +1114,7 @@ pub async fn pull_request_review_action(
     let repository_id = id.to_owned();
     let action = body.action.clone();
     let comment = body.body.clone();
+    let assign_self = body.assign_self;
     match blocking(move || {
         service::submit_pull_request_review(
             &task_state,
@@ -1120,6 +1123,7 @@ pub async fn pull_request_review_action(
             number,
             &action,
             &comment,
+            assign_self,
             &AuditActor::user(&username),
         )
     })

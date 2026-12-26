@@ -19,6 +19,9 @@ Claude
 Rust
 catbus
 tab-atelier
+Wdes SAS
+Wdes
+wdes.fr
 GitHub
 Bootstrap
 Vue

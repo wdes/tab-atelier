@@ -6,7 +6,12 @@ import { resolvedTheme } from '../theme'
 import type { PullRequestThread } from '../types'
 import ReviewThread from './ReviewThread.vue'
 
-const props = defineProps<{ diff: string; path?: string; threads?: PullRequestThread[] }>()
+const props = defineProps<{
+  diff: string
+  path?: string
+  threads?: PullRequestThread[]
+  newFile?: boolean
+}>()
 
 highlighter.setMaxLineToIgnoreSyntax(20_000)
 
@@ -201,7 +206,7 @@ const prepared = computed(() => {
 </script>
 
 <template>
-  <div class="workflow-diff" :style="gutterStyle">
+  <div class="workflow-diff" :class="{ 'diff-new-file': props.newFile }" :style="gutterStyle">
     <DiffView
       v-if="prepared"
       :data="prepared"

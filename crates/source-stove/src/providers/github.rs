@@ -10,11 +10,12 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Person, Provider, ProviderCounts, ProviderDescriptor,
+    ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
     build_pull_request_file, format_scopes, host_from_list_id, host_from_message_id, id_string, json_array,
     normalize_scopes, optional_id_string, optional_str, parse_labels, parse_people, parse_person, parse_u64_field,
-    require_known_scopes, required_str, sort_pull_request_comments, sort_pull_request_threads, string_field,
+    render_comment_html, require_known_scopes, required_str, sort_pull_request_comments, sort_pull_request_threads,
+    string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -392,6 +393,17 @@ impl GitHubProvider {
         Ok(threads)
     }
 
+    fn fetch_current_user(&self, api: &Url, headers: &[(&str, &str)], actor: &AuditActor) -> Option<Person> {
+        let url = with_segments(api, &["user"]).ok()?;
+        let response = self
+            .http
+            .get_optional(&url, headers, actor, "GitHub current user", &[403, 404])
+            .ok()
+            .flatten()?;
+        let value = response.json::<Value>("GitHub current user").ok()?;
+        parse_person(&value, &["login"], &["name", "login"])
+    }
+
     fn fetch_thread_resolutions(
         &self,
         source: &Source,
@@ -498,6 +510,7 @@ fn parse_github_comment(item: &Value, kind: &str, state: Option<String>) -> Opti
         author: item
             .get("user")
             .and_then(|user| parse_person(user, &["login"], &["name", "login"])),
+        body_html: render_comment_html(&body),
         body,
         created_at: string_field(item, "created_at").or_else(|| string_field(item, "submitted_at")),
         updated_at: string_field(item, "updated_at"),
@@ -878,6 +891,7 @@ impl Provider for GitHubProvider {
         };
         let comments = self.fetch_pull_request_comments(&api, &borrowed, repository, number, actor)?;
         let threads = self.fetch_pull_request_threads(source, &api, &borrowed, repository, number, actor)?;
+        let viewer = self.fetch_current_user(&api, &borrowed, actor);
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
@@ -912,6 +926,9 @@ impl Provider for GitHubProvider {
             files,
             comments,
             threads,
+            labels: parse_labels(meta.get("labels")),
+            assignees: parse_people(meta.get("assignees"), &["login"], &["name", "login"]),
+            viewer,
         })
     }
 
@@ -937,6 +954,33 @@ impl Provider for GitHubProvider {
         let mut url = with_segments(&api, &segments)?;
         url.query_pairs_mut().append_pair("ref", git_ref);
         self.http.get_bytes(&url, &borrowed, actor, "GitHub repository file")
+    }
+
+    fn assign_pull_request_to_self(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let viewer = self
+            .fetch_current_user(&api, &borrowed, actor)
+            .ok_or_else(|| ProviderError("GitHub current user: unavailable".to_owned()))?;
+        if viewer.username.is_empty() {
+            return Err(ProviderError("GitHub current user: missing login".to_owned()));
+        }
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["issues", &number_text, "assignees"])?;
+        let payload = serde_json::json!({"assignees": [viewer.username]});
+        self.http
+            .post_json_accepted(&url, &borrowed, &payload, actor, "GitHub assign pull request", &[])?;
+        Ok(())
     }
 
     fn submit_pull_request_review(

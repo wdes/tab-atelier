@@ -7,12 +7,11 @@ const DiffBlock = defineAsyncComponent(() => import('../components/DiffBlock.vue
 import BackButton from '../components/BackButton.vue'
 import FormError from '../components/FormError.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
-import MarkdownBody from '../components/MarkdownBody.vue'
 import MdIcon from '../components/MdIcon.vue'
 import ReviewThread from '../components/ReviewThread.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { repositoryItemsPath } from '../router'
-import type { PullRequestDetailView, PullRequestFileView, PullRequestThread } from '../types'
+import type { LabelItem, PullRequestDetailView, PullRequestFileView, PullRequestThread } from '../types'
 
 const props = defineProps<{
   repositoryId: string
@@ -32,6 +31,7 @@ const reviewModalOpen = ref(false)
 const reviewModalError = ref('')
 const reviewBusy = ref('')
 const reviewNotice = ref('')
+const assignSelf = ref(false)
 const reviewCommentInput = ref<HTMLTextAreaElement | null>(null)
 const filesContainer = ref<HTMLElement | null>(null)
 let largeDiffObserver: IntersectionObserver | null = null
@@ -101,6 +101,19 @@ const reviewSubmitDisabled = computed(
     (reviewRestrictedToComments.value && reviewAction.value !== 'comment') ||
     (reviewAction.value !== 'approve' && reviewComment.value.trim() === ''),
 )
+
+const viewerAlreadyAssigned = computed(() => {
+  const viewer = detail.value?.viewer
+  if (!viewer || !viewer.username) {
+    return false
+  }
+  const username = viewer.username.toLowerCase()
+  return (detail.value?.assignees ?? []).some(
+    (assignee) => assignee.username.toLowerCase() === username,
+  )
+})
+
+const assignSelfDisabled = computed(() => reviewBusy.value !== '' || viewerAlreadyAssigned.value)
 
 function isLargeDiff(file: PullRequestFileView): boolean {
   return file.additions + file.deletions > LARGE_DIFF_LINE_THRESHOLD
@@ -203,6 +216,14 @@ function threadsForFile(file: PullRequestFileView): PullRequestThread[] {
       thread.path === file.path ||
       (file.old_path !== null && file.old_path !== undefined && thread.path === file.old_path),
   )
+}
+
+function fileCommentStats(file: PullRequestFileView): { comments: number; unresolved: number } {
+  const threads = threadsForFile(file)
+  return {
+    comments: threads.reduce((total, thread) => total + thread.comments.length, 0),
+    unresolved: threads.filter((thread) => !thread.resolved).length,
+  }
 }
 
 const orphanThreads = computed(() => {
@@ -414,6 +435,7 @@ async function openReviewModal(action: 'approve' | 'comment' | 'reject'): Promis
   reviewAction.value = reviewRestrictedToComments.value && action !== 'comment' ? 'comment' : action
   reviewComment.value = ''
   reviewModalError.value = ''
+  assignSelf.value = false
   reviewModalOpen.value = true
   await nextTick()
   reviewCommentInput.value?.focus()
@@ -455,7 +477,13 @@ async function submitReviewAction(): Promise<void> {
   }
   reviewBusy.value = action
   try {
-    await api.submitPullRequestReviewAction(props.repositoryId, props.number, action, comment)
+    await api.submitPullRequestReviewAction(
+      props.repositoryId,
+      props.number,
+      action,
+      comment,
+      assignSelf.value && !viewerAlreadyAssigned.value,
+    )
     reviewModalOpen.value = false
     reviewComment.value = ''
     reviewNotice.value =
@@ -523,6 +551,21 @@ function reviewStateClass(state: string | null | undefined): string {
   }
   return 'text-bg-secondary'
 }
+
+function labelStyle(label: LabelItem): Record<string, string> {
+  if (!label.color) {
+    return {}
+  }
+  const hex = label.color.startsWith('#') ? label.color : `#${label.color}`
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
+    return {}
+  }
+  const red = Number.parseInt(hex.slice(1, 3), 16)
+  const green = Number.parseInt(hex.slice(3, 5), 16)
+  const blue = Number.parseInt(hex.slice(5, 7), 16)
+  const luminance = 0.299 * red + 0.587 * green + 0.114 * blue
+  return { backgroundColor: hex, color: luminance > 150 ? '#111111' : '#ffffff' }
+}
 </script>
 
 <template>
@@ -535,6 +578,16 @@ function reviewStateClass(state: string | null | undefined): string {
             <MdIcon name="pullRequest" :size="24" />
             {{ detail ? detail.title : `Pull request #${props.number}` }}
           </h1>
+          <div v-if="detail && detail.labels.length > 0" class="d-flex flex-wrap align-items-center gap-1 mb-2">
+            <span
+              v-for="label in detail.labels"
+              :key="label.name"
+              class="badge pr-label"
+              :style="labelStyle(label)"
+            >
+              {{ label.name }}
+            </span>
+          </div>
           <div v-if="detail" class="small text-muted d-flex flex-wrap align-items-center gap-2">
             <span class="repo-path">{{ detail.repository.path }}</span>
             <span class="badge text-bg-dark">{{ detail.repository.provider_name }}</span>
@@ -628,7 +681,7 @@ function reviewStateClass(state: string | null | undefined): string {
                 Open
               </a>
             </div>
-            <MarkdownBody :source="comment.body" />
+            <div class="markdown-body" v-html="comment.body_html"></div>
           </article>
         </div>
       </section>
@@ -676,6 +729,14 @@ function reviewStateClass(state: string | null | undefined): string {
           <span v-if="file.reviewed" class="badge text-bg-success">
             <MdIcon name="approved" :size="12" class="me-1" />Approved
           </span>
+          <span
+            v-if="fileCommentStats(file).comments > 0"
+            class="badge"
+            :class="fileCommentStats(file).unresolved > 0 ? 'text-bg-warning' : 'text-bg-secondary'"
+          >
+            comments: {{ fileCommentStats(file).comments }}, unresolved:
+            {{ fileCommentStats(file).unresolved }}
+          </span>
           <button
             v-if="file.changed_since_review"
             type="button"
@@ -721,6 +782,7 @@ function reviewStateClass(state: string | null | undefined): string {
                   :diff="file.diff"
                   :path="file.path"
                   :threads="threadsForFile(file)"
+                  :new-file="file.status === 'added'"
                 />
               </div>
               <template v-else>
@@ -796,6 +858,7 @@ function reviewStateClass(state: string | null | undefined): string {
               :diff="file.diff"
               :path="file.path"
               :threads="threadsForFile(file)"
+              :new-file="file.status === 'added'"
             />
           </div>
         </article>
@@ -854,6 +917,19 @@ function reviewStateClass(state: string | null | undefined): string {
               placeholder="Leave a comment"
               :disabled="reviewBusy !== ''"
             ></textarea>
+            <div class="form-check mt-3">
+              <input
+                id="review-modal-assign-self"
+                v-model="assignSelf"
+                class="form-check-input"
+                type="checkbox"
+                :disabled="assignSelfDisabled"
+              />
+              <label class="form-check-label" for="review-modal-assign-self">Assign myself</label>
+              <div v-if="viewerAlreadyAssigned" class="form-text">
+                You are already assigned to this pull request.
+              </div>
+            </div>
             <div class="mt-3">
               <div v-if="reviewRestrictedToComments" class="alert alert-warning py-2 small">
                 Gitea only accepts comment reviews on a closed or merged pull request.

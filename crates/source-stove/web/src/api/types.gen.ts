@@ -841,6 +841,8 @@ export interface components {
             /** @default null */
             author: components["schemas"]["Person"] | null;
             body: string;
+            /** @default  */
+            body_html: string;
             /** @default null */
             created_at: string | null;
             id: string;
@@ -1983,6 +1985,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        assignees: components["schemas"]["Person"][];
                         author?: components["schemas"]["Person"] | null;
                         base_sha: string;
                         comments: components["schemas"]["PullRequestComment"][];
@@ -1990,6 +1993,7 @@ export interface operations {
                         draft: boolean;
                         files: components["schemas"]["PullRequestFileView"][];
                         head_sha: string;
+                        labels: components["schemas"]["LabelItem"][];
                         /** Format: uint64 */
                         number: number;
                         repository: components["schemas"]["RepositoryView"];
@@ -2003,6 +2007,7 @@ export interface operations {
                         /** Format: uint */
                         total_count: number;
                         updated_at?: string | null;
+                        viewer?: components["schemas"]["Person"] | null;
                         web_url: string;
                     };
                 };
@@ -2099,6 +2104,8 @@ export interface operations {
                 /** @description Review action and comment */
                 "application/json": {
                     action: string;
+                    /** @default false */
+                    assign_self?: boolean;
                     body: string;
                 };
             };

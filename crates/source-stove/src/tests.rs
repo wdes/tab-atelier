@@ -327,6 +327,9 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
                 ]}}}}
             }));
         }
+        if path == "/api/v3/user" {
+            return MockResponse::json(json!({"login": "reviewer", "name": "Reviewer"}));
+        }
         if path == "/api/v3/repos/acme/widget/pulls/20" {
             return MockResponse::json(json!({
                 "number": 20, "title": "Widget", "state": "open", "draft": false,
@@ -334,6 +337,8 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
                 "head": {"ref": "feature", "sha": "head-sha"},
                 "base": {"ref": "main", "sha": "base-sha"},
                 "html_url": "https://github.test/acme/widget/pull/20",
+                "labels": [{"name": "bug", "color": "d73a4a"}],
+                "assignees": [{"login": "bob", "name": "Bob"}],
                 "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:05:00Z"
             }));
         }
@@ -342,7 +347,7 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
         }
         if path.starts_with("/api/v3/repos/acme/widget/issues/20/comments?") {
             return MockResponse::json(json!([{
-                "id": 10, "body": "General comment", "html_url": "https://github.test/acme/widget/pull/20#issuecomment-10",
+                "id": 10, "body": "**General** comment <!-- hidden -->", "html_url": "https://github.test/acme/widget/pull/20#issuecomment-10",
                 "user": {"login": "alice", "name": "Alice"},
                 "created_at": "2026-01-01T00:01:00Z", "updated_at": "2026-01-01T00:01:00Z"
             }]));
@@ -416,10 +421,21 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
         .unwrap();
     assert_eq!(detail.comments.len(), 2);
     assert_eq!(detail.comments[0].kind, "comment");
-    assert_eq!(detail.comments[0].body, "General comment");
+    assert_eq!(detail.comments[0].body, "**General** comment <!-- hidden -->");
+    assert!(detail.comments[0].body_html.contains("<strong>General</strong>"));
+    assert!(!detail.comments[0].body_html.contains("&lt;!--"));
     assert_eq!(detail.comments[1].kind, "review");
     assert_eq!(detail.comments[1].state.as_deref(), Some("changes_requested"));
     assert_eq!(detail.comments[1].body, "Please adjust");
+    assert_eq!(detail.labels.len(), 1);
+    assert_eq!(detail.labels[0].name, "bug");
+    assert_eq!(detail.labels[0].color.as_deref(), Some("#d73a4a"));
+    assert_eq!(detail.assignees.len(), 1);
+    assert_eq!(detail.assignees[0].username, "bob");
+    assert_eq!(
+        detail.viewer.as_ref().map(|viewer| viewer.username.as_str()),
+        Some("reviewer")
+    );
     assert_eq!(detail.threads.len(), 2);
     let resolved = detail
         .threads
@@ -448,6 +464,9 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
 fn gitea_pull_request_detail_includes_comments_and_resolved_threads() {
     let mock = MockServer::start(|request| {
         let path = request.path.as_str();
+        if path == "/api/v1/user" {
+            return MockResponse::json(json!({"login": "reviewer", "full_name": "Reviewer"}));
+        }
         if path == "/api/v1/repos/acme/widget/pulls/5" {
             return MockResponse::json(json!({
                 "number": 5, "title": "Widget", "state": "open", "draft": false,
@@ -455,6 +474,8 @@ fn gitea_pull_request_detail_includes_comments_and_resolved_threads() {
                 "head": {"ref": "feature", "sha": "head-sha"},
                 "base": {"ref": "main", "sha": "base-sha"},
                 "html_url": "https://git.test/acme/widget/pulls/5",
+                "labels": [{"name": "enhancement", "color": "a2eeef"}],
+                "assignees": [{"login": "bob", "full_name": "Bob"}],
                 "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:05:00Z"
             }));
         }
@@ -536,6 +557,14 @@ fn gitea_pull_request_detail_includes_comments_and_resolved_threads() {
     assert_eq!(detail.comments[0].body, "General comment");
     assert_eq!(detail.comments[1].kind, "review");
     assert_eq!(detail.comments[1].body, "Review summary");
+    assert_eq!(detail.labels.len(), 1);
+    assert_eq!(detail.labels[0].name, "enhancement");
+    assert_eq!(detail.assignees.len(), 1);
+    assert_eq!(detail.assignees[0].username, "bob");
+    assert_eq!(
+        detail.viewer.as_ref().map(|viewer| viewer.username.as_str()),
+        Some("reviewer")
+    );
     assert_eq!(detail.threads.len(), 2);
     let resolved = detail
         .threads
@@ -559,6 +588,9 @@ fn gitea_pull_request_detail_includes_comments_and_resolved_threads() {
 fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
     let mock = MockServer::start(|request| {
         let path = request.path.as_str();
+        if path == "/api/v4/user" {
+            return MockResponse::json(json!({"id": 7, "username": "reviewer", "name": "Reviewer"}));
+        }
         if path == "/api/v4/projects/42/merge_requests/9" {
             return MockResponse::json(json!({
                 "title": "Widget", "state": "opened", "draft": false,
@@ -566,6 +598,8 @@ fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
                 "source_branch": "feature", "target_branch": "main",
                 "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:05:00Z",
                 "web_url": "https://gitlab.test/acme/widget/-/merge_requests/9",
+                "labels": ["backend"],
+                "assignees": [{"name": "Bob", "username": "bob"}],
                 "diff_refs": {"base_sha": "base-sha", "head_sha": "head-sha"},
                 "sha": "head-sha"
             }));
@@ -644,6 +678,14 @@ fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
     assert_eq!(
         detail.comments[0].web_url.as_deref(),
         Some("https://gitlab.test/acme/widget/-/merge_requests/9#note_1")
+    );
+    assert_eq!(detail.labels.len(), 1);
+    assert_eq!(detail.labels[0].name, "backend");
+    assert_eq!(detail.assignees.len(), 1);
+    assert_eq!(detail.assignees[0].username, "bob");
+    assert_eq!(
+        detail.viewer.as_ref().map(|viewer| viewer.username.as_str()),
+        Some("reviewer")
     );
     assert_eq!(detail.threads.len(), 2);
     let resolved = detail
@@ -5348,6 +5390,117 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
         .submit_pull_request_review(&gitlab_source, &repository, 7, "reject", "no", &actor)
         .unwrap_err();
     assert!(reject.to_string().contains("reject"), "{reject}");
+}
+
+#[test]
+fn providers_assign_pull_request_to_self() {
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let repository = Repository {
+        id: "repo-assign".to_owned(),
+        source_id: "source".to_owned(),
+        provider: "github".to_owned(),
+        external_id: "42".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+
+    let github_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v3/user" {
+            MockResponse::json(json!({"login": "reviewer", "name": "Reviewer"}))
+        } else if request.method == "POST" && request.path == "/api/v3/repos/acme/widget/issues/9/assignees" {
+            MockResponse::json(json!({"number": 9}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let github_source = source_for("github", &github_mock.base_url);
+    registry
+        .get("github")
+        .unwrap()
+        .assign_pull_request_to_self(&github_source, &repository, 9, &actor)
+        .unwrap();
+    let request = github_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "POST")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["assignees"], json!(["reviewer"]));
+
+    let gitea_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v1/user" {
+            MockResponse::json(json!({"login": "reviewer", "full_name": "Reviewer"}))
+        } else if request.method == "POST" && request.path == "/api/v1/repos/acme/widget/issues/9/assignees" {
+            MockResponse::json(json!({"number": 9}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_source = source_for("gitea", &gitea_mock.base_url);
+    registry
+        .get("gitea")
+        .unwrap()
+        .assign_pull_request_to_self(&gitea_source, &repository, 9, &actor)
+        .unwrap();
+    let request = gitea_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "POST")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["assignees"], json!(["reviewer"]));
+
+    let gitlab_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v4/user" {
+            MockResponse::json(json!({"id": 7, "username": "reviewer", "name": "Reviewer"}))
+        } else if request.method == "GET" && request.path == "/api/v4/projects/42/merge_requests/9" {
+            MockResponse::json(json!({"assignees": [{"id": 3, "username": "bob"}]}))
+        } else if request.method == "PUT" && request.path == "/api/v4/projects/42/merge_requests/9" {
+            MockResponse::json(json!({"iid": 9}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab_source = source_for("gitlab", &gitlab_mock.base_url);
+    registry
+        .get("gitlab")
+        .unwrap()
+        .assign_pull_request_to_self(&gitlab_source, &repository, 9, &actor)
+        .unwrap();
+    let request = gitlab_mock
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "PUT")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["assignee_ids"], json!([3, 7]));
 }
 
 #[test]

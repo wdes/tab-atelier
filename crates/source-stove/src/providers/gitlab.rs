@@ -9,12 +9,12 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Provider, ProviderCounts, ProviderDescriptor, ProviderError,
-    PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, Person, Provider, ProviderCounts, ProviderDescriptor,
+    ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread, RemoteRepository,
     build_pull_request_file, count_patch_lines, format_scopes, host_from_list_id, host_from_message_id,
     host_from_value, id_string, json_array, optional_id_string, optional_str, parse_labels, parse_people, parse_person,
-    parse_scopes_field, parse_u64_field, require_known_scopes, required_str, sort_pull_request_comments,
-    sort_pull_request_threads, string_field,
+    parse_scopes_field, parse_u64_field, render_comment_html, require_known_scopes, required_str,
+    sort_pull_request_comments, sort_pull_request_threads, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -109,6 +109,17 @@ impl GitLabProvider {
 }
 
 impl GitLabProvider {
+    fn fetch_current_user(&self, api: &Url, headers: &[(&str, &str)], actor: &AuditActor) -> Option<Person> {
+        let url = with_segments(api, &["user"]).ok()?;
+        let response = self
+            .http
+            .get_optional(&url, headers, actor, "GitLab current user", &[403, 404])
+            .ok()
+            .flatten()?;
+        let value = response.json::<Value>("GitLab current user").ok()?;
+        parse_person(&value, &["username"], &["name", "username"])
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn fetch_gitlab_discussions(
         &self,
@@ -558,6 +569,7 @@ impl Provider for GitLabProvider {
         let web_url = string_field(&meta, "web_url").unwrap_or_default();
         let (comments, threads) =
             self.fetch_gitlab_discussions(&api, &borrowed, repository, number, &web_url, actor)?;
+        let viewer = self.fetch_current_user(&api, &borrowed, actor);
         Ok(PullRequestDetail {
             number,
             title: string_field(&meta, "title").unwrap_or_default(),
@@ -576,6 +588,9 @@ impl Provider for GitLabProvider {
             files,
             comments,
             threads,
+            labels: parse_labels(meta.get("labels")),
+            assignees: parse_people(meta.get("assignees"), &["username"], &["name", "username"]),
+            viewer,
         })
     }
 
@@ -597,6 +612,50 @@ impl Provider for GitLabProvider {
         let mut url = Self::project_api_url(&api, repository, &["repository", "files", path, "raw"])?;
         url.query_pairs_mut().append_pair("ref", git_ref);
         self.http.get_bytes(&url, &borrowed, actor, "GitLab repository file")
+    }
+
+    fn assign_pull_request_to_self(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let user_url = with_segments(&api, &["user"])?;
+        let user_response = self.http.get(&user_url, &borrowed, actor, "GitLab current user")?;
+        let user: Value = user_response.json("GitLab current user")?;
+        let viewer_id = user
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| ProviderError("GitLab current user: missing id".to_owned()))?;
+        let number_text = number.to_string();
+        let mr_url = Self::project_api_url(&api, repository, &["merge_requests", &number_text])?;
+        let mr_response = self
+            .http
+            .get(&mr_url, &borrowed, actor, "GitLab merge request assignees")?;
+        let mr: Value = mr_response.json("GitLab merge request assignees")?;
+        let mut assignee_ids = mr
+            .get("assignees")
+            .and_then(Value::as_array)
+            .map_or_else(Vec::new, |assignees| {
+                assignees
+                    .iter()
+                    .filter_map(|assignee| assignee.get("id").and_then(Value::as_u64))
+                    .collect()
+            });
+        if !assignee_ids.contains(&viewer_id) {
+            assignee_ids.push(viewer_id);
+        }
+        let payload = serde_json::json!({"assignee_ids": assignee_ids});
+        self.http
+            .put_json_accepted(&mr_url, &borrowed, &payload, actor, "GitLab assign merge request", &[])?;
+        Ok(())
     }
 
     fn submit_pull_request_review(
@@ -707,6 +766,7 @@ fn parse_gitlab_note(note: &Value, kind: &str, state: Option<String>, mr_web_url
         author: note
             .get("author")
             .and_then(|author| parse_person(author, &["username"], &["name", "username"])),
+        body_html: render_comment_html(&body),
         body,
         created_at: string_field(note, "created_at"),
         updated_at: string_field(note, "updated_at"),

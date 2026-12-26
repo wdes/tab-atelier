@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::providers::{IssueItem, Person, PullRequestComment, PullRequestItem, PullRequestThread};
+use crate::providers::{IssueItem, LabelItem, Person, PullRequestComment, PullRequestItem, PullRequestThread};
 
 use crate::util::write_private_atomic;
 
@@ -395,6 +395,9 @@ pub struct PullRequestDetailView {
     pub files: Vec<PullRequestFileView>,
     pub comments: Vec<PullRequestComment>,
     pub threads: Vec<PullRequestThread>,
+    pub labels: Vec<LabelItem>,
+    pub assignees: Vec<Person>,
+    pub viewer: Option<Person>,
     pub reviewed_count: usize,
     pub total_count: usize,
 }
