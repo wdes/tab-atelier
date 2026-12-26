@@ -1110,8 +1110,11 @@ table.table {
 .label-save-success {
   display: inline-flex;
   align-items: center;
+  gap: 0.25rem;
   color: var(--stove-success);
+  font-size: 0.8rem;
 }
+
 
 .label-editor-popover {
   position: absolute;

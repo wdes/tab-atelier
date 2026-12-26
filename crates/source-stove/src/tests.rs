@@ -5850,6 +5850,175 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
 }
 
 #[test]
+fn pull_request_list_defers_and_caches_assignees() {
+    use std::sync::atomic::AtomicUsize;
+
+    let detail_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&detail_calls);
+    let mock = MockServer::start(move |request| {
+        let path = request.path.as_str();
+        if path.starts_with("/api/v3/repos/acme/widget/pulls?") {
+            MockResponse::json(json!([{
+                "number": 20, "title": "Deferred assignees", "draft": false,
+                "html_url": "https://github.test/acme/widget/pull/20",
+                "labels": [], "base": {"ref": "main"},
+                "created_at": "2026-01-05T10:00:00Z"
+            }]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/reviews?") {
+            MockResponse::json(json!([]))
+        } else if path == "/api/v3/repos/acme/widget/pulls/20" {
+            calls.fetch_add(1, Ordering::Relaxed);
+            MockResponse::json(json!({
+                "assignees": [{"login": "bob", "name": "Bob", "avatar_url": "https://avatars.test/bob.png"}]
+            }))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let (_dir, state) = test_support::test_app("pr-assignees-lazy");
+    let source = source_for("github", &mock.base_url);
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut("alice");
+        user.sources.push(source.clone());
+        user.repositories.push(Repository {
+            id: "repo-widget".to_owned(),
+            source_id: source.id,
+            provider: "github".to_owned(),
+            external_id: "101".to_owned(),
+            path: "acme/widget".to_owned(),
+            name: "widget".to_owned(),
+            description: None,
+            web_url: "https://github.test/acme/widget".to_owned(),
+            pull_requests_url: String::new(),
+            default_branch: Some("main".to_owned()),
+            archived: false,
+            available: true,
+            setup: true,
+            dismissed: false,
+            favorite: false,
+            project_id: None,
+            counts: RepoCounts::default(),
+            last_event_at: None,
+            has_issues: None,
+            has_pull_requests: None,
+        });
+        data.save().unwrap();
+    }
+    let actor = AuditActor::user("alice");
+    let (_, listing) = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor).unwrap();
+    assert_eq!(listing.len(), 1);
+    assert!(!listing[0].assignees_known);
+    assert!(listing[0].assignees.is_empty());
+    assert_eq!(detail_calls.load(Ordering::Relaxed), 0);
+    let (_, cached) = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor).unwrap();
+    assert!(!cached[0].assignees_known);
+    assert_eq!(detail_calls.load(Ordering::Relaxed), 0);
+    let response = service::fetch_pull_request_assignees(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(detail_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(response.assignees[0].username, "bob");
+    let (_, refreshed) = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor).unwrap();
+    assert!(refreshed[0].assignees_known);
+    assert_eq!(refreshed[0].assignees[0].username, "bob");
+    assert_eq!(detail_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn providers_fetch_pull_request_assignees_on_demand() {
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+    let repository = Repository {
+        id: "repo-assignees".to_owned(),
+        source_id: "source".to_owned(),
+        provider: "github".to_owned(),
+        external_id: "42".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    let github = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v3/repos/acme/widget/pulls/20" {
+            MockResponse::json(json!({"assignees": [{"login": "alice", "name": "Alice"}]}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let github_source = source_for("github", &github.base_url);
+    assert_eq!(
+        registry
+            .get("github")
+            .unwrap()
+            .fetch_pull_request_assignees(&github_source, &repository, 20, &actor)
+            .unwrap()[0]
+            .username,
+        "alice"
+    );
+    let gitea = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v1/repos/acme/widget/pulls/20" {
+            MockResponse::json(json!({"assignees": [{"login": "bob", "full_name": "Bob"}]}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_source = source_for("gitea", &gitea.base_url);
+    assert_eq!(
+        registry
+            .get("gitea")
+            .unwrap()
+            .fetch_pull_request_assignees(&gitea_source, &repository, 20, &actor)
+            .unwrap()[0]
+            .username,
+        "bob"
+    );
+    let gitlab = MockServer::start(|request| {
+        if request.method == "GET" && request.path == "/api/v4/projects/42/merge_requests/20" {
+            MockResponse::json(json!({"assignees": [{"username": "carol", "name": "Carol"}]}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab_source = source_for("gitlab", &gitlab.base_url);
+    assert_eq!(
+        registry
+            .get("gitlab")
+            .unwrap()
+            .fetch_pull_request_assignees(&gitlab_source, &repository, 20, &actor)
+            .unwrap()[0]
+            .username,
+        "carol"
+    );
+}
+
+#[test]
 fn repository_favorites_toggle_and_sort_first() {
     let (_dir, state) = test_support::test_app("repo-favorites");
     let make_repo = |id: &str, path: &str| Repository {

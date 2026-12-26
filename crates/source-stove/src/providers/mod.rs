@@ -84,6 +84,8 @@ pub struct PullRequestItem {
     #[serde(default)]
     pub assignees: Vec<Person>,
     #[serde(default)]
+    pub assignees_known: bool,
+    #[serde(default)]
     pub approvals: Vec<Person>,
     #[serde(default)]
     pub is_draft: bool,
@@ -528,6 +530,24 @@ pub trait Provider: Send + Sync {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<Vec<PullRequestItem>, ProviderError>;
+
+    /// Fetch assignees for one pull/merge request on demand.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_pull_request_assignees(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<Person>, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support pull request assignees".to_owned(),
+        ))
+    }
 
     /// Fetch one pull/merge request and its changed files as unified diffs.
     ///

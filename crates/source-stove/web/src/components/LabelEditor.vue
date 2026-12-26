@@ -263,7 +263,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="label-editor-footer">
       Changes save when you close this panel.<br />
-      <kbd>/</kbd> filter · <kbd>↑↓</kbd> move · <kbd>Space</kbd>/<kbd>Enter</kbd> toggle<br />
+      <kbd>/</kbd> filter | <kbd>&uarr;&darr;</kbd> move | <kbd>Space</kbd>/<kbd>Enter</kbd> toggle<br />
       <kbd>Esc</kbd> or <kbd>Ctrl+Enter</kbd> save &amp; close
     </div>
   </div>

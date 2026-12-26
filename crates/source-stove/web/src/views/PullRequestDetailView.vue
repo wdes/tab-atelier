@@ -10,6 +10,7 @@ import LabelEditor from '../components/LabelEditor.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
 import ReviewThread from '../components/ReviewThread.vue'
+import SavedIndicator from '../components/SavedIndicator.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { repositoryItemsPath } from '../router'
 import type { LabelItem, PullRequestDetailView, PullRequestFileView, PullRequestThread } from '../types'
@@ -699,14 +700,7 @@ function labelStyle(label: LabelItem): Record<string, string> {
             >
               {{ detail.labels.length > 0 ? 'Edit labels' : 'Add labels' }}
             </button>
-            <span
-              v-if="labelSaveSuccess"
-              class="label-save-success"
-              title="Labels saved"
-              aria-label="Labels saved"
-            >
-              <MdIcon name="approved" :size="18" />
-            </span>
+            <SavedIndicator v-if="labelSaveSuccess" />
             <LabelEditor
               v-if="labelEditorOpen"
               :labels="detail.labels"

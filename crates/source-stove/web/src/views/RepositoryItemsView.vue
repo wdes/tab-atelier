@@ -28,6 +28,10 @@ const repository = ref<RepositoryView | null>(null)
 const issues = ref<IssueItem[]>([])
 const pullRequests = ref<PullRequestItem[]>([])
 const pendingUpdate = ref<RealtimeUpdate | null>(null)
+const prListContainer = ref<HTMLElement | null>(null)
+const assigneeErrors = ref<Record<number, boolean>>({})
+const assigneeRequests = new Set<number>()
+let assigneeObserver: IntersectionObserver | null = null
 let stopRealtimeUpdates: (() => void) | null = null
 
 async function fetchListing(): Promise<void> {
@@ -40,6 +44,7 @@ async function fetchListing(): Promise<void> {
     const result = await api.repositoryPullRequests(props.repositoryId)
     repository.value = result.repository
     pullRequests.value = result.pull_requests
+    assigneeErrors.value = {}
     issues.value = []
   }
 }
@@ -93,7 +98,91 @@ onMounted(() => {
   })
   void load()
 })
+function disconnectAssigneeObserver(): void {
+  assigneeObserver?.disconnect()
+  assigneeObserver = null
+}
+
+async function resolveAssignees(number: number): Promise<void> {
+  const item = pullRequests.value.find((pullRequest) => pullRequest.number === number)
+  if (
+    !item ||
+    item.assignees_known ||
+    item.assignees.length > 0 ||
+    assigneeRequests.has(number) ||
+    assigneeErrors.value[number]
+  ) {
+    return
+  }
+  assigneeRequests.add(number)
+  try {
+    const response = await api.pullRequestAssignees(props.repositoryId, number)
+    const target = pullRequests.value.find((pullRequest) => pullRequest.number === number)
+    if (target) {
+      target.assignees = response.assignees
+      target.assignees_known = true
+    }
+  } catch {
+    assigneeErrors.value = { ...assigneeErrors.value, [number]: true }
+  } finally {
+    assigneeRequests.delete(number)
+  }
+}
+
+function observePullRequests(): void {
+  disconnectAssigneeObserver()
+  if (props.kind !== 'pull-requests') {
+    return
+  }
+  const unresolved = pullRequests.value.filter(
+    (pullRequest) =>
+      !pullRequest.assignees_known &&
+      pullRequest.assignees.length === 0 &&
+      !assigneeErrors.value[pullRequest.number],
+  )
+  if (unresolved.length === 0) {
+    return
+  }
+  if (typeof IntersectionObserver === 'undefined') {
+    for (const pullRequest of unresolved) {
+      void resolveAssignees(pullRequest.number)
+    }
+    return
+  }
+  const root = prListContainer.value
+  if (!root) {
+    return
+  }
+  assigneeObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) {
+          continue
+        }
+        const number = Number((entry.target as HTMLElement).dataset.prNumber)
+        if (!Number.isNaN(number)) {
+          assigneeObserver?.unobserve(entry.target)
+          void resolveAssignees(number)
+        }
+      }
+    },
+    { rootMargin: '200px 0px' },
+  )
+  for (const element of root.querySelectorAll<HTMLElement>('[data-pr-number]')) {
+    const number = Number(element.dataset.prNumber)
+    const item = pullRequests.value.find((pullRequest) => pullRequest.number === number)
+    if (item && !item.assignees_known && item.assignees.length === 0) {
+      assigneeObserver.observe(element)
+    }
+  }
+}
+
+watch([pullRequests, loading, () => props.kind], () => {
+  observePullRequests()
+}, { flush: 'post' })
+
 onBeforeUnmount(() => {
+  disconnectAssigneeObserver()
   stopRealtimeUpdates?.()
   stopRealtimeUpdates = null
 })
@@ -272,7 +361,7 @@ function initials(person: Person): string {
       <div v-if="pullRequests.length === 0" class="card repo-card">
         <div class="card-body text-center py-5 text-muted">No open pull requests.</div>
       </div>
-      <div v-else>
+      <div v-else ref="prListContainer">
         <section v-for="group in pullRequestGroups" :key="group.branch" class="mb-4">
           <h2 class="h5 d-flex align-items-center gap-2 mb-2">
             <MdIcon name="branch" :size="18" />
@@ -280,7 +369,12 @@ function initials(person: Person): string {
             <span class="badge text-bg-light">{{ group.items.length }}</span>
           </h2>
           <div class="d-flex flex-column gap-2">
-            <div v-for="pullRequest in group.items" :key="pullRequest.number" class="card repo-card">
+            <div
+              v-for="pullRequest in group.items"
+              :key="pullRequest.number"
+              class="card repo-card"
+              :data-pr-number="pullRequest.number"
+            >
               <div class="card-body">
                 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
                   <div>
@@ -360,7 +454,19 @@ function initials(person: Person): string {
                     <span class="small assignee-label d-inline-flex align-items-center gap-1">
                       <MdIcon name="assignee" :size="14" />Assignees:
                     </span>
-                    <span v-if="pullRequest.assignees.length === 0" class="small text-muted">
+                    <span
+                      v-if="!pullRequest.assignees_known && assigneeErrors[pullRequest.number]"
+                      class="small text-muted"
+                    >
+                      Assignees unavailable
+                    </span>
+                    <span
+                      v-else-if="!pullRequest.assignees_known && pullRequest.assignees.length === 0"
+                      class="small text-muted"
+                    >
+                      Resolving assignees...
+                    </span>
+                    <span v-else-if="pullRequest.assignees.length === 0" class="small text-muted">
                       Unassigned
                     </span>
                     <span

@@ -528,6 +528,10 @@
             },
             "type": "array"
           },
+          "assignees_known": {
+            "default": false,
+            "type": "boolean"
+          },
           "created_at": {
             "default": "",
             "type": "string"
@@ -3198,6 +3202,59 @@
           }
         },
         "summary": "Pull request detail",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/assignees": {
+      "get": {
+        "operationId": "repositories.pullRequestAssignees",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned when lazily resolving one pull request's assignees.",
+                  "properties": {
+                    "assignees": {
+                      "items": {
+                        "$ref": "#/components/schemas/Person"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "assignees"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Pull request assignees"
+          }
+        },
+        "summary": "Resolve pull request assignees",
         "tags": [
           "Repositories"
         ]

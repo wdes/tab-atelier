@@ -481,29 +481,12 @@ impl Provider for GiteaProvider {
                 let Some(number) = parse_u64_field(item, "number") else {
                     continue;
                 };
-                let mut assignees = parse_people(
+                let assignees_known = item.get("assignees").is_some();
+                let assignees = parse_people(
                     item.get("assignees"),
                     &["login", "username"],
                     &["full_name", "login", "username"],
                 );
-                if item.get("assignees").is_none() {
-                    let number_text = number.to_string();
-                    let detail_url = Self::repo_api_url(&api, repository, &["pulls", &number_text])?;
-                    if let Some(detail_response) = self.http.get_optional(
-                        &detail_url,
-                        &borrowed,
-                        actor,
-                        "Gitea pull request details",
-                        &[403, 404],
-                    )? {
-                        let detail: Option<Value> = serde_json::from_str(&detail_response.body).ok();
-                        assignees = parse_people(
-                            detail.as_ref().and_then(|value| value.get("assignees")),
-                            &["login", "username"],
-                            &["full_name", "login", "username"],
-                        );
-                    }
-                }
                 let approvals = self.fetch_approvals(&api, &borrowed, repository, number, actor)?;
                 pull_requests.push(PullRequestItem {
                     number,
@@ -511,6 +494,7 @@ impl Provider for GiteaProvider {
                     web_url: string_field(item, "html_url").unwrap_or_default(),
                     labels: parse_labels(item.get("labels")),
                     assignees,
+                    assignees_known,
                     approvals,
                     is_draft: item
                         .get("draft")
@@ -533,6 +517,31 @@ impl Provider for GiteaProvider {
             page += 1;
         }
         Ok(pull_requests)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn fetch_pull_request_assignees(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<Person>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["pulls", &number_text])?;
+        let response = self.http.get(&url, &borrowed, actor, "Gitea pull request assignees")?;
+        let value: Value = response.json("Gitea pull request assignees")?;
+        Ok(parse_people(
+            value.get("assignees"),
+            &["login", "username"],
+            &["full_name", "login", "username"],
+        ))
     }
 
     #[allow(clippy::too_many_lines)]

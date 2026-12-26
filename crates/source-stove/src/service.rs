@@ -10,15 +10,16 @@ use std::time::Duration;
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, ImapAccount, ImapAccountView, ImapFolder,
-    ProjectView, PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestLabelsResponse,
-    PullRequestReviewActionResponse, PullRequestReviewResponse, RepoCounts, Repository, RepositoryView, Source,
-    SourceView, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkflowApproval, WorkflowApprovalDecision,
-    WorkflowApprovalView, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
+    ProjectView, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview, PullRequestFileView,
+    PullRequestLabelsResponse, PullRequestReviewActionResponse, PullRequestReviewResponse, RepoCounts, Repository,
+    RepositoryView, Source, SourceView, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkflowApproval,
+    WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunStatus, WorkflowTargetResult,
+    WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
 use crate::providers::{
-    IssueItem, LabelItem, Provider, PullRequestItem, image_content_type_for_path, instance_matches_source,
+    IssueItem, LabelItem, Person, Provider, PullRequestItem, image_content_type_for_path, instance_matches_source,
     render_comment_html, render_diff_hunk_html, sort_issues, sort_pull_requests,
 };
 use crate::realtime::RealtimeMessage;
@@ -801,6 +802,53 @@ pub(crate) fn list_repository_issues(
 /// # Errors
 ///
 /// Returns `(status, message)` for missing repositories or provider failures.
+fn pull_request_assignees_key(repository_id: &str, number: u64) -> String {
+    format!("{repository_id}:{number}")
+}
+
+fn apply_cached_assignees(user: &UserData, repository_id: &str, items: &mut [PullRequestItem]) {
+    for item in items {
+        if item.assignees_known {
+            continue;
+        }
+        if let Some(cached) = user
+            .pull_request_assignees
+            .get(&pull_request_assignees_key(repository_id, item.number))
+        {
+            item.assignees.clone_from(cached);
+            item.assignees_known = true;
+        }
+    }
+}
+
+fn cache_assignees_in_user(user: &mut UserData, repository_id: &str, number: u64, assignees: &[Person]) -> bool {
+    let key = pull_request_assignees_key(repository_id, number);
+    let stored_same = user.pull_request_assignees.get(&key).map(Vec::as_slice) == Some(assignees);
+    if !stored_same {
+        user.pull_request_assignees.insert(key, assignees.to_vec());
+    }
+    let listing_changed = user
+        .listing_cache
+        .get_mut(repository_id)
+        .and_then(|cache| cache.pull_requests.as_mut())
+        .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+        .is_some_and(|item| {
+            if item.assignees_known && item.assignees == assignees {
+                false
+            } else {
+                item.assignees.clone_from_slice(assignees);
+                item.assignees_known = true;
+                true
+            }
+        });
+    !stored_same || listing_changed
+}
+
+/// List cached/open pull requests for one repository.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories, providers or storage.
 pub(crate) fn list_repository_pull_requests(
     state: &AppState,
     username: &str,
@@ -812,7 +860,7 @@ pub(crate) fn list_repository_pull_requests(
         return Ok((view, Vec::new()));
     }
     let now = now_unix();
-    if let Some(cached) = {
+    if let Some(mut cached) = {
         let data = state.lock_data();
         data.user(username)
             .and_then(|user| user.listing_cache.get(repository_id))
@@ -820,6 +868,10 @@ pub(crate) fn list_repository_pull_requests(
             .filter(|cache| now.saturating_sub(cache.fetched_at) < LISTING_CACHE_TTL_SECS)
             .map(|cache| cache.items.clone())
     } {
+        let data = state.lock_data();
+        if let Some(user) = data.user(username) {
+            apply_cached_assignees(user, repository_id, &mut cached);
+        }
         return Ok((view, cached));
     }
     let provider = state
@@ -834,6 +886,15 @@ pub(crate) fn list_repository_pull_requests(
     {
         let mut data = state.lock_data();
         let user = data.user_mut(username);
+        apply_cached_assignees(user, repository_id, &mut pull_requests);
+        for item in &pull_requests {
+            if item.assignees_known {
+                user.pull_request_assignees.insert(
+                    pull_request_assignees_key(repository_id, item.number),
+                    item.assignees.clone(),
+                );
+            }
+        }
         user.listing_cache
             .entry(repository_id.to_owned())
             .or_default()
@@ -979,33 +1040,39 @@ pub(crate) fn get_pull_request_detail(
         &detail.labels,
         actor,
     );
-    let data = state.lock_data();
-    let Some(user) = data.user(username) else {
-        return Err((404, "user not found".to_owned()));
-    };
+    let detail_assignees = detail.assignees.clone();
+    let mut data = state.lock_data();
+    let cache_changed;
     let mut files = Vec::with_capacity(detail.files.len());
     let mut reviewed_count = 0_usize;
-    for file in detail.files {
-        let stored = user
-            .pull_request_reviews
-            .get(&pull_request_review_key(repository_id, number, &file.path));
-        let changed_since_review = stored.is_some_and(|review| review.hash != file.content_hash);
-        let reviewed = stored.is_some_and(|review| review.hash == file.content_hash);
-        if reviewed {
-            reviewed_count += 1;
+    {
+        let user = data.user_mut(username);
+        cache_changed = cache_assignees_in_user(user, repository_id, number, &detail_assignees);
+        for file in detail.files {
+            let stored = user
+                .pull_request_reviews
+                .get(&pull_request_review_key(repository_id, number, &file.path));
+            let changed_since_review = stored.is_some_and(|review| review.hash != file.content_hash);
+            let reviewed = stored.is_some_and(|review| review.hash == file.content_hash);
+            if reviewed {
+                reviewed_count += 1;
+            }
+            files.push(PullRequestFileView {
+                path: file.path,
+                old_path: file.old_path,
+                status: file.status,
+                additions: file.additions,
+                deletions: file.deletions,
+                diff: file.diff,
+                content_hash: file.content_hash,
+                binary: file.binary,
+                reviewed,
+                changed_since_review,
+            });
         }
-        files.push(PullRequestFileView {
-            path: file.path,
-            old_path: file.old_path,
-            status: file.status,
-            additions: file.additions,
-            deletions: file.deletions,
-            diff: file.diff,
-            content_hash: file.content_hash,
-            binary: file.binary,
-            reviewed,
-            changed_since_review,
-        });
+    }
+    if cache_changed {
+        data.save().map_err(|error| (500, error))?;
     }
     let total_count = files.len();
     Ok(PullRequestDetailView {
@@ -1029,11 +1096,44 @@ pub(crate) fn get_pull_request_detail(
         threads: detail.threads,
         labels: detail.labels,
         available_labels,
-        assignees: detail.assignees,
+        assignees: detail_assignees,
         viewer: detail.viewer,
         reviewed_count,
         total_count,
     })
+}
+
+/// Resolve and cache assignees for one pull/merge request on demand.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories or provider failures.
+pub(crate) fn fetch_pull_request_assignees(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    actor: &AuditActor,
+) -> Result<PullRequestAssigneesResponse, (u16, String)> {
+    if number == 0 {
+        return Err((400, "pull request number must be positive".to_owned()));
+    }
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let assignees = provider
+        .fetch_pull_request_assignees(&source, &repository, number, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut(username);
+        if cache_assignees_in_user(user, repository_id, number, &assignees) {
+            data.save().map_err(|error| (500, error))?;
+        }
+    }
+    Ok(PullRequestAssigneesResponse { assignees })
 }
 
 /// Replace the labels attached to one pull/merge request.

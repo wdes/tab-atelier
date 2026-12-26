@@ -1141,6 +1141,29 @@ pub async fn pull_request_review_action(
     }
 }
 
+#[get("/api/repositories/<id>/pull-requests/<number>/assignees")]
+pub async fn pull_request_assignees(id: &str, number: u64, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || {
+        service::fetch_pull_request_assignees(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[put("/api/repositories/<id>/pull-requests/<number>/labels", data = "<body>")]
 pub async fn pull_request_labels(
     id: &str,
@@ -1449,6 +1472,7 @@ pub fn all() -> Vec<rocket::Route> {
         repository_pull_request_detail,
         pull_request_file_review,
         pull_request_review_action,
+        pull_request_assignees,
         pull_request_labels,
         pull_request_image,
         realtime_socket,

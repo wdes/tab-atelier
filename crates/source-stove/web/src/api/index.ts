@@ -74,6 +74,11 @@ export const api = {
       body: { labels },
     }),
 
+  pullRequestAssignees: (id: string, number: number) =>
+    generated.repositories.pullRequestAssignees({
+      path: { id, number: String(number) },
+    }),
+
   projects: () => generated.projects.list(),
   createProject: (name: string) => generated.projects.create({ body: { name } }),
   renameProject: (id: string, name: string) =>

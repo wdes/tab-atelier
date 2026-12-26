@@ -460,6 +460,7 @@ impl Provider for GitLabProvider {
                 let Some(number) = parse_u64_field(item, "iid").or_else(|| parse_u64_field(item, "number")) else {
                     continue;
                 };
+                let assignees_known = item.get("assignees").is_some() || item.get("assignee").is_some();
                 let mut assignees = parse_people(item.get("assignees"), &["username"], &["name", "username"]);
                 if assignees.is_empty() {
                     assignees = parse_people(item.get("assignee"), &["username"], &["name", "username"]);
@@ -476,6 +477,7 @@ impl Provider for GitLabProvider {
                     web_url: string_field(item, "web_url").unwrap_or_default(),
                     labels: parse_labels(item.get("labels")),
                     assignees,
+                    assignees_known,
                     approvals,
                     is_draft,
                     target_branch: string_field(item, "target_branch").unwrap_or_default(),
@@ -494,6 +496,32 @@ impl Provider for GitLabProvider {
             page = next_page;
         }
         Ok(pull_requests)
+    }
+
+    fn fetch_pull_request_assignees(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<Person>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::project_api_url(&api, repository, &["merge_requests", &number_text])?;
+        let response = self
+            .http
+            .get(&url, &borrowed, actor, "GitLab merge request assignees")?;
+        let value: Value = response.json("GitLab merge request assignees")?;
+        let mut assignees = parse_people(value.get("assignees"), &["username"], &["name", "username"]);
+        if assignees.is_empty() {
+            assignees = parse_people(value.get("assignee"), &["username"], &["name", "username"]);
+        }
+        Ok(assignees)
     }
 
     fn fetch_pull_request_detail(
