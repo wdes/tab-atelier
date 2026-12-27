@@ -13,9 +13,9 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 use crate::audit::AuditEntry;
 use crate::data::{
     CloneRootTestResponse, ImapAccountView, InternalReviewsResponse, LabelsResponse, ProjectView,
-    PullRequestAssigneesResponse, PullRequestDetailView, PullRequestReviewActionResponse, PullRequestReviewResponse,
-    RepositoryView, ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView, WorkerSettingsResponse,
-    WorkflowApproval, WorkflowApprovalView, WorkflowRun,
+    PullRequestApprovalsResponse, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestReviewActionResponse,
+    PullRequestReviewResponse, RepositoryView, ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView,
+    WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
@@ -182,6 +182,13 @@ pub fn routes() -> Vec<Route> {
         )
         .operation_id("repositories.pullRequestAssignees")
         .ok::<PullRequestAssigneesResponse>("Pull request assignees"),
+        Route::get(
+            "/api/repositories/{id}/pull-requests/{number}/approvals",
+            "Repositories",
+            "Resolve pull request approvals",
+        )
+        .operation_id("repositories.pullRequestApprovals")
+        .ok::<PullRequestApprovalsResponse>("Pull request approvals"),
         Route::get(
             "/api/repositories/{id}/pull-requests/{number}/image",
             "Repositories",

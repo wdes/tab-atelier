@@ -487,7 +487,6 @@ impl Provider for GiteaProvider {
                     &["login", "username"],
                     &["full_name", "login", "username"],
                 );
-                let approvals = self.fetch_approvals(&api, &borrowed, repository, number, actor)?;
                 pull_requests.push(PullRequestItem {
                     number,
                     title: string_field(item, "title").unwrap_or_default(),
@@ -495,7 +494,8 @@ impl Provider for GiteaProvider {
                     labels: parse_labels(item.get("labels")),
                     assignees,
                     assignees_known,
-                    approvals,
+                    approvals: Vec::new(),
+                    approvals_known: false,
                     is_draft: item
                         .get("draft")
                         .and_then(Value::as_bool)
@@ -526,6 +526,22 @@ impl Provider for GiteaProvider {
     }
 
     #[allow(clippy::too_many_lines)]
+    fn fetch_pull_request_approvals(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<Person>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        self.fetch_approvals(&api, &borrowed, repository, number, actor)
+    }
+
     fn fetch_pull_request_assignees(
         &self,
         source: &Source,

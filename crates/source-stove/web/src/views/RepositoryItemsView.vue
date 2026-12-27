@@ -37,6 +37,8 @@ const titleError = ref('')
 const prListContainer = ref<HTMLElement | null>(null)
 const assigneeErrors = ref<Record<number, boolean>>({})
 const assigneeRequests = new Set<number>()
+const approvalErrors = ref<Record<number, boolean>>({})
+const approvalRequests = new Set<number>()
 let assigneeObserver: IntersectionObserver | null = null
 let stopRealtimeUpdates: (() => void) | null = null
 
@@ -51,6 +53,7 @@ async function fetchListing(): Promise<void> {
     repository.value = result.repository
     pullRequests.value = result.pull_requests
     assigneeErrors.value = {}
+    approvalErrors.value = {}
     issues.value = []
   }
 }
@@ -153,23 +156,67 @@ async function resolveAssignees(number: number): Promise<void> {
   }
 }
 
+async function resolveApprovals(number: number): Promise<void> {
+  const item = pullRequests.value.find((pullRequest) => pullRequest.number === number)
+  if (
+    !item ||
+    item.approvals_known ||
+    item.approvals.length > 0 ||
+    approvalRequests.has(number) ||
+    approvalErrors.value[number]
+  ) {
+    return
+  }
+  approvalRequests.add(number)
+  try {
+    const response = await api.pullRequestApprovals(props.repositoryId, number)
+    const target = pullRequests.value.find((pullRequest) => pullRequest.number === number)
+    if (target) {
+      target.approvals = response.approvals
+      target.approvals_known = true
+    }
+  } catch {
+    approvalErrors.value = { ...approvalErrors.value, [number]: true }
+  } finally {
+    approvalRequests.delete(number)
+  }
+}
+
+function needsAssigneeResolution(pullRequest: PullRequestItem): boolean {
+  return (
+    !pullRequest.assignees_known &&
+    pullRequest.assignees.length === 0 &&
+    !assigneeErrors.value[pullRequest.number]
+  )
+}
+
+function needsApprovalResolution(pullRequest: PullRequestItem): boolean {
+  return (
+    !pullRequest.approvals_known &&
+    pullRequest.approvals.length === 0 &&
+    !approvalErrors.value[pullRequest.number]
+  )
+}
+
 function observePullRequests(): void {
   disconnectAssigneeObserver()
   if (props.kind !== 'pull-requests') {
     return
   }
   const unresolved = pullRequests.value.filter(
-    (pullRequest) =>
-      !pullRequest.assignees_known &&
-      pullRequest.assignees.length === 0 &&
-      !assigneeErrors.value[pullRequest.number],
+    (pullRequest) => needsAssigneeResolution(pullRequest) || needsApprovalResolution(pullRequest),
   )
   if (unresolved.length === 0) {
     return
   }
   if (typeof IntersectionObserver === 'undefined') {
     for (const pullRequest of unresolved) {
-      void resolveAssignees(pullRequest.number)
+      if (needsAssigneeResolution(pullRequest)) {
+        void resolveAssignees(pullRequest.number)
+      }
+      if (needsApprovalResolution(pullRequest)) {
+        void resolveApprovals(pullRequest.number)
+      }
     }
     return
   }
@@ -186,7 +233,13 @@ function observePullRequests(): void {
         const number = Number((entry.target as HTMLElement).dataset.prNumber)
         if (!Number.isNaN(number)) {
           assigneeObserver?.unobserve(entry.target)
-          void resolveAssignees(number)
+          const pullRequest = pullRequests.value.find((item) => item.number === number)
+          if (pullRequest && needsAssigneeResolution(pullRequest)) {
+            void resolveAssignees(number)
+          }
+          if (pullRequest && needsApprovalResolution(pullRequest)) {
+            void resolveApprovals(number)
+          }
         }
       }
     },
@@ -195,7 +248,7 @@ function observePullRequests(): void {
   for (const element of root.querySelectorAll<HTMLElement>('[data-pr-number]')) {
     const number = Number(element.dataset.prNumber)
     const item = pullRequests.value.find((pullRequest) => pullRequest.number === number)
-    if (item && !item.assignees_known && item.assignees.length === 0) {
+    if (item && (needsAssigneeResolution(item) || needsApprovalResolution(item))) {
       assigneeObserver.observe(element)
     }
   }
@@ -524,7 +577,19 @@ function initials(person: Person): string {
                     <span class="small approval-label d-inline-flex align-items-center gap-1">
                       <MdIcon name="approved" :size="14" />Approved by:
                     </span>
-                    <span v-if="pullRequest.approvals.length === 0" class="small text-muted">
+                    <span
+                      v-if="!pullRequest.approvals_known && approvalErrors[pullRequest.number]"
+                      class="small text-muted"
+                    >
+                      Approvals unavailable
+                    </span>
+                    <span
+                      v-else-if="!pullRequest.approvals_known && pullRequest.approvals.length === 0"
+                      class="small text-muted"
+                    >
+                      Resolving approvals...
+                    </span>
+                    <span v-else-if="pullRequest.approvals.length === 0" class="small text-muted">
                       No approvals
                     </span>
                     <span

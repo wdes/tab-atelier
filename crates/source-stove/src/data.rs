@@ -499,6 +499,12 @@ pub struct PullRequestAssigneesResponse {
     pub assignees: Vec<Person>,
 }
 
+/// Response returned when lazily resolving one pull request's approvals.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct PullRequestApprovalsResponse {
+    pub approvals: Vec<Person>,
+}
+
 /// Response returned after toggling one pull request file review checkbox.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct PullRequestReviewResponse {
@@ -555,6 +561,9 @@ pub struct UserData {
     /// Lazily resolved pull request assignees keyed by `repository_id:number`.
     #[serde(default)]
     pub pull_request_assignees: BTreeMap<String, Vec<Person>>,
+    /// Lazily resolved pull request approvers keyed by `repository_id:number`.
+    #[serde(default)]
+    pub pull_request_approvals: BTreeMap<String, Vec<Person>>,
     /// Reviewed pull request files keyed by `repository_id:number:path`.
     #[serde(default)]
     pub pull_request_reviews: BTreeMap<String, PullRequestFileReview>,

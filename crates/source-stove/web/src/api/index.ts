@@ -115,6 +115,11 @@ export const api = {
       path: { id, number: String(number) },
     }),
 
+  pullRequestApprovals: (id: string, number: number) =>
+    generated.repositories.pullRequestApprovals({
+      path: { id, number: String(number) },
+    }),
+
   projects: () => generated.projects.list(),
   createProject: (name: string) => generated.projects.create({ body: { name } }),
   renameProject: (id: string, name: string) =>

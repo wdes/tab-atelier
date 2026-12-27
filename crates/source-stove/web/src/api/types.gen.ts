@@ -421,6 +421,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/pull-requests/{number}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve pull request approvals */
+        get: operations["repositories.pullRequestApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/pull-requests/{number}/assignees": {
         parameters: {
             query?: never;
@@ -1106,6 +1123,8 @@ export interface components {
             all_files_reviewed: boolean;
             /** @default [] */
             approvals: components["schemas"]["Person"][];
+            /** @default false */
+            approvals_known: boolean;
             /** @default [] */
             assignees: components["schemas"]["Person"][];
             /** @default false */
@@ -2411,6 +2430,32 @@ export interface operations {
                         updated_at?: string | null;
                         viewer?: components["schemas"]["Person"] | null;
                         web_url: string;
+                    };
+                };
+            };
+        };
+    };
+    "repositories.pullRequestApprovals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pull request approvals */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        approvals: components["schemas"]["Person"][];
                     };
                 };
             };

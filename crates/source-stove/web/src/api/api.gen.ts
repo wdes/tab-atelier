@@ -62,6 +62,7 @@ export function createApiFacade(client: BaseApiClient) {
             labels: get('/api/repositories/{id}/labels'),
             list: get('/api/repositories'),
             pullRequest: get('/api/repositories/{id}/pull-requests/{number}'),
+            pullRequestApprovals: get('/api/repositories/{id}/pull-requests/{number}/approvals'),
             pullRequestAssignees: get('/api/repositories/{id}/pull-requests/{number}/assignees'),
             pullRequestImage: get('/api/repositories/{id}/pull-requests/{number}/image'),
             pullRequests: get('/api/repositories/{id}/pull-requests'),

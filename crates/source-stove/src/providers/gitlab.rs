@@ -470,7 +470,6 @@ impl Provider for GitLabProvider {
                     .and_then(Value::as_bool)
                     .or_else(|| item.get("work_in_progress").and_then(Value::as_bool))
                     .unwrap_or(false);
-                let approvals = self.fetch_approvals(&api, &borrowed, repository, number, actor)?;
                 pull_requests.push(PullRequestItem {
                     number,
                     title: string_field(item, "title").unwrap_or_default(),
@@ -478,7 +477,8 @@ impl Provider for GitLabProvider {
                     labels: parse_labels(item.get("labels")),
                     assignees,
                     assignees_known,
-                    approvals,
+                    approvals: Vec::new(),
+                    approvals_known: false,
                     is_draft,
                     target_branch: string_field(item, "target_branch").unwrap_or_default(),
                     created_at: string_field(item, "created_at").unwrap_or_default(),
@@ -503,6 +503,22 @@ impl Provider for GitLabProvider {
             page = next_page;
         }
         Ok(pull_requests)
+    }
+
+    fn fetch_pull_request_approvals(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<Person>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        self.fetch_approvals(&api, &borrowed, repository, number, actor)
     }
 
     fn fetch_pull_request_assignees(

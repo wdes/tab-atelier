@@ -658,6 +658,10 @@
             },
             "type": "array"
           },
+          "approvals_known": {
+            "default": false,
+            "type": "boolean"
+          },
           "assignees": {
             "default": [],
             "items": {
@@ -3663,6 +3667,59 @@
           }
         },
         "summary": "Pull request detail",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/approvals": {
+      "get": {
+        "operationId": "repositories.pullRequestApprovals",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned when lazily resolving one pull request's approvals.",
+                  "properties": {
+                    "approvals": {
+                      "items": {
+                        "$ref": "#/components/schemas/Person"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "approvals"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Pull request approvals"
+          }
+        },
+        "summary": "Resolve pull request approvals",
         "tags": [
           "Repositories"
         ]

@@ -89,6 +89,8 @@ pub struct PullRequestItem {
     #[serde(default)]
     pub approvals: Vec<Person>,
     #[serde(default)]
+    pub approvals_known: bool,
+    #[serde(default)]
     pub is_draft: bool,
     #[serde(default)]
     pub target_branch: String,
@@ -541,6 +543,24 @@ pub trait Provider: Send + Sync {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<Vec<PullRequestItem>, ProviderError>;
+
+    /// Fetch the approvers of one pull/merge request on demand.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_pull_request_approvals(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        actor: &AuditActor,
+    ) -> Result<Vec<Person>, ProviderError> {
+        Err(ProviderError(
+            "this provider does not support pull request approvals".to_owned(),
+        ))
+    }
 
     /// Fetch assignees for one pull/merge request on demand.
     ///

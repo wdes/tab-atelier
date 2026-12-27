@@ -2410,12 +2410,18 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
     assert_eq!(pull_requests[1].number, 21);
     assert!(pull_requests[1].is_draft);
     assert_eq!(pull_requests[2].target_branch, "release");
-    let approvals = pull_requests[0]
-        .approvals
+    let actor = crate::audit::AuditActor::user("alice");
+    let approvals = registry
+        .get("github")
+        .unwrap()
+        .fetch_pull_request_approvals(&source, &repository, 20, &actor)
+        .unwrap();
+    let approval_usernames = approvals
         .iter()
         .map(|person| person.username.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(approvals, vec!["alice", "dave"]);
+    assert_eq!(approval_usernames, vec!["alice", "dave"]);
+    assert!(!pull_requests[0].approvals_known);
     assert_eq!(pull_requests[0].assignees[0].username, "alice");
     assert_eq!(pull_requests[0].labels[0].name, "enhancement");
 
@@ -2488,7 +2494,13 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         .unwrap();
     crate::providers::sort_pull_requests(&mut pull_requests);
     assert_eq!(pull_requests[0].number, 40);
-    assert_eq!(pull_requests[0].approvals[0].username, "gina");
+    let gitlab_approvals = registry
+        .get("gitlab")
+        .unwrap()
+        .fetch_pull_request_approvals(&source, &repository, 40, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(gitlab_approvals[0].username, "gina");
+    assert!(!pull_requests[0].approvals_known);
     assert!(pull_requests[1].is_draft);
     assert_eq!(pull_requests[1].target_branch, "main");
 
@@ -2547,7 +2559,13 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         .list_pull_requests(&source, &repository, &crate::audit::AuditActor::user("alice"))
         .unwrap();
     assert_eq!(pull_requests[0].number, 60);
-    assert_eq!(pull_requests[0].approvals[0].name, "Harry");
+    let gitea_approvals = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_pull_request_approvals(&source, &repository, 60, &crate::audit::AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(gitea_approvals[0].name, "Harry");
+    assert!(!pull_requests[0].approvals_known);
     assert_eq!(pull_requests[0].target_branch, "main");
 }
 
@@ -2633,7 +2651,17 @@ fn http_api_repository_issues_pull_requests_and_icons() {
     assert_eq!(items.len(), 3);
     assert_eq!(items[0]["number"], 20);
     assert_eq!(items[0]["target_branch"], "main");
-    assert_eq!(items[0]["approvals"].as_array().unwrap().len(), 2);
+    assert_eq!(items[0]["approvals"].as_array().unwrap().len(), 0);
+    assert_eq!(items[0]["approvals_known"], false);
+    let (status, approvals) = request_json(
+        &client,
+        &cookie,
+        Method::Get,
+        "/api/repositories/repo-widget/pull-requests/20/approvals",
+        None,
+    );
+    assert_eq!(status, Status::Ok);
+    assert_eq!(approvals["approvals"].as_array().unwrap().len(), 2);
     assert_eq!(items[1]["number"], 21);
     assert_eq!(items[1]["is_draft"], true);
     assert_eq!(items[2]["number"], 22);
@@ -6337,6 +6365,7 @@ fn pull_request_limit_keeps_newest_across_target_branches() {
         assignees: Vec::new(),
         assignees_known: true,
         approvals: Vec::new(),
+        approvals_known: false,
         is_draft: false,
         target_branch: branch.to_owned(),
         created_at: created_at.to_owned(),
@@ -6369,7 +6398,11 @@ fn pull_request_list_defers_and_caches_assignees() {
                 "created_at": "2026-01-05T10:00:00Z"
             }]))
         } else if path.starts_with("/api/v3/repos/acme/widget/pulls/20/reviews?") {
-            MockResponse::json(json!([]))
+            MockResponse::json(json!([{
+                "user": {"login": "carol", "name": "Carol", "avatar_url": "https://avatars.test/carol.png"},
+                "state": "APPROVED",
+                "submitted_at": "2026-01-05T10:00:00Z"
+            }]))
         } else if path == "/api/v3/repos/acme/widget/pulls/20" {
             calls.fetch_add(1, Ordering::Relaxed);
             MockResponse::json(json!({
@@ -6418,16 +6451,23 @@ fn pull_request_list_defers_and_caches_assignees() {
     assert_eq!(listing.len(), 1);
     assert!(!listing[0].assignees_known);
     assert!(listing[0].assignees.is_empty());
+    assert!(!listing[0].approvals_known);
+    assert!(listing[0].approvals.is_empty());
     assert_eq!(detail_calls.load(Ordering::Relaxed), 0);
     let (_, cached) = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor).unwrap();
     assert!(!cached[0].assignees_known);
+    assert!(!cached[0].approvals_known);
     assert_eq!(detail_calls.load(Ordering::Relaxed), 0);
+    let approval_response = service::fetch_pull_request_approvals(&state, "alice", "repo-widget", 20, &actor).unwrap();
+    assert_eq!(approval_response.approvals[0].username, "carol");
     let response = service::fetch_pull_request_assignees(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert_eq!(detail_calls.load(Ordering::Relaxed), 1);
     assert_eq!(response.assignees[0].username, "bob");
     let (_, refreshed) = service::list_repository_pull_requests(&state, "alice", "repo-widget", &actor).unwrap();
     assert!(refreshed[0].assignees_known);
     assert_eq!(refreshed[0].assignees[0].username, "bob");
+    assert!(refreshed[0].approvals_known);
+    assert_eq!(refreshed[0].approvals[0].username, "carol");
     assert_eq!(detail_calls.load(Ordering::Relaxed), 1);
 }
 

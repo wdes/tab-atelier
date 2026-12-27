@@ -11,12 +11,12 @@ use std::time::Duration;
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, CloneRootTestResponse, ImapAccount,
-    ImapAccountView, ImapFolder, InternalReviewView, LabelsResponse, ProjectView, PullRequestAssigneesResponse,
-    PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewActionResponse,
-    PullRequestReviewResponse, PullRequestReviewSnapshot, RepoCounts, Repository, RepositoryView, ReviewPrompt, Source,
-    SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkerSettingsResponse,
-    WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunProgress,
-    WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
+    ImapAccountView, ImapFolder, InternalReviewView, LabelsResponse, ProjectView, PullRequestApprovalsResponse,
+    PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview, PullRequestFileView,
+    PullRequestReviewActionResponse, PullRequestReviewResponse, PullRequestReviewSnapshot, RepoCounts, Repository,
+    RepositoryView, ReviewPrompt, Source, SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings,
+    UserSettingsView, WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView,
+    WorkflowRun, WorkflowRunProgress, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -30,7 +30,7 @@ use crate::util::now_unix;
 
 const LISTING_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 const LISTING_LIMIT: usize = 50;
-const PULL_REQUEST_LISTING_REVISION: u32 = 1;
+const PULL_REQUEST_LISTING_REVISION: u32 = 2;
 
 /// Build a source view from a user's stored state.
 #[must_use]
@@ -824,8 +824,24 @@ fn apply_cached_assignees(user: &UserData, repository_id: &str, items: &mut [Pul
     }
 }
 
+fn apply_cached_approvals(user: &UserData, repository_id: &str, items: &mut [PullRequestItem]) {
+    for item in items {
+        if item.approvals_known {
+            continue;
+        }
+        if let Some(cached) = user
+            .pull_request_approvals
+            .get(&pull_request_key(repository_id, item.number))
+        {
+            item.approvals.clone_from(cached);
+            item.approvals_known = true;
+        }
+    }
+}
+
 fn apply_user_pull_request_state(user: &UserData, repository_id: &str, items: &mut [PullRequestItem]) {
     apply_cached_assignees(user, repository_id, items);
+    apply_cached_approvals(user, repository_id, items);
     for item in items {
         let key = pull_request_key(repository_id, item.number);
         item.viewed = user.viewed_pull_requests.contains(&key);
@@ -858,6 +874,29 @@ fn cache_assignees_in_user(user: &mut UserData, repository_id: &str, number: u64
             } else {
                 item.assignees = assignees.to_vec();
                 item.assignees_known = true;
+                true
+            }
+        });
+    !stored_same || listing_changed
+}
+
+fn cache_approvals_in_user(user: &mut UserData, repository_id: &str, number: u64, approvals: &[Person]) -> bool {
+    let key = pull_request_key(repository_id, number);
+    let stored_same = user.pull_request_approvals.get(&key).map(Vec::as_slice) == Some(approvals);
+    if !stored_same {
+        user.pull_request_approvals.insert(key, approvals.to_vec());
+    }
+    let listing_changed = user
+        .listing_cache
+        .get_mut(repository_id)
+        .and_then(|cache| cache.pull_requests.as_mut())
+        .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+        .is_some_and(|item| {
+            if item.approvals_known && item.approvals == approvals {
+                false
+            } else {
+                item.approvals = approvals.to_vec();
+                item.approvals_known = true;
                 true
             }
         });
@@ -913,6 +952,10 @@ pub(crate) fn list_repository_pull_requests(
             if item.assignees_known {
                 user.pull_request_assignees
                     .insert(pull_request_key(repository_id, item.number), item.assignees.clone());
+            }
+            if item.approvals_known {
+                user.pull_request_approvals
+                    .insert(pull_request_key(repository_id, item.number), item.approvals.clone());
             }
         }
         user.listing_cache
@@ -1186,6 +1229,39 @@ pub(crate) fn fetch_pull_request_assignees(
         }
     }
     Ok(PullRequestAssigneesResponse { assignees })
+}
+
+/// Resolve and cache approvers for one pull/merge request on demand.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories or provider failures.
+pub(crate) fn fetch_pull_request_approvals(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    actor: &AuditActor,
+) -> Result<PullRequestApprovalsResponse, (u16, String)> {
+    if number == 0 {
+        return Err((400, "pull request number must be positive".to_owned()));
+    }
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let approvals = provider
+        .fetch_pull_request_approvals(&source, &repository, number, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    {
+        let mut data = state.lock_data();
+        let user = data.user_mut(username);
+        if cache_approvals_in_user(user, repository_id, number, &approvals) {
+            data.save().map_err(|error| (500, error))?;
+        }
+    }
+    Ok(PullRequestApprovalsResponse { approvals })
 }
 
 #[derive(Clone, Copy)]
