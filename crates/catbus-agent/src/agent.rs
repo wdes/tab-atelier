@@ -1985,6 +1985,7 @@ impl Agent {
             &self.reasoning,
             &self.answer,
             &self.live,
+            self.time_limit.is_some(),
         )
         .await
     }
@@ -2112,12 +2113,11 @@ fn rebuild_history(project_dir: &std::path::Path, id: &str) -> Vec<ApiMessage> {
 /// caller keeps formatting its own error message; the retry policy is kept here
 /// and the wording stays where it was.
 ///
-/// A transport error is returned immediately rather than retried. That is
-/// deliberate but not obviously right: a dropped connection is arguably the
-/// most retryable thing there is. It is left alone because the failure mode
-/// this fixes is throttling, and retrying a connection error needs a sense of
-/// whether the request was received — which `reqwest` does not give and
-/// guessing at would risk double-charging a turn.
+/// A transport error before any response bytes arrive is retried with the same
+/// bounded backoff as a throttled response. Waiting for headers has shown no
+/// model output, and a dropped connection is usually transient; the retry can
+/// duplicate a request the relay already accepted, but losing a long turn to a
+/// single reset is the worse failure.
 /// Send a request and put its streamed reply back together.
 ///
 /// This is the Messages wire's only sender, and it retries on the same terms the
@@ -2146,18 +2146,37 @@ async fn send_streaming<F>(
     live: &std::sync::Mutex<String>,
     answer: &std::sync::Mutex<String>,
     report: &std::sync::Mutex<LiveReport>,
+    retry_transport: bool,
 ) -> Result<MessagesResp, AgentError>
 where
     F: FnMut() -> reqwest::RequestBuilder,
 {
     let mut attempt = 1;
-    loop {
+    'attempt: loop {
         crate::events::emit(&crate::events::AgentEvent::Request {
             label: request_label.to_owned(),
             attempt,
         });
         let mut resp = match build().send().await {
             Ok(resp) => resp,
+            Err(error)
+                if retry_transport && !error.is_builder() && !error.is_redirect() && attempt < retry::MAX_ATTEMPTS =>
+            {
+                let wait = retry::delay_for(attempt + 1, None);
+                crate::events::emit(&crate::events::AgentEvent::Retry {
+                    status: 0,
+                    wait_ms: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    next_attempt: attempt + 1,
+                });
+                log::warn!(
+                    "request transport failed ({error}); waiting {wait:?} before attempt {} of {}",
+                    attempt + 1,
+                    retry::MAX_ATTEMPTS
+                );
+                tokio::time::sleep(wait).await;
+                attempt += 1;
+                continue;
+            }
             Err(error) => {
                 crate::events::emit(&crate::events::AgentEvent::Error {
                     message: format!("request failed: {error}"),
@@ -2236,9 +2255,11 @@ where
         }
 
         let mut asm = crate::stream::Assembler::new();
+        let mut received_bytes = 0_u64;
         loop {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
+                    received_bytes = received_bytes.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
                     asm.feed(&chunk).map_err(|e| AgentError::Api(format!("stream: {e}")))?;
                     // Both published in one scope so the two locks are released before anything
                     // else in this arm runs: they are read several times a second by the redraw
@@ -2276,9 +2297,25 @@ where
                 // `finish`'s question, not this loop's.
                 Ok(None) => break,
                 // Mid-reply, a dropped connection is not retried: part of the
-                // answer has been seen, and re-asking would restart it. A
-                // transport error was never retried on this wire even when the
-                // reply was buffered, so nothing here is a regression.
+                // answer has been seen, and re-asking would restart it. Before
+                // the first chunk, however, nothing has been shown and a retry
+                // is safe on the same terms as a failed send.
+                Err(e) if retry_transport && received_bytes == 0 && attempt < retry::MAX_ATTEMPTS => {
+                    let wait = retry::delay_for(attempt + 1, None);
+                    crate::events::emit(&crate::events::AgentEvent::Retry {
+                        status: 0,
+                        wait_ms: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                        next_attempt: attempt + 1,
+                    });
+                    log::warn!(
+                        "reply stream ended before data ({e}); waiting {wait:?} before attempt {} of {}",
+                        attempt + 1,
+                        retry::MAX_ATTEMPTS
+                    );
+                    tokio::time::sleep(wait).await;
+                    attempt += 1;
+                    continue 'attempt;
+                }
                 Err(e) => {
                     crate::events::emit(&crate::events::AgentEvent::Error {
                         message: format!("stream read failed: {e}"),

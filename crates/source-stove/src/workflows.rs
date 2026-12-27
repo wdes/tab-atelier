@@ -3183,12 +3183,20 @@ fn format_catbus_event(payload: &str) -> Option<(String, String)> {
         ),
         "retry" => (
             "retry",
-            format!(
-                "HTTP {} | retrying in {} ms | next attempt {}",
-                event_u64(&value, "status"),
-                event_u64(&value, "wait_ms"),
-                event_u64(&value, "next_attempt")
-            ),
+            if event_u64(&value, "status") == 0 {
+                format!(
+                    "network error | retrying in {} ms | next attempt {}",
+                    event_u64(&value, "wait_ms"),
+                    event_u64(&value, "next_attempt")
+                )
+            } else {
+                format!(
+                    "HTTP {} | retrying in {} ms | next attempt {}",
+                    event_u64(&value, "status"),
+                    event_u64(&value, "wait_ms"),
+                    event_u64(&value, "next_attempt")
+                )
+            },
         ),
         "answer" => (
             "answer",

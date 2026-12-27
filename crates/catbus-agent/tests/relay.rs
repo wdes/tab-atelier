@@ -502,6 +502,84 @@ fn a_prompt_round_trips_through_the_relay() {
     );
 }
 
+fn spawn_drop_then_mock_relay(response: (&'static str, &'static str)) -> (u16, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut dropped_once = false;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let raw = read_http_request(&mut stream);
+            if raw.is_empty() {
+                continue;
+            }
+            if !raw.contains("/relay/anthropic/v1/messages ") {
+                let (status, body) = if raw.starts_with("GET ") {
+                    ("200 OK", MOCK_PRICES)
+                } else {
+                    ("204 No Content", "")
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+                continue;
+            }
+            tx.send(raw).unwrap();
+            if !dropped_once {
+                dropped_once = true;
+                drop(stream);
+                continue;
+            }
+            let (status_line, body) = response;
+            let resp = format!(
+                "{status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            break;
+        }
+    });
+    (port, rx)
+}
+
+#[test]
+fn a_transport_failure_before_headers_is_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    let (port, rx) = spawn_drop_then_mock_relay(("HTTP/1.1 200 OK", FINAL_ROUND));
+    let prompt = dir.path().join("prompt.txt");
+    std::fs::write(&prompt, "hi").unwrap();
+    let mut cmd = agent_command(dir.path());
+    cmd.args([
+        "--prompt-file",
+        prompt.to_str().unwrap(),
+        "--no-tui",
+        "--once",
+        "--timeout",
+        "60",
+        "--cwd",
+        dir.path().to_str().unwrap(),
+        "--relay-url",
+        &format!("http://127.0.0.1:{port}"),
+        "--relay-token",
+        RELAY_TOKEN,
+    ]);
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "one-shot prompt failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "hi from the relay");
+    assert_eq!(rx.try_iter().count(), 2, "the dropped request must be sent again");
+}
+
 #[test]
 fn a_relay_error_is_reported_over_the_socket() {
     let dir = tempfile::tempdir().unwrap();
