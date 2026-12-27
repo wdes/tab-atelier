@@ -489,6 +489,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/pull-requests/{number}/file-render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render Markdown from a pull request file */
+        post: operations["repositories.renderPullRequestFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/repositories/{id}/pull-requests/{number}/file-text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch full UTF-8 pull request file text */
+        get: operations["repositories.pullRequestFileText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/pull-requests/{number}/image": {
         parameters: {
             query?: never;
@@ -1163,6 +1197,13 @@ export interface components {
             updated_at: string | null;
             /** @default null */
             web_url: string | null;
+        };
+        /** @description Inclusive 1-based line range in a rendered file. */
+        PullRequestFileLineRange: {
+            /** Format: uint32 */
+            end: number;
+            /** Format: uint32 */
+            start: number;
         };
         /** @description One pull request file with its current review state. */
         PullRequestFileView: {
@@ -2613,6 +2654,90 @@ export interface operations {
                 content: {
                     "application/json": {
                         assignees: components["schemas"]["Person"][];
+                    };
+                };
+            };
+        };
+    };
+    "repositories.renderPullRequestFile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Markdown render mode and changed line ranges */
+                "application/json": {
+                    /**
+                     * Format: uint32
+                     * @default null
+                     */
+                    context_lines?: number | null;
+                    git_ref: string;
+                    /** @description `context` renders only the changed line ranges plus `context_lines`; `document` renders the full file. */
+                    mode: string;
+                    path: string;
+                    /** @default [] */
+                    ranges?: components["schemas"]["PullRequestFileLineRange"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Rendered Markdown HTML */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        git_ref: string;
+                        html: string;
+                        /** Format: uint32 */
+                        line_count: number;
+                        mode: string;
+                        path: string;
+                    };
+                };
+            };
+        };
+    };
+    "repositories.pullRequestFileText": {
+        parameters: {
+            query?: {
+                /** @description Repository file path */
+                path?: string;
+                /** @description Commit SHA or ref of the file version */
+                git_ref?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full UTF-8 file text */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        content: string;
+                        git_ref: string;
+                        /** Format: uint32 */
+                        line_count: number;
+                        path: string;
+                        truncated: boolean;
                     };
                 };
             };

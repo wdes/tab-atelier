@@ -21,6 +21,7 @@ import type {
   LabelItem,
   PromptBudget,
   PullRequestDetailView,
+  PullRequestFileLineRange,
   PullRequestFileView,
   PullRequestThread,
   ReviewPrompt,
@@ -69,6 +70,25 @@ const pendingUpdate = ref<RealtimeUpdate | null>(null)
 let stopRealtimeUpdates: (() => void) | null = null
 
 type ImageViewMode = 'preview' | 'source'
+type FileViewMode = 'diff' | 'context' | 'document' | 'source'
+
+interface FileViewData {
+  loading: boolean
+  error: string
+  html: string
+  source: string
+  truncated: boolean
+  lineCount: number
+}
+
+const EMPTY_FILE_VIEW: FileViewData = {
+  loading: true,
+  error: '',
+  html: '',
+  source: '',
+  truncated: false,
+  lineCount: 0,
+}
 
 interface ImageSide {
   key: string
@@ -116,6 +136,8 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
 const imageViewModes = ref<Record<string, ImageViewMode>>({})
 const imageErrors = ref<Record<string, boolean>>({})
 const imageAttempts = ref<Record<string, number>>({})
+const fileViewModes = ref<Record<string, FileViewMode>>({})
+const fileViews = ref<Record<string, FileViewData>>({})
 
 const selectedReviewPrompt = computed(
   () => reviewPrompts.value.find((prompt) => prompt.id === selectedReviewPromptId.value) ?? null,
@@ -230,6 +252,131 @@ function setImageView(file: PullRequestFileView, mode: ImageViewMode): void {
 function pullRequestImageUrl(path: string, gitRef: string): string {
   const query = new URLSearchParams({ path, git_ref: gitRef })
   return `/api/repositories/${encodeURIComponent(props.repositoryId)}/pull-requests/${props.number}/image?${query.toString()}`
+}
+
+function isMarkdownFile(path: string): boolean {
+  const extension = fileExtension(path)
+  return extension === 'md' || extension === 'markdown'
+}
+
+function showTextModeToolbar(file: PullRequestFileView): boolean {
+  return !isImageFile(file) && !file.binary
+}
+
+function fileMode(file: PullRequestFileView): FileViewMode {
+  const explicit = fileViewModes.value[file.path]
+  if (explicit !== undefined) {
+    return explicit
+  }
+  if (showTextModeToolbar(file) && file.diff.trim() === '') {
+    return isMarkdownFile(file.path) ? 'document' : 'source'
+  }
+  return 'diff'
+}
+
+function fileViewKey(file: PullRequestFileView, mode: FileViewMode): string {
+  return `${file.path}:${file.content_hash}:${mode}`
+}
+
+function fileView(file: PullRequestFileView, mode: FileViewMode): FileViewData {
+  return fileViews.value[fileViewKey(file, mode)] ?? EMPTY_FILE_VIEW
+}
+
+function setFileViewData(
+  file: PullRequestFileView,
+  mode: FileViewMode,
+  patch: Partial<FileViewData>,
+): void {
+  const key = fileViewKey(file, mode)
+  fileViews.value = {
+    ...fileViews.value,
+    [key]: { ...(fileViews.value[key] ?? EMPTY_FILE_VIEW), ...patch },
+  }
+}
+
+function setFileMode(file: PullRequestFileView, mode: FileViewMode): void {
+  fileViewModes.value = { ...fileViewModes.value, [file.path]: mode }
+  if (mode !== 'diff') {
+    void loadFileView(file, mode)
+  }
+}
+
+function changedLineRanges(diff: string, useOld: boolean): PullRequestFileLineRange[] {
+  const ranges: PullRequestFileLineRange[] = []
+  const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+  for (const line of diff.split('\n')) {
+    const match = hunkPattern.exec(line)
+    if (match === null) {
+      continue
+    }
+    const oldStart = Number(match[1])
+    const oldCount = match[2] === undefined ? 1 : Number(match[2])
+    const newStart = Number(match[3])
+    const newCount = match[4] === undefined ? 1 : Number(match[4])
+    const start = useOld ? oldStart : newStart
+    const count = useOld ? oldCount : newCount
+    if (start < 1) {
+      continue
+    }
+    ranges.push({ start, end: count > 0 ? start + count - 1 : start })
+  }
+  return ranges
+}
+
+async function loadFileView(file: PullRequestFileView, mode: FileViewMode): Promise<void> {
+  if (mode === 'diff' || !detail.value) {
+    return
+  }
+  const key = fileViewKey(file, mode)
+  const cached = fileViews.value[key]
+  if (cached && !cached.error) {
+    return
+  }
+  const removed = file.status === 'removed' || file.status === 'deleted'
+  const gitRef = removed ? detail.value.base_sha : detail.value.head_sha
+  if (gitRef === '') {
+    setFileViewData(file, mode, {
+      loading: false,
+      error: 'No commit reference is available for this file version.',
+    })
+    return
+  }
+  setFileViewData(file, mode, { loading: true, error: '' })
+  try {
+    if (mode === 'source') {
+      const response = await api.pullRequestFileText(
+        props.repositoryId,
+        props.number,
+        file.path,
+        gitRef,
+      )
+      setFileViewData(file, mode, {
+        loading: false,
+        source: response.content,
+        truncated: response.truncated,
+        lineCount: response.line_count,
+      })
+      return
+    }
+    const ranges = mode === 'context' ? changedLineRanges(file.diff, removed) : []
+    const response = await api.renderPullRequestFile(props.repositoryId, props.number, {
+      path: file.path,
+      git_ref: gitRef,
+      mode,
+      context_lines: mode === 'context' ? 50 : null,
+      ranges,
+    })
+    setFileViewData(file, mode, {
+      loading: false,
+      html: response.html,
+      lineCount: response.line_count,
+    })
+  } catch (caught) {
+    setFileViewData(file, mode, {
+      loading: false,
+      error: errorMessage(caught instanceof Error ? caught : String(caught)),
+    })
+  }
 }
 
 function imageSides(file: PullRequestFileView): ImageSide[] {
@@ -400,16 +547,26 @@ async function load(): Promise<void> {
   imageViewModes.value = {}
   imageErrors.value = {}
   imageAttempts.value = {}
+  fileViewModes.value = {}
+  fileViews.value = {}
   disconnectLargeDiffObserver()
   try {
     const result = await api.repositoryPullRequest(props.repositoryId, props.number)
     detail.value = result
     const nextExpanded: Record<string, boolean> = {}
     for (const file of result.files) {
-      // Approved files start folded; small unapproved files expand immediately.
-      nextExpanded[file.path] = !file.reviewed && !isLargeDiff(file)
+      nextExpanded[file.path] = !isLargeDiff(file)
     }
     expanded.value = nextExpanded
+    for (const file of result.files) {
+      if (isImageFile(file) || file.binary) {
+        continue
+      }
+      const mode = fileMode(file)
+      if (mode !== 'diff') {
+        void loadFileView(file, mode)
+      }
+    }
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
@@ -568,9 +725,7 @@ async function refreshDetailFromProvider(): Promise<void> {
   detail.value = result
   const nextExpanded: Record<string, boolean> = { ...expanded.value }
   for (const file of result.files) {
-    if (file.reviewed) {
-      nextExpanded[file.path] = false
-    } else if (nextExpanded[file.path] === undefined) {
+    if (nextExpanded[file.path] === undefined) {
       nextExpanded[file.path] = !isLargeDiff(file)
     }
   }
@@ -780,17 +935,7 @@ function toggleExpanded(file: PullRequestFileView): void {
 }
 
 function onFileNameClick(file: PullRequestFileView, event: MouseEvent): void {
-  if (file.changed_since_review) {
-    event.preventDefault()
-    toggleExpanded(file)
-    return
-  }
-  if (!file.reviewed) {
-    // Let the native label-for activation tick the checkbox once.
-    return
-  }
-  // Approval is one-way from the file-name link: once approved it only folds.
-  // Unticking the checkbox itself is the sole way to unapprove.
+  // The filename folds/unfolds the diff; approval belongs to the checkbox only.
   event.preventDefault()
   toggleExpanded(file)
 }
@@ -817,6 +962,8 @@ async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<
     file.changed_since_review = response.changed_since_review
     if (response.reviewed) {
       expanded.value = { ...expanded.value, [file.path]: false }
+    } else {
+      expanded.value = { ...expanded.value, [file.path]: true }
     }
   } catch (caught) {
     file.reviewed = previous
@@ -1422,28 +1569,124 @@ function reviewStateClass(state: string | null | undefined): string {
                 </div>
               </template>
             </div>
-            <template v-else-if="file.binary || file.diff.trim() === ''">
-              <p class="text-muted small mb-0">
-                No text diff was provided for this file (binary, rename-only or too large).
-              </p>
+            <template v-else>
               <div
-                v-if="threadsForFile(file).length > 0"
+                v-if="showTextModeToolbar(file)"
+                class="d-flex flex-wrap align-items-center gap-2 mb-2"
+              >
+                <div class="btn-group btn-group-sm" role="group" aria-label="File view">
+                  <button
+                    v-if="file.diff.trim() !== ''"
+                    type="button"
+                    class="btn"
+                    :class="fileMode(file) === 'diff' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="fileMode(file) === 'diff'"
+                    @click="setFileMode(file, 'diff')"
+                  >
+                    Diff
+                  </button>
+                  <button
+                    v-if="isMarkdownFile(file.path)"
+                    type="button"
+                    class="btn"
+                    :class="fileMode(file) === 'context' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="fileMode(file) === 'context'"
+                    title="Rendered context around the changed lines (+/- 50 lines)"
+                    @click="setFileMode(file, 'context')"
+                  >
+                    Rendered change
+                  </button>
+                  <button
+                    v-if="isMarkdownFile(file.path)"
+                    type="button"
+                    class="btn"
+                    :class="fileMode(file) === 'document' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="fileMode(file) === 'document'"
+                    title="Full final document rendered as Markdown"
+                    @click="setFileMode(file, 'document')"
+                  >
+                    Rendered document
+                  </button>
+                  <button
+                    type="button"
+                    class="btn"
+                    :class="fileMode(file) === 'source' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-pressed="fileMode(file) === 'source'"
+                    @click="setFileMode(file, 'source')"
+                  >
+                    Source
+                  </button>
+                </div>
+                <span v-if="fileView(file, fileMode(file)).lineCount > 0" class="small text-muted">
+                  {{ fileView(file, fileMode(file)).lineCount }} lines
+                </span>
+              </div>
+
+              <template v-if="fileMode(file) === 'source'">
+                <div v-if="fileView(file, 'source').loading" class="text-muted small py-2">
+                  <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                  Loading source...
+                </div>
+                <div
+                  v-else-if="fileView(file, 'source').error"
+                  class="alert alert-danger small py-2"
+                >
+                  {{ fileView(file, 'source').error }}
+                </div>
+                <template v-else>
+                  <div
+                    v-if="fileView(file, 'source').truncated"
+                    class="alert alert-warning small py-2"
+                  >
+                    Source truncated at 500,000 characters.
+                  </div>
+                  <pre class="pr-file-source"><code>{{ fileView(file, 'source').source }}</code></pre>
+                </template>
+              </template>
+
+              <template v-else-if="fileMode(file) === 'context' || fileMode(file) === 'document'">
+                <div v-if="fileView(file, fileMode(file)).loading" class="text-muted small py-2">
+                  <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                  Rendering {{ fileMode(file) === 'context' ? 'changed context' : 'document' }}...
+                </div>
+                <div
+                  v-else-if="fileView(file, fileMode(file)).error"
+                  class="alert alert-danger small py-2"
+                >
+                  {{ fileView(file, fileMode(file)).error }}
+                </div>
+                <div
+                  v-else
+                  class="markdown-body pr-file-rendered"
+                  v-html="fileView(file, fileMode(file)).html"
+                ></div>
+              </template>
+
+              <template v-else-if="file.binary || file.diff.trim() === ''">
+                <p class="text-muted small mb-0">
+                  No text diff was provided for this file (binary, rename-only or too large).
+                </p>
+              </template>
+
+              <DiffBlock
+                v-else
+                :diff="file.diff"
+                :path="file.path"
+                :threads="threadsForFile(file)"
+                :new-file="file.status === 'added'"
+              />
+
+              <div
+                v-if="fileMode(file) !== 'diff' && threadsForFile(file).length > 0"
                 class="d-flex flex-column gap-2 mt-3"
               >
                 <ReviewThread
                   v-for="thread in threadsForFile(file)"
-                  :key="`binary-${thread.id}`"
+                  :key="`view-${file.path}-${thread.id}`"
                   :thread="thread"
                 />
               </div>
             </template>
-            <DiffBlock
-              v-else
-              :diff="file.diff"
-              :path="file.path"
-              :threads="threadsForFile(file)"
-              :new-file="file.status === 'added'"
-            />
           </div>
         </article>
       </div>

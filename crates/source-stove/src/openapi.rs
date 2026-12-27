@@ -14,7 +14,8 @@ use crate::audit::AuditEntry;
 use crate::data::{
     CloneRootTestResponse, ImapAccountView, InternalReviewsResponse, LabelsResponse, MilestoneResponse,
     MilestonesResponse, ProjectView, PullRequestApprovalsResponse, PullRequestAssigneesResponse, PullRequestDetailView,
-    PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView, ReviewPromptsResponse, SourceView,
+    PullRequestFileRenderResponse, PullRequestFileTextResponse, PullRequestReviewActionResponse,
+    PullRequestReviewResponse, RenderPullRequestFileRequest, RepositoryView, ReviewPromptsResponse, SourceView,
     TitleResponse, UserSettingsView, WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
@@ -222,6 +223,23 @@ pub fn routes() -> Vec<Route> {
         .query_str("git_ref", "Commit SHA or ref of the file version")
         .binary(200, "Raw image file bytes")
         .unauthorized(),
+        Route::get(
+            "/api/repositories/{id}/pull-requests/{number}/file-text",
+            "Repositories",
+            "Fetch full UTF-8 pull request file text",
+        )
+        .operation_id("repositories.pullRequestFileText")
+        .query_str("path", "Repository file path")
+        .query_str("git_ref", "Commit SHA or ref of the file version")
+        .ok::<PullRequestFileTextResponse>("Full UTF-8 file text"),
+        Route::post(
+            "/api/repositories/{id}/pull-requests/{number}/file-render",
+            "Repositories",
+            "Render Markdown from a pull request file",
+        )
+        .operation_id("repositories.renderPullRequestFile")
+        .body::<RenderPullRequestFileRequest>("Markdown render mode and changed line ranges")
+        .ok::<PullRequestFileRenderResponse>("Rendered Markdown HTML"),
         Route::put(
             "/api/repositories/{id}/pull-requests/{number}/review",
             "Repositories",

@@ -639,6 +639,26 @@
         ],
         "type": "object"
       },
+      "PullRequestFileLineRange": {
+        "description": "Inclusive 1-based line range in a rendered file.",
+        "properties": {
+          "end": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "start": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "end",
+          "start"
+        ],
+        "type": "object"
+      },
       "PullRequestFileView": {
         "description": "One pull request file with its current review state.",
         "properties": {
@@ -3971,6 +3991,205 @@
           }
         },
         "summary": "Resolve pull request assignees",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/file-render": {
+      "post": {
+        "operationId": "repositories.renderPullRequestFile",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Markdown render mode and changed line ranges",
+              "schema": {
+                "description": "Request to render Markdown from a pull request file.",
+                "properties": {
+                  "context_lines": {
+                    "default": null,
+                    "format": "uint32",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "git_ref": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "description": "`context` renders only the changed line ranges plus `context_lines`; `document` renders the full file.",
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "ranges": {
+                    "default": [],
+                    "items": {
+                      "$ref": "#/components/schemas/PullRequestFileLineRange"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "git_ref",
+                  "mode",
+                  "path"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Rendered Markdown for one pull request file view mode.",
+                  "properties": {
+                    "git_ref": {
+                      "type": "string"
+                    },
+                    "html": {
+                      "type": "string"
+                    },
+                    "line_count": {
+                      "format": "uint32",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "mode": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "git_ref",
+                    "html",
+                    "line_count",
+                    "mode",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rendered Markdown HTML"
+          }
+        },
+        "summary": "Render Markdown from a pull request file",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/file-text": {
+      "get": {
+        "operationId": "repositories.pullRequestFileText",
+        "parameters": [
+          {
+            "description": "Repository file path",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Commit SHA or ref of the file version",
+            "in": "query",
+            "name": "git_ref",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Full UTF-8 text of one pull request file at a git ref.",
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "git_ref": {
+                      "type": "string"
+                    },
+                    "line_count": {
+                      "format": "uint32",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "content",
+                    "git_ref",
+                    "line_count",
+                    "path",
+                    "truncated"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Full UTF-8 file text"
+          }
+        },
+        "summary": "Fetch full UTF-8 pull request file text",
         "tags": [
           "Repositories"
         ]

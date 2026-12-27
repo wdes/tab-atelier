@@ -1510,3 +1510,37 @@ table.table {
 .btn.favorite-star:disabled {
   opacity: 0.5;
 }
+
+.pr-file-source {
+  max-height: 70vh;
+  overflow: auto;
+  margin-bottom: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.375rem;
+  background: var(--bs-tertiary-bg);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.pr-file-rendered {
+  max-height: 70vh;
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.375rem;
+}
+
+.pr-file-context-section + .pr-file-context-section {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px dashed var(--bs-border-color);
+}
+
+.pr-file-context-label {
+  margin-bottom: 0.5rem;
+  color: var(--bs-secondary-color);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}

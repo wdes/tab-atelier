@@ -468,6 +468,47 @@ pub struct PullRequestFileView {
     pub changed_since_review: bool,
 }
 
+/// Full UTF-8 text of one pull request file at a git ref.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PullRequestFileTextResponse {
+    pub path: String,
+    pub git_ref: String,
+    pub content: String,
+    pub line_count: u32,
+    pub truncated: bool,
+}
+
+/// Inclusive 1-based line range in a rendered file.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PullRequestFileLineRange {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Request to render Markdown from a pull request file.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RenderPullRequestFileRequest {
+    pub path: String,
+    pub git_ref: String,
+    /// `context` renders only the changed line ranges plus `context_lines`;
+    /// `document` renders the full file.
+    pub mode: String,
+    #[serde(default)]
+    pub context_lines: Option<u32>,
+    #[serde(default)]
+    pub ranges: Vec<PullRequestFileLineRange>,
+}
+
+/// Rendered Markdown for one pull request file view mode.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PullRequestFileRenderResponse {
+    pub path: String,
+    pub git_ref: String,
+    pub mode: String,
+    pub html: String,
+    pub line_count: u32,
+}
+
 /// Pull request detail page payload.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct PullRequestDetailView {

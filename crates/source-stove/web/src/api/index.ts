@@ -22,6 +22,7 @@ type JsonBody<Op extends { requestBody?: object }> = Op extends {
 type CreateSourcePayload = JsonBody<operations['sources.create']>
 type CreateImapPayload = JsonBody<operations['imap.create']>
 type SaveAiConnectorPayload = JsonBody<operations['settings.saveAiConnector']>
+type RenderPullRequestFilePayload = JsonBody<operations['repositories.renderPullRequestFile']>
 
 const client = new ApiClient()
 const generated = createApiFacade(client)
@@ -48,6 +49,16 @@ export const api = {
   repositoryMilestones: (id: string) => generated.repositories.milestones({ path: { id } }),
   repositoryPullRequest: (id: string, number: number) =>
     generated.repositories.pullRequest({ path: { id, number: String(number) } }),
+  pullRequestFileText: (id: string, number: number, path: string, gitRef: string) =>
+    generated.repositories.pullRequestFileText({
+      path: { id, number: String(number) },
+      query: { path, git_ref: gitRef },
+    }),
+  renderPullRequestFile: (id: string, number: number, body: RenderPullRequestFilePayload) =>
+    generated.repositories.renderPullRequestFile({
+      path: { id, number: String(number) },
+      body,
+    }),
   setPullRequestFileReview: (
     id: string,
     number: number,

@@ -19,7 +19,8 @@ use tab_atelier_api::{Reply, json_of};
 use crate::audit::AuditActor;
 use crate::auth::{clear_session_cookie, session_cookie};
 use crate::data::{
-    ImapAccount, ImapAccountView, Project, ProjectView, RepositoryView, Source, WorkflowApprovalDecision,
+    ImapAccount, ImapAccountView, Project, ProjectView, RenderPullRequestFileRequest, RepositoryView, Source,
+    WorkflowApprovalDecision,
 };
 
 use crate::imap::validate_security;
@@ -1563,6 +1564,71 @@ pub async fn pull_request_image(
     }
 }
 
+#[get("/api/repositories/<id>/pull-requests/<number>/file-text?<path>&<git_ref>")]
+pub async fn pull_request_file_text(
+    id: &str,
+    number: u64,
+    path: &str,
+    git_ref: &str,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let path = path.to_owned();
+    let git_ref = git_ref.to_owned();
+    match blocking(move || {
+        service::get_pull_request_file_text(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &path,
+            &git_ref,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[post("/api/repositories/<id>/pull-requests/<number>/file-render", data = "<body>")]
+pub async fn render_pull_request_file(
+    id: &str,
+    number: u64,
+    body: Json<RenderPullRequestFileRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let request = body.into_inner();
+    match blocking(move || {
+        service::render_pull_request_file(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            &request,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/api/ws")]
 pub fn realtime_socket(user: AuthUser, ws: ws::WebSocket, state: Held<'_>) -> ws::Channel<'static> {
     let state = state_of(state);
@@ -1818,6 +1884,8 @@ pub fn all() -> Vec<rocket::Route> {
         pull_request_internal_reviews,
         start_pull_request_internal_review,
         pull_request_image,
+        pull_request_file_text,
+        render_pull_request_file,
         realtime_socket,
         openapi_document,
         icons,

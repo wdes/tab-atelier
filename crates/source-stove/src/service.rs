@@ -5,6 +5,7 @@
 #![allow(clippy::significant_drop_tightening)]
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,11 +14,12 @@ use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, CachedRepositoryMilestones,
     CloneRootTestResponse, ImapAccount, ImapAccountView, ImapFolder, InternalReviewView, LabelsResponse,
     MilestoneResponse, MilestonesResponse, ProjectView, PullRequestApprovalsResponse, PullRequestAssigneesResponse,
-    PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewActionResponse,
-    PullRequestReviewResponse, PullRequestReviewSnapshot, RepoCounts, Repository, RepositoryView, ReviewPrompt, Source,
-    SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkerSettingsResponse,
-    WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunProgress,
-    WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
+    PullRequestDetailView, PullRequestFileLineRange, PullRequestFileRenderResponse, PullRequestFileReview,
+    PullRequestFileTextResponse, PullRequestFileView, PullRequestReviewActionResponse, PullRequestReviewResponse,
+    PullRequestReviewSnapshot, RenderPullRequestFileRequest, RepoCounts, Repository, RepositoryView, ReviewPrompt,
+    Source, SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings, UserSettingsView,
+    WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun,
+    WorkflowRunProgress, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -1981,6 +1983,21 @@ pub(crate) fn get_pull_request_image(
     git_ref: &str,
     actor: &AuditActor,
 ) -> Result<(String, Vec<u8>), (u16, String)> {
+    let content_type =
+        image_content_type_for_path(path).ok_or_else(|| (400, "only image files can be previewed".to_owned()))?;
+    let bytes = fetch_pull_request_file_bytes(state, username, repository_id, number, path, git_ref, actor)?;
+    Ok((content_type.to_owned(), bytes))
+}
+
+fn fetch_pull_request_file_bytes(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    path: &str,
+    git_ref: &str,
+    actor: &AuditActor,
+) -> Result<Vec<u8>, (u16, String)> {
     if number == 0 {
         return Err((400, "pull request number must be positive".to_owned()));
     }
@@ -1990,17 +2007,183 @@ pub(crate) fn get_pull_request_image(
     if !valid_git_ref(git_ref) {
         return Err((400, "invalid git ref".to_owned()));
     }
-    let content_type =
-        image_content_type_for_path(path).ok_or_else(|| (400, "only image files can be previewed".to_owned()))?;
     let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
     let provider = state
         .providers
         .get(&source.provider)
         .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
-    let bytes = provider
+    provider
         .fetch_file_bytes(&source, &repository, path, git_ref, actor)
-        .map_err(|error| (502, error.to_string()))?;
-    Ok((content_type.to_owned(), bytes))
+        .map_err(|error| (502, error.to_string()))
+}
+
+fn decode_text_file(bytes: &[u8]) -> Result<String, (u16, String)> {
+    if bytes.contains(&0) {
+        return Err((415, "file is not UTF-8 text".to_owned()));
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| (415, "file is not UTF-8 text".to_owned()))
+}
+
+fn count_lines(content: &str) -> u32 {
+    u32::try_from(content.lines().count()).map_or(u32::MAX, |count| count)
+}
+
+fn truncate_chars_to(text: &str, max_chars: usize) -> (String, bool) {
+    if text.chars().count() <= max_chars {
+        return (text.to_owned(), false);
+    }
+    (text.chars().take(max_chars).collect(), true)
+}
+
+fn is_markdown_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
+    })
+}
+
+const MAX_FILE_TEXT_CHARS: usize = 500_000;
+const DEFAULT_CONTEXT_LINES: u32 = 50;
+const MAX_CONTEXT_LINES: u32 = 500;
+const MAX_RENDER_RANGES: usize = 120;
+
+/// Return the full UTF-8 text of one pull request file at a git ref.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, provider failures, or non-text files.
+pub(crate) fn get_pull_request_file_text(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    path: &str,
+    git_ref: &str,
+    actor: &AuditActor,
+) -> Result<PullRequestFileTextResponse, (u16, String)> {
+    let bytes = fetch_pull_request_file_bytes(state, username, repository_id, number, path, git_ref, actor)?;
+    let content = decode_text_file(&bytes)?;
+    let line_count = count_lines(&content);
+    let (content, truncated) = truncate_chars_to(&content, MAX_FILE_TEXT_CHARS);
+    Ok(PullRequestFileTextResponse {
+        path: path.to_owned(),
+        git_ref: git_ref.to_owned(),
+        content,
+        line_count,
+        truncated,
+    })
+}
+
+/// Render Markdown for one pull request file view mode.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, provider failures, non-text files, or a
+/// non-Markdown path.
+pub(crate) fn render_pull_request_file(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    request: &RenderPullRequestFileRequest,
+    actor: &AuditActor,
+) -> Result<PullRequestFileRenderResponse, (u16, String)> {
+    if !is_markdown_path(&request.path) {
+        return Err((400, "rendered view is only available for Markdown files".to_owned()));
+    }
+    if request.mode != "context" && request.mode != "document" {
+        return Err((400, "mode must be `context` or `document`".to_owned()));
+    }
+    let context_lines = request.context_lines.unwrap_or(DEFAULT_CONTEXT_LINES);
+    if context_lines > MAX_CONTEXT_LINES {
+        return Err((400, format!("context_lines must be at most {MAX_CONTEXT_LINES}")));
+    }
+    if request.ranges.len() > MAX_RENDER_RANGES {
+        return Err((400, format!("at most {MAX_RENDER_RANGES} line ranges can be rendered")));
+    }
+    let bytes = fetch_pull_request_file_bytes(
+        state,
+        username,
+        repository_id,
+        number,
+        &request.path,
+        &request.git_ref,
+        actor,
+    )?;
+    let content = decode_text_file(&bytes)?;
+    let lines: Vec<&str> = content.lines().collect();
+    let line_count = u32::try_from(lines.len()).map_or(u32::MAX, |count| count);
+    if request.mode == "document" || request.ranges.is_empty() {
+        let html = render_comment_html(&content, Some(&request.path));
+        return Ok(PullRequestFileRenderResponse {
+            path: request.path.clone(),
+            git_ref: request.git_ref.clone(),
+            mode: request.mode.clone(),
+            html,
+            line_count,
+        });
+    }
+    let html = render_markdown_context(&lines, &request.path, &request.ranges, context_lines)?;
+    Ok(PullRequestFileRenderResponse {
+        path: request.path.clone(),
+        git_ref: request.git_ref.clone(),
+        mode: request.mode.clone(),
+        html,
+        line_count,
+    })
+}
+
+fn render_markdown_context(
+    lines: &[&str],
+    path: &str,
+    ranges: &[PullRequestFileLineRange],
+    context_lines: u32,
+) -> Result<String, (u16, String)> {
+    let line_count = lines.len();
+    if line_count == 0 {
+        return Ok("<p class=\"text-muted\">Empty document.</p>".to_owned());
+    }
+    let max_line = u32::try_from(line_count).map_or(u32::MAX, |count| count);
+    let mut intervals: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if range.start == 0 || range.end < range.start {
+            return Err((400, "line ranges must be positive and ordered".to_owned()));
+        }
+        if range.start > max_line {
+            continue;
+        }
+        let start = range.start.saturating_sub(context_lines).max(1);
+        let end = range.end.saturating_add(context_lines).min(max_line);
+        let start = usize::try_from(start).map_or(0, |value| value.saturating_sub(1));
+        let end = usize::try_from(end).map_or(line_count, |value| value.min(line_count));
+        if start < end {
+            intervals.push((start, end));
+        }
+    }
+    if intervals.is_empty() {
+        return Ok("<p class=\"text-muted\">No changed lines were available to render.</p>".to_owned());
+    }
+    intervals.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in intervals {
+        if let Some(last) = merged.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    let mut html = String::new();
+    for (start, end) in merged {
+        let snippet = lines[start..end].join("\n");
+        let rendered = render_comment_html(&snippet, Some(path));
+        let first_line = start + 1;
+        let _ = write!(
+            html,
+            "<section class=\"pr-file-context-section\" data-line-start=\"{first_line}\" data-line-end=\"{end}\"><div class=\"pr-file-context-label\">Lines {first_line}-{end}</div>{rendered}</section>"
+        );
+    }
+    Ok(html)
 }
 
 fn valid_repository_file_path(path: &str) -> bool {
@@ -3293,4 +3476,75 @@ pub(crate) fn list_pull_request_internal_reviews(
     reviews.sort_by_key(|review| std::cmp::Reverse(review.created_at));
     reviews.truncate(20);
     reviews
+}
+
+#[cfg(test)]
+mod file_view_tests {
+    use super::{PullRequestFileLineRange, is_markdown_path, render_markdown_context, truncate_chars_to};
+
+    #[test]
+    fn markdown_paths_are_case_insensitive() {
+        assert!(is_markdown_path("README.md"));
+        assert!(is_markdown_path("docs/guide.MARKDOWN"));
+        assert!(!is_markdown_path("docs/guide.rst"));
+        assert!(!is_markdown_path("src/main.rs"));
+    }
+
+    #[test]
+    fn context_render_expands_and_merges_ranges() {
+        let lines: Vec<&str> = vec!["line"; 220];
+        let html = render_markdown_context(
+            &lines,
+            "docs/guide.md",
+            &[PullRequestFileLineRange { start: 100, end: 100 }],
+            50,
+        )
+        .unwrap();
+        assert!(html.contains("data-line-start=\"50\""));
+        assert!(html.contains("data-line-end=\"150\""));
+        assert_eq!(html.matches("pr-file-context-section").count(), 1);
+        let merged = render_markdown_context(
+            &lines,
+            "docs/guide.md",
+            &[
+                PullRequestFileLineRange { start: 100, end: 100 },
+                PullRequestFileLineRange { start: 130, end: 130 },
+            ],
+            50,
+        )
+        .unwrap();
+        assert!(merged.contains("data-line-start=\"50\""));
+        assert!(merged.contains("data-line-end=\"180\""));
+        assert_eq!(merged.matches("pr-file-context-section").count(), 1);
+    }
+
+    #[test]
+    fn context_render_rejects_invalid_ranges() {
+        let lines = vec!["line"];
+        assert!(
+            render_markdown_context(
+                &lines,
+                "docs/guide.md",
+                &[PullRequestFileLineRange { start: 0, end: 1 }],
+                50,
+            )
+            .is_err()
+        );
+        assert!(
+            render_markdown_context(
+                &lines,
+                "docs/guide.md",
+                &[PullRequestFileLineRange { start: 2, end: 1 }],
+                50,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn truncation_is_character_safe() {
+        let (text, truncated) = truncate_chars_to("a\u{e9}bc", 2);
+        assert_eq!(text, "a\u{e9}");
+        assert!(truncated);
+    }
 }
