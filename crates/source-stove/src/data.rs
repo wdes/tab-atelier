@@ -342,6 +342,9 @@ pub struct ReviewPrompt {
     /// Maximum spend for this prompt, one entry per currency.
     #[serde(default)]
     pub budgets: Vec<PromptBudget>,
+    /// Catbus tools enabled for this prompt. Overrides connector tools.
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
 }
 
 /// Maximum spend allowed for one review prompt in one currency.

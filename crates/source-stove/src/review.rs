@@ -89,6 +89,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
             )
             .to_owned(),
             budgets: default_budgets(),
+            allowed_tools: Vec::new(),
         },
         ReviewPrompt {
             id: "correctness".to_owned(),
@@ -101,6 +102,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
             )
             .to_owned(),
             budgets: default_budgets(),
+            allowed_tools: Vec::new(),
         },
         ReviewPrompt {
             id: "security".to_owned(),
@@ -114,6 +116,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
             )
             .to_owned(),
             budgets: default_budgets(),
+            allowed_tools: Vec::new(),
         },
         ReviewPrompt {
             id: "tests".to_owned(),
@@ -126,6 +129,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
             )
             .to_owned(),
             budgets: default_budgets(),
+            allowed_tools: Vec::new(),
         },
     ]
 }

@@ -940,6 +940,14 @@
       "ReviewPrompt": {
         "description": "One saved review prompt offered when requesting an internal PR review.",
         "properties": {
+          "allowed_tools": {
+            "default": [],
+            "description": "Catbus tools enabled for this prompt. Overrides connector tools.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "budgets": {
             "default": [],
             "description": "Maximum spend for this prompt, one entry per currency.",

@@ -182,6 +182,7 @@ function addReviewPrompt(): void {
       { currency: 'EUR', max_micros: 5_000_000 },
       { currency: 'USD', max_micros: 5_000_000 },
     ],
+    allowed_tools: [...connectorAllowedTools.value],
   })
 }
 
@@ -527,6 +528,7 @@ ReadWritePaths=/path/to/clones</pre>
           <p class="text-muted small mb-3">
             These prompts are selectable when requesting an internal review on a pull request.
             The Mounch-style findings, COVERAGE manifest and verdict contract is appended automatically.
+            Each prompt carries its own tool selection; prompt tools override the AI connector tools.
           </p>
           <FormError :message="promptsError" />
           <div v-if="promptsNotice" class="alert alert-success small py-2 mb-2" role="status">
@@ -630,6 +632,34 @@ ReadWritePaths=/path/to/clones</pre>
                   <option value="EUR"></option>
                   <option value="USD"></option>
                 </datalist>
+              </div>
+              <div class="col-12">
+                <div class="form-label d-block small fw-semibold">Allowed tools for this prompt</div>
+                <div class="d-flex flex-wrap gap-3">
+                  <div
+                    v-for="tool in aiToolOptions"
+                    :key="`prompt-${index}-tool-${tool}`"
+                    class="form-check"
+                  >
+                    <input
+                      :id="`review-prompt-tool-${index}-${tool}`"
+                      v-model="prompt.allowed_tools"
+                      class="form-check-input"
+                      type="checkbox"
+                      :value="tool"
+                    />
+                    <label
+                      class="form-check-label font-monospace"
+                      :for="`review-prompt-tool-${index}-${tool}`"
+                    >
+                      {{ tool }}
+                    </label>
+                  </div>
+                </div>
+                <div class="form-text">
+                  Prompt tools override the AI connector tools for internal reviews. New prompts
+                  copy the connector's current tool selection.
+                </div>
               </div>
             </div>
           </div>

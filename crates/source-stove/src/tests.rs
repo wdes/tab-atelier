@@ -4926,7 +4926,7 @@ fn internal_pr_review_skips_clone_without_filesystem_tools() {
         relay_url: "https://relay.example".to_owned(),
         relay_token: "relay-secret".to_owned(),
         system_prompt: "Reviewer.".to_owned(),
-        allowed_tools: vec!["AskUserQuestion".to_owned()],
+        allowed_tools: vec!["Read".to_owned()],
         timeout_secs: 20,
         updated_at: 1,
     };
@@ -4937,6 +4937,7 @@ fn internal_pr_review_skips_clone_without_filesystem_tools() {
         ("diff".to_owned(), diff.to_owned()),
         ("review_prompt".to_owned(), "Check it.".to_owned()),
         ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
+        ("allowed_tools".to_owned(), "[\"AskUserQuestion\"]".to_owned()),
         ("pull_request_number".to_owned(), "20".to_owned()),
     ]);
     let mut job = workflow_test_job("internal-pr-review", inputs);
@@ -5029,6 +5030,7 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
         ("title".to_owned(), "Fix widget".to_owned()),
         ("description".to_owned(), "Adds a line.".to_owned()),
         ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
+        ("allowed_tools".to_owned(), "[\"Read\"]".to_owned()),
         ("head_sha".to_owned(), head_sha),
         ("pull_request_number".to_owned(), "20".to_owned()),
     ]);
@@ -6291,12 +6293,14 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
                 currency: "EUR".to_owned(),
                 max_micros: 5_000_000,
             }],
+            allowed_tools: vec!["Read".to_owned()],
         }],
     )
     .unwrap();
     assert_eq!(saved_prompts.len(), 1);
     assert!(!saved_prompts[0].id.is_empty());
     assert_eq!(saved_prompts[0].budgets[0].currency, "EUR");
+    assert_eq!(saved_prompts[0].allowed_tools, vec!["Read".to_owned()]);
     let missing_budget = service::save_review_prompts(
         &state,
         "alice",
@@ -6306,6 +6310,7 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             description: String::new(),
             prompt: "Check.".to_owned(),
             budgets: Vec::new(),
+            allowed_tools: Vec::new(),
         }],
     )
     .unwrap_err();

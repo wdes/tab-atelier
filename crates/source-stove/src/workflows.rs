@@ -341,6 +341,14 @@ const INTERNAL_REVIEW_INPUTS: &[WorkflowInputDescriptor] = &[
         help: "JSON map of currency to maximum spend for the selected prompt.",
     },
     WorkflowInputDescriptor {
+        name: "allowed_tools",
+        label: "Allowed tools",
+        kind: "text",
+        required: false,
+        placeholder: "[\"Read\"]",
+        help: "JSON array of Catbus tools for the selected prompt; overrides connector tools.",
+    },
+    WorkflowInputDescriptor {
         name: "head_sha",
         label: "Head commit",
         kind: "text",
@@ -2258,27 +2266,39 @@ fn execute_internal_pr_review(
             started_at,
         );
     }
-    let Some(connector) = ai_connector else {
+    let Some(base_connector) = ai_connector else {
         return catbus_skipped(
             "Internal review skipped: configure the AI connector",
             "Configure the AI connector in Settings to run an internal review.",
             started_at,
         );
     };
-    if connector.kind != "catbus" {
+    if base_connector.kind != "catbus" {
         return catbus_failed(
-            &format!("unsupported AI connector kind `{}`", connector.kind),
+            &format!("unsupported AI connector kind `{}`", base_connector.kind),
             "",
             started_at,
         );
     }
-    if connector.relay_url.trim().is_empty() || connector.relay_token.trim().is_empty() {
+    if base_connector.relay_url.trim().is_empty() || base_connector.relay_token.trim().is_empty() {
         return catbus_skipped(
             "Internal review skipped: AI connector relay is incomplete",
             "Set the AI connector relay URL and token in Settings.",
             started_at,
         );
     }
+    let allowed_tools = match inputs.get("allowed_tools") {
+        Some(raw) => match serde_json::from_str::<Vec<String>>(raw) {
+            Ok(tools) => tools,
+            Err(error) => {
+                return catbus_failed(&format!("invalid prompt allowed_tools input: {error}"), "", started_at);
+            }
+        },
+        None => base_connector.allowed_tools.clone(),
+    };
+    let mut connector = base_connector.clone();
+    connector.allowed_tools = allowed_tools;
+    let connector = &connector;
     let review_prompt = inputs
         .get("review_prompt")
         .map(|value| value.trim())

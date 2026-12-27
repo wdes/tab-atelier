@@ -1208,6 +1208,11 @@ export interface components {
         /** @description One saved review prompt offered when requesting an internal PR review. */
         ReviewPrompt: {
             /**
+             * @description Catbus tools enabled for this prompt. Overrides connector tools.
+             * @default []
+             */
+            allowed_tools: string[];
+            /**
              * @description Maximum spend for this prompt, one entry per currency.
              * @default []
              */

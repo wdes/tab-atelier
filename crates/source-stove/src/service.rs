@@ -2715,6 +2715,8 @@ pub(crate) fn save_review_prompts(
                 max_micros: budget.max_micros,
             });
         }
+        let allowed_tools = crate::data::normalize_allowed_tools(&input.allowed_tools)
+            .map_err(|error| format!("prompt `{name}`: {error}"))?;
         budgets.sort_by(|left, right| left.currency.cmp(&right.currency));
         let mut id = input.id.trim().to_owned();
         if id.is_empty() || seen_ids.contains(&id) {
@@ -2727,6 +2729,7 @@ pub(crate) fn save_review_prompts(
             description: description.to_owned(),
             prompt: prompt.to_owned(),
             budgets,
+            allowed_tools,
         });
     }
     let mut data = state.lock_data();
@@ -2798,6 +2801,7 @@ pub(crate) fn start_pull_request_internal_review(
         ));
     }
     let budget_json = serde_json::to_string(&budgets).map_err(|error| (500, error.to_string()))?;
+    let tools_json = serde_json::to_string(&prompt.allowed_tools).map_err(|error| (500, error.to_string()))?;
     let mut inputs = BTreeMap::new();
     inputs.insert("review_prompt".to_owned(), prompt.prompt);
     inputs.insert("prompt_id".to_owned(), prompt.id);
@@ -2808,6 +2812,7 @@ pub(crate) fn start_pull_request_internal_review(
     inputs.insert("head_sha".to_owned(), detail.head_sha);
     inputs.insert("diff".to_owned(), diff);
     inputs.insert("max_budgets".to_owned(), budget_json);
+    inputs.insert("allowed_tools".to_owned(), tools_json);
     let mut run = start_workflow_run(
         state,
         username,
@@ -2822,6 +2827,7 @@ pub(crate) fn start_pull_request_internal_review(
     run.inputs.remove("description");
     run.inputs.remove("review_prompt");
     run.inputs.remove("max_budgets");
+    run.inputs.remove("allowed_tools");
     {
         let mut data = state.lock_data();
         if let Some(stored) = data
