@@ -189,6 +189,7 @@ pub fn build_rocket(state: Arc<AppState>, bind: SocketAddr) -> rocket::Rocket<ro
 /// Returns an error when the worker socket cannot be bound or runtime threads
 /// cannot be started.
 pub fn start_workflow_runtime(state: &Arc<AppState>) -> Result<(), String> {
+    crate::service::recover_interrupted_workflow_runs(state);
     let receiver = state
         .workflow_completion_rx
         .lock()

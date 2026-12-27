@@ -2073,6 +2073,19 @@ fn clone_with_gix(
     directory: &Path,
     ref_name: Option<&str>,
 ) -> Result<(), String> {
+    let result = clone_with_gix_inner(repository, clone_url, directory, ref_name);
+    if result.is_err() {
+        let _ = fs::remove_dir_all(directory);
+    }
+    result
+}
+
+fn clone_with_gix_inner(
+    repository: &WorkflowJobRepository,
+    clone_url: &str,
+    directory: &Path,
+    ref_name: Option<&str>,
+) -> Result<(), String> {
     if directory.exists() {
         fs::remove_dir_all(directory)
             .map_err(|error| format!("clear clone folder {}: {error}", directory.display()))?;
@@ -2163,6 +2176,11 @@ fn prepare_repository_checkout(
     {
         candidates.push(branch.trim().to_owned());
     }
+    progress(&WorkflowProgress {
+        step: "clone".to_owned(),
+        message: format!("Fetching pull request ref with gix into {}", directory.display()),
+        percent: 1,
+    });
     let mut last_error = String::new();
     let mut fetched = false;
     for candidate in &candidates {
@@ -2171,10 +2189,22 @@ fn prepare_repository_checkout(
                 fetched = true;
                 break;
             }
-            Err(error) => last_error = error,
+            Err(error) => {
+                progress(&WorkflowProgress {
+                    step: "clone".to_owned(),
+                    message: format!("Fetch {candidate} failed: {error}"),
+                    percent: 1,
+                });
+                last_error = error;
+            }
         }
     }
     if !fetched {
+        progress(&WorkflowProgress {
+            step: "clone".to_owned(),
+            message: "Pull request ref unavailable; fetching remote default branch".to_owned(),
+            percent: 1,
+        });
         match clone_with_gix(repository, &clone_url, &directory, None) {
             Ok(()) => fetched = true,
             Err(error) => {

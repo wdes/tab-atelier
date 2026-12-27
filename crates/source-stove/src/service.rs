@@ -2203,6 +2203,93 @@ fn recompute_workflow_run(run: &mut WorkflowRun, now: u64) {
     run.finished_at = Some(now);
 }
 
+/// Mark workflow runs that were in flight when the service stopped as failed.
+///
+/// Worker assignments live in memory, so a server restart drops queued and
+/// running jobs. Leaving those runs `running` would strand their UI progress.
+pub(crate) fn recover_interrupted_workflow_runs(state: &AppState) {
+    let now = now_unix();
+    let mut data = state.lock_data();
+    let usernames = data.usernames();
+    let mut changed = false;
+    for username in usernames {
+        let user = data.user_mut(&username);
+        let repositories = user
+            .repositories
+            .iter()
+            .map(|repository| {
+                (
+                    repository.id.clone(),
+                    (repository.path.clone(), repository.provider.clone()),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for run in &mut user.workflow_runs {
+            if run.status != WorkflowRunStatus::Running {
+                continue;
+            }
+            let message = "Interrupted by Source Stove restart; request the review again.";
+            for repository_id in &run.repository_ids {
+                if let Some(result) = run
+                    .results
+                    .iter_mut()
+                    .find(|result| result.repository_id == *repository_id)
+                {
+                    if !matches!(
+                        result.status,
+                        WorkflowTargetStatus::Success
+                            | WorkflowTargetStatus::Failed
+                            | WorkflowTargetStatus::Refused
+                            | WorkflowTargetStatus::Skipped
+                    ) {
+                        result.status = WorkflowTargetStatus::Failed;
+                        message.clone_into(&mut result.summary);
+                        result.finished_at = now;
+                        result.outputs = serde_json::json!({});
+                    }
+                } else {
+                    let (path, provider) = repositories.get(repository_id).cloned().unwrap_or_default();
+                    run.results.push(WorkflowTargetResult {
+                        repository_id: repository_id.clone(),
+                        repository_path: path,
+                        provider,
+                        status: WorkflowTargetStatus::Failed,
+                        summary: message.to_owned(),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                        outputs: serde_json::json!({}),
+                        steps: Vec::new(),
+                        runtime: None,
+                        exit_code: None,
+                        started_at: run.created_at,
+                        finished_at: now,
+                        approval: None,
+                    });
+                }
+                let progress = run.progress.entry(repository_id.clone()).or_default();
+                progress.percent = 100;
+                "error".clone_into(&mut progress.step);
+                progress.updated_at = now;
+                message.clone_into(&mut progress.message);
+                progress.lines.push(crate::data::WorkflowLogLine {
+                    at: now,
+                    kind: "error".to_owned(),
+                    message: message.to_owned(),
+                });
+            }
+            recompute_workflow_run(run, now);
+            if !run.status.is_finished() {
+                run.status = WorkflowRunStatus::Failed;
+                run.finished_at = Some(now);
+            }
+            changed = true;
+        }
+    }
+    if changed && let Err(error) = data.save() {
+        log::warn!("source-stove: save recovered workflow runs: {error}");
+    }
+}
+
 /// Apply a completed worker job to its workflow run and audit log.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn handle_job_completion(state: &AppState, completion: crate::workers::JobCompletion) {
