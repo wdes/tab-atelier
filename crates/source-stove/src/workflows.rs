@@ -2087,6 +2087,185 @@ fn git_auth_header(repository: &WorkflowJobRepository) -> Option<String> {
     Some(format!("Authorization: Basic {encoded}"))
 }
 
+#[derive(Clone, Copy)]
+enum CheckoutSource {
+    Cloned,
+    Cached,
+}
+
+fn fetch_source_ref(ref_name: &str) -> String {
+    if ref_name.starts_with("refs/") {
+        ref_name.to_owned()
+    } else {
+        format!("refs/heads/{}", ref_name.trim_start_matches("refs/heads/"))
+    }
+}
+
+fn checkout_with_gix(
+    repository: &WorkflowJobRepository,
+    clone_url: &str,
+    directory: &Path,
+    ref_name: Option<&str>,
+) -> Result<CheckoutSource, String> {
+    if directory.join(".git").is_dir() {
+        match open_cached_checkout(repository, directory) {
+            Ok(mut repo) => {
+                update_cached_checkout(&mut repo, repository, clone_url, directory, ref_name)?;
+                return Ok(CheckoutSource::Cached);
+            }
+            Err(error) => {
+                log::warn!(
+                    "source-stove: cached checkout {} is unusable ({error}); cloning again",
+                    directory.display()
+                );
+                if directory.exists() {
+                    fs::remove_dir_all(directory)
+                        .map_err(|error| format!("clear unusable checkout {}: {error}", directory.display()))?;
+                }
+            }
+        }
+    }
+    clone_with_gix(repository, clone_url, directory, ref_name)?;
+    Ok(CheckoutSource::Cloned)
+}
+
+fn open_cached_checkout(repository: &WorkflowJobRepository, directory: &Path) -> Result<gix::Repository, String> {
+    let mut options = gix::open::Options::default()
+        .permissions(gix::open::Permissions::all())
+        .with(gix::sec::Trust::Full);
+    if let Some(header) = git_auth_header(repository) {
+        options = options.config_overrides([format!("http.extraHeader={header}")]);
+    }
+    gix::open_opts(directory, options).map_err(|error| format!("open cached checkout: {error}"))
+}
+
+fn clear_worktree_directory(directory: &Path) -> Result<(), String> {
+    if !directory.exists() {
+        return fs::create_dir_all(directory)
+            .map_err(|error| format!("create checkout worktree {}: {error}", directory.display()));
+    }
+    let entries =
+        fs::read_dir(directory).map_err(|error| format!("read checkout worktree {}: {error}", directory.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("read checkout entry: {error}"))?;
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("read checkout entry type {}: {error}", path.display()))?;
+        if file_type.is_dir() {
+            fs::remove_dir_all(&path)
+                .map_err(|error| format!("remove checkout directory {}: {error}", path.display()))?;
+        } else {
+            fs::remove_file(&path).map_err(|error| format!("remove checkout file {}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn update_cached_checkout(
+    repo: &mut gix::Repository,
+    repository: &WorkflowJobRepository,
+    clone_url: &str,
+    directory: &Path,
+    ref_name: Option<&str>,
+) -> Result<(), String> {
+    let ref_name = ref_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            repository
+                .default_branch
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+        })
+        .ok_or_else(|| "no ref available to fetch into cached checkout".to_owned())?;
+    repo.committer_or_set_generic_fallback()
+        .map_err(|error| format!("prepare git committer: {error}"))?;
+    let source_ref = fetch_source_ref(ref_name);
+    let refspec = format!("+{source_ref}:refs/remotes/origin/review-head");
+    let url = gix::url::parse(clone_url.as_bytes().into()).map_err(|error| format!("parse clone url: {error}"))?;
+    let remote = repo
+        .remote_at(url)
+        .map_err(|error| format!("open remote for cached checkout: {error}"))?;
+    let remote = remote
+        .with_fetch_tags(gix::remote::fetch::Tags::None)
+        .with_refspecs(Some(refspec.as_str()), gix::remote::Direction::Fetch)
+        .map_err(|error| format!("configure fetch refspec `{refspec}`: {error}"))?;
+    let connection = remote
+        .connect(gix::remote::Direction::Fetch)
+        .map_err(|error| format!("connect remote for cached checkout: {error}"))?;
+    let prepare = connection
+        .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
+        .map_err(|error| format!("prepare fetch in cached checkout: {error}"))?;
+    let depth = std::num::NonZeroU32::try_from(1_u32).map_err(|error| error.to_string())?;
+    let prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(depth));
+    let _outcome = prepare
+        .receive(gix::progress::Discard, &gix::interrupt::IS_INTERRUPTED)
+        .map_err(|error| format!("fetch `{source_ref}` in cached checkout failed: {error}"))?;
+    let mut reference = repo
+        .find_reference("refs/remotes/origin/review-head")
+        .map_err(|error| format!("find fetched ref in cached checkout: {error}"))?;
+    let commit_id = reference
+        .peel_to_id_in_place()
+        .map_err(|error| format!("peel fetched ref in cached checkout: {error}"))?
+        .detach();
+    let commit = repo
+        .find_object(commit_id)
+        .map_err(|error| format!("find fetched commit in cached checkout: {error}"))?
+        .peel_to_commit()
+        .map_err(|error| format!("peel fetched commit in cached checkout: {error}"))?;
+    let tree = commit
+        .tree()
+        .map_err(|error| format!("read fetched tree in cached checkout: {error}"))?;
+    let mut index = repo
+        .index_from_tree(&tree.id)
+        .map_err(|error| format!("build checkout index in cached checkout: {error}"))?;
+    let mut options = repo
+        .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)
+        .map_err(|error| format!("resolve checkout options in cached checkout: {error}"))?;
+    options.destination_is_initially_empty = true;
+    clear_worktree_directory(directory)?;
+    let progress = gix::progress::Discard;
+    gix::worktree::state::checkout(
+        &mut index,
+        directory,
+        repo.objects
+            .clone()
+            .into_arc()
+            .map_err(|error| format!("share object database for cached checkout: {error}"))?,
+        &progress,
+        &progress,
+        &gix::interrupt::IS_INTERRUPTED,
+        options,
+    )
+    .map_err(|error| format!("checkout fetched commit in cached checkout: {error}"))?;
+    index
+        .write(gix::index::write::Options::default())
+        .map_err(|error| format!("write checkout index in cached checkout: {error}"))?;
+    let edit = gix::refs::transaction::RefEdit {
+        change: gix::refs::transaction::Change::Update {
+            log: gix::refs::transaction::LogChange {
+                mode: gix::refs::transaction::RefLog::AndReference,
+                force_create_reflog: false,
+                message: "source-stove checkout".into(),
+            },
+            expected: gix::refs::transaction::PreviousValue::Any,
+            new: gix::refs::Target::Object(commit_id),
+        },
+        name: "HEAD"
+            .try_into()
+            .map_err(|error| format!("build HEAD ref name in cached checkout: {error}"))?,
+        deref: false,
+    };
+    repo.edit_reference(edit)
+        .map_err(|error| format!("update HEAD in cached checkout: {error}"))?;
+    Ok(())
+}
+
 fn clone_with_gix(
     repository: &WorkflowJobRepository,
     clone_url: &str,
@@ -2121,7 +2300,8 @@ fn clone_with_gix_inner(
         prepare = prepare.with_in_memory_config_overrides([format!("http.extraHeader={header}")]);
     }
     if let Some(ref_name) = ref_name {
-        let refspec = format!("+{ref_name}:refs/remotes/origin/review-head");
+        let source_ref = fetch_source_ref(ref_name);
+        let refspec = format!("+{source_ref}:refs/remotes/origin/review-head");
         prepare = prepare
             .with_ref_name(Some(ref_name))
             .map_err(|error| format!("invalid ref name `{ref_name}`: {error}"))?;
@@ -2153,6 +2333,7 @@ fn connector_needs_repository_filesystem(connector: &AiConnector) -> bool {
         .any(|tool| FILESYSTEM_TOOLS.contains(&tool.as_str()))
 }
 
+#[allow(clippy::too_many_lines)]
 fn prepare_repository_checkout(
     repository: &WorkflowJobRepository,
     inputs: &BTreeMap<String, String>,
@@ -2198,15 +2379,24 @@ fn prepare_repository_checkout(
     }
     progress(&WorkflowProgress {
         step: "clone".to_owned(),
-        message: format!("Fetching pull request ref with gix into {}", directory.display()),
+        message: format!("Fetching review refs with gix into {}", directory.display()),
         percent: 1,
     });
     let mut last_error = String::new();
     let mut fetched = false;
     for candidate in &candidates {
-        match clone_with_gix(repository, &clone_url, &directory, Some(candidate)) {
-            Ok(()) => {
+        match checkout_with_gix(repository, &clone_url, &directory, Some(candidate)) {
+            Ok(source) => {
                 fetched = true;
+                let detail = match source {
+                    CheckoutSource::Cached => "cached checkout",
+                    CheckoutSource::Cloned => "fresh clone",
+                };
+                progress(&WorkflowProgress {
+                    step: "clone".to_owned(),
+                    message: format!("Checked out {candidate} from {detail} at {}", directory.display()),
+                    percent: 1,
+                });
                 break;
             }
             Err(error) => {
@@ -2225,8 +2415,19 @@ fn prepare_repository_checkout(
             message: "Pull request ref unavailable; fetching remote default branch".to_owned(),
             percent: 1,
         });
-        match clone_with_gix(repository, &clone_url, &directory, None) {
-            Ok(()) => fetched = true,
+        match checkout_with_gix(repository, &clone_url, &directory, None) {
+            Ok(source) => {
+                fetched = true;
+                let detail = match source {
+                    CheckoutSource::Cached => "cached checkout",
+                    CheckoutSource::Cloned => "fresh clone",
+                };
+                progress(&WorkflowProgress {
+                    step: "clone".to_owned(),
+                    message: format!("Checked out default branch from {detail} at {}", directory.display()),
+                    percent: 1,
+                });
+            }
             Err(error) => {
                 if last_error.is_empty() {
                     last_error = error;

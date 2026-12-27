@@ -5059,7 +5059,7 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
         ("description".to_owned(), "Adds a line.".to_owned()),
         ("max_budgets".to_owned(), "{\"EUR\":5.0}".to_owned()),
         ("allowed_tools".to_owned(), "[\"Read\"]".to_owned()),
-        ("head_sha".to_owned(), head_sha),
+        ("head_sha".to_owned(), head_sha.clone()),
         ("pull_request_number".to_owned(), "20".to_owned()),
     ]);
     let mut job = workflow_test_job("internal-pr-review", inputs);
@@ -5113,6 +5113,56 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     assert!(prompt.contains("Expected COVERAGE entries"));
     assert!(prompt.contains("VERDICT: approve"));
     assert!(prompt.contains("diff --git a/src/a.php"));
+
+    let repository_root = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("Repository root: "))
+        .map(|path| std::path::PathBuf::from(path.trim()))
+        .expect("prompt should contain the repository root");
+    assert!(repository_root.join("src/a.php").exists());
+    let cache_sentinel = repository_root.join(".git/source-stove-cache-sentinel");
+    std::fs::write(&cache_sentinel, "keep").unwrap();
+
+    git(&source_dir, &["rm", "--quiet", "src/a.php"]);
+    std::fs::create_dir_all(source_dir.join("src")).unwrap();
+    std::fs::write(source_dir.join("src/b.php"), "<?php\n").unwrap();
+    git(&source_dir, &["add", "src/b.php"]);
+    git(&source_dir, &["commit", "--quiet", "--no-verify", "-m", "second"]);
+    let second_sha = git(&source_dir, &["rev-parse", "HEAD"]);
+    let bare = bare_dir.to_string_lossy().into_owned();
+    git(
+        &source_dir,
+        &["push", "--quiet", "--force", &bare, "HEAD:refs/pull/20/head"],
+    );
+    assert_ne!(head_sha, second_sha);
+
+    let mut cached_progress = Vec::new();
+    let cached_result = crate::workflows::execute_workflow_job_with_progress(&job, &mut |update| {
+        cached_progress.push(update.clone());
+    });
+    assert_eq!(
+        cached_result.status,
+        crate::data::WorkflowTargetStatus::Success,
+        "{cached_result:?}"
+    );
+    assert!(
+        cache_sentinel.exists(),
+        "second checkout should reuse the cached clone instead of cloning again"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repository_root.join("src/b.php")).unwrap(),
+        "<?php\n"
+    );
+    assert!(
+        !repository_root.join("src/a.php").exists(),
+        "worktree should be reset to the fetched ref"
+    );
+    assert!(
+        cached_progress
+            .iter()
+            .any(|update| update.message.contains("from cached checkout")),
+        "{cached_progress:?}"
+    );
 }
 
 #[test]

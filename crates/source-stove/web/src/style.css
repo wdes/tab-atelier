@@ -1174,6 +1174,10 @@ table.table {
   text-decoration: none;
 }
 
+.title-edit-trigger {
+  text-decoration: none;
+}
+
 .save-success {
   display: inline-flex;
   align-items: center;

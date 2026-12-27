@@ -44,12 +44,15 @@ const reviewModalOpen = ref(false)
 const reviewModalError = ref('')
 const reviewBusy = ref('')
 const reviewSaved = ref(false)
+const reviewSaving = computed(() => reviewBusy.value !== '')
 const assignSelf = ref(false)
 const labelEditorOpen = ref(false)
 const labelSaveError = ref('')
+const labelSaving = ref(false)
 const labelSaveSuccess = ref(false)
 const milestoneEditorOpen = ref(false)
 const milestoneSaveError = ref('')
+const milestoneSaving = ref(false)
 const milestoneSaveSuccess = ref(false)
 const titleError = ref('')
 const reviewPrompts = ref<ReviewPrompt[]>([])
@@ -384,9 +387,11 @@ async function load(): Promise<void> {
   reviewSaved.value = false
   labelEditorOpen.value = false
   labelSaveError.value = ''
+  labelSaving.value = false
   labelSaveSuccess.value = false
   milestoneEditorOpen.value = false
   milestoneSaveError.value = ''
+  milestoneSaving.value = false
   milestoneSaveSuccess.value = false
   titleError.value = ''
   internalReviewError.value = ''
@@ -609,6 +614,7 @@ async function applyLabels(names: string[]): Promise<void> {
       },
   )
   labelSaveError.value = ''
+  labelSaving.value = true
   labelSaveSuccess.value = false
   let saved = false
   try {
@@ -628,6 +634,8 @@ async function applyLabels(names: string[]): Promise<void> {
       detail.value.labels = previous
     }
     labelSaveError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    labelSaving.value = false
   }
 }
 
@@ -652,6 +660,7 @@ async function applyMilestone(milestoneId: number | null): Promise<void> {
         ) ?? null)
   detail.value.milestone = optimistic
   milestoneSaveError.value = ''
+  milestoneSaving.value = true
   milestoneSaveSuccess.value = false
   let saved = false
   try {
@@ -671,6 +680,8 @@ async function applyMilestone(milestoneId: number | null): Promise<void> {
       detail.value.milestone = previous
     }
     milestoneSaveError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    milestoneSaving.value = false
   }
 }
 
@@ -975,8 +986,18 @@ function reviewStateClass(state: string | null | undefined): string {
               @update:open="setMilestoneEditorOpen"
               @save="applyMilestone"
             />
-            <SavedIndicator v-if="labelSaveSuccess" title="Labels saved" />
-            <SavedIndicator v-if="milestoneSaveSuccess" title="Milestone saved" />
+            <SavedIndicator
+              v-if="labelSaving || labelSaveSuccess"
+              :loading="labelSaving"
+              title="Labels saved"
+              loading-title="Saving labels..."
+            />
+            <SavedIndicator
+              v-if="milestoneSaving || milestoneSaveSuccess"
+              :loading="milestoneSaving"
+              title="Milestone saved"
+              loading-title="Saving milestone..."
+            />
           </div>
           <div v-if="labelSaveError" class="alert alert-danger small py-1 px-2 mb-2">
             {{ labelSaveError }}
@@ -1011,7 +1032,12 @@ function reviewStateClass(state: string | null | undefined): string {
         </div>
       </div>
       <div v-if="detail" class="d-flex flex-wrap align-items-center gap-2 ms-auto">
-        <SavedIndicator v-if="reviewSaved" title="Review saved" />
+        <SavedIndicator
+          v-if="reviewSaving || reviewSaved"
+          :loading="reviewSaving"
+          title="Review saved"
+          loading-title="Saving review..."
+        />
         <a
           class="btn btn-outline-dark"
           :href="detail.web_url"
