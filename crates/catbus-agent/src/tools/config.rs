@@ -1061,6 +1061,9 @@ mod tests {
             "SSH",
             "Spawn",
             "Tasks",
+            "WebsiteHTML",
+            "WebsiteScreenshot",
+            "WebsiteWireframe",
             "Write",
         ];
         expected.sort_unstable();

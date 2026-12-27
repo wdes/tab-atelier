@@ -151,7 +151,7 @@ fn apply(base: &Path, input: &serde_json::Value, cwd: &Path) -> Result<String, S
 
 /// The base directory for the agent's own state: `$XDG_STATE_HOME`, or
 /// `~/.local/state`, matching where the crate keeps its history file.
-fn state_base() -> Result<PathBuf, String> {
+pub fn state_base() -> Result<PathBuf, String> {
     std::env::var("XDG_STATE_HOME")
         .ok()
         .filter(|v| !v.is_empty())

@@ -301,7 +301,8 @@ relaunch. The refusal names both the expected and the found digest, so a mismatc
 **A custom tool may not take a built-in's name.** The agent refuses to start if one shadows
 the other, on the grounds that a familiar name with different behaviour is worse than a
 refusal. The built-ins are `Read`, `Write`, `Edit`, `FileTree`, `Bash`, `ListAgents`,
-`Delegate`, `Spawn`, `Tasks`, `AskUserQuestion`, `PHPUnit`, `Composer`, `Bun`, `SSH`
+`Delegate`, `Spawn`, `Tasks`, `AskUserQuestion`, `PHPUnit`, `Composer`, `Bun`, `SSH`,
+`WebsiteHTML`, `WebsiteScreenshot`, `WebsiteWireframe`
 and `Git` — hence the name above, which cannot be `Git`.
 
 A working example is in the agent package at `/usr/share/doc/catbus-agent/tools.json`.

@@ -2350,8 +2350,9 @@ fn tool_status_label(name: &str, input: &serde_json::Value) -> String {
 /// both beat what it filters on. So `SSH(dc18…)` names the machine rather than the command, and
 /// a `PHPUnit` run against a path shows the path rather than its test filter.
 fn tool_subject(input: &serde_json::Value) -> Option<String> {
-    const IDENTIFYING: [&str; 8] = [
+    const IDENTIFYING: [&str; 9] = [
         "path",
+        "url",
         "host",
         "command",
         "target",

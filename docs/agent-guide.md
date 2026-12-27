@@ -141,6 +141,9 @@ pins it for a launch.
 | `Edit` | Exact-string replacement in an existing file. |
 | `Bash` | Run a shell command. |
 | `Tasks` | The agent's own task list for this directory — `add`, `list`, `start`, `done`, `block`, `drop`, `note`, `clear`. On disk, so it survives a long conversation; a sub-agent in the same directory shares it. |
+| `WebsiteHTML` | HTTP GET a website and return its status, final URL, content type and HTML (capped at 48,000 characters). Does not run JavaScript. |
+| `WebsiteScreenshot` | Open a URL in a headless browser, save a PNG screenshot, and return its path. Uses `CATBUS_BROWSER`, lightpanda, obscura, moli, Chromium/Chrome, or the Playwright cache. |
+| `WebsiteWireframe` | Open a URL in a headless browser and return an ASCII wireframe of the visible page layout with tagged regions and short text. |
 | `PHPUnit` | Run this project's PHPUnit and get structured results: counts, and one entry per failure with its test, `file:line`, message and diff already separated. |
 | `Composer` | `install`, `update`, or `run` a script from composer.json. `scripts` lists what the project defines, with the author's descriptions where there are any. Always non-interactive. |
 | `Bun` | `run` a script from package.json, `install`, or `scripts` to list them. |

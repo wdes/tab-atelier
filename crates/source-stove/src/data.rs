@@ -204,6 +204,9 @@ pub const CATBUS_TOOLS: &[&str] = &[
     "AskUserQuestion",
     "Bun",
     "Bash",
+    "WebsiteHTML",
+    "WebsiteScreenshot",
+    "WebsiteWireframe",
 ];
 
 /// Validate and canonicalize selected Catbus tool names.

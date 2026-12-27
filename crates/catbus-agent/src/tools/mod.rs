@@ -34,6 +34,7 @@ pub mod ssh;
 // the list above its prompt, and reading it the way the tool does beats a second
 // reader that could disagree about where the file is.
 pub mod tasks;
+mod website;
 mod write;
 
 // Only the resolved set is re-exported. `CustomTool` and `ToolConfig` describe
@@ -339,6 +340,11 @@ impl ToolSet {
             // it — and plan-mode should allow it, since writing down a plan is
             // what plan-mode is for. See `tasks`'s module doc.
             "Tasks" => tasks::run(input, cwd),
+            // Observation of a live website; the screenshot writes only its own output file, to
+            // the agent state directory unless the caller picks a path inside the working tree.
+            "WebsiteHTML" => website::html(input).await,
+            "WebsiteScreenshot" => website::screenshot(input, cwd).await,
+            "WebsiteWireframe" => website::wireframe(input).await,
             // Both run project code — a composer or bun script is the project's own
             // programme, and an install runs its hooks — so both are judged in auto mode
             // and refused in plan mode. See `changes_the_world`.
@@ -484,6 +490,9 @@ pub fn builtin_specs() -> Vec<serde_json::Value> {
         spawn::spec(),
         // Likewise, and built from the same `ACTIONS` array the dispatch uses.
         tasks::spec(),
+        website::html_spec(),
+        website::screenshot_spec(),
+        website::wireframe_spec(),
         phpunit::spec(),
         git::spec(),
         ssh::spec(),
