@@ -122,15 +122,68 @@ fn transform_markdown_ast<'a>(root: &'a AstNode<'a>, path_hint: Option<&str>) {
             let data = node.data.borrow();
             match &data.value {
                 NodeValue::Text(text) if text.contains(':') => Some(emoji_expander::expand(text)),
+                NodeValue::HtmlInline(html) if html.contains(':') => Some(expand_html_emoji(html)),
+                NodeValue::HtmlBlock(block) if block.literal.contains(':') => Some(expand_html_emoji(&block.literal)),
                 _ => None,
             }
         };
-        if let Some(text) = expanded
-            && let NodeValue::Text(current) = &mut node.data.borrow_mut().value
-        {
-            *current = text.into();
+        if let Some(text) = expanded {
+            let mut data = node.data.borrow_mut();
+            match &mut data.value {
+                NodeValue::Text(current) => *current = text.into(),
+                NodeValue::HtmlInline(current) => *current = text,
+                NodeValue::HtmlBlock(block) => block.literal = text,
+                _ => {}
+            }
         }
     }
+}
+
+/// Expand `:shortcodes:` in HTML text segments without touching tags or attributes.
+fn expand_html_emoji(html: &str) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        Text,
+        Tag,
+        Quoted(char),
+    }
+    let mut state = State::Text;
+    let mut text = String::new();
+    let mut output = String::with_capacity(html.len());
+    for ch in html.chars() {
+        match state {
+            State::Text => {
+                if ch == '<' {
+                    if !text.is_empty() {
+                        output.push_str(&emoji_expander::expand(&text));
+                        text.clear();
+                    }
+                    output.push(ch);
+                    state = State::Tag;
+                } else {
+                    text.push(ch);
+                }
+            }
+            State::Tag => {
+                output.push(ch);
+                match ch {
+                    '"' | '\'' => state = State::Quoted(ch),
+                    '>' => state = State::Text,
+                    _ => {}
+                }
+            }
+            State::Quoted(quote) => {
+                output.push(ch);
+                if ch == quote {
+                    state = State::Tag;
+                }
+            }
+        }
+    }
+    if !text.is_empty() {
+        output.push_str(&emoji_expander::expand(&text));
+    }
+    output
 }
 
 fn comment_diff_html(info: &str, literal: &str, path_hint: Option<&str>) -> Option<String> {
@@ -665,9 +718,32 @@ mod tests {
     #[test]
     fn sanitized_markdown_renders_diff_fences_and_named_emojis() {
         let html = markdown_to_sanitized_html(
-            ":white_check_mark: done\n\n```diff\n@@ -1 +1 @@\n-old\n+new <tag>\n```\n\n```suggestion\nlet value = 1;\n```\n\n```patch\n--- a/file\n+++ b/file\n+added\n```\n",
+            ":white_check_mark: done :rocket: launch\n\n```diff\n@@ -1 +1 @@\n-old\n+new <tag>\n```\n\n```suggestion\nlet value = 1;\n```\n\n```patch\n--- a/file\n+++ b/file\n+added\n```\n",
         );
         assert!(html.contains("\u{2705}"));
+        assert!(html.contains("\u{1F680}"), "rocket shortcode was not expanded: {html}");
+        for sample in [
+            "**:rocket:**",
+            "- :rocket:",
+            "# :rocket:",
+            "> :rocket:",
+            "| :rocket: |\n| --- |",
+        ] {
+            let rendered = markdown_to_sanitized_html(sample);
+            assert!(
+                rendered.contains("\u{1F680}"),
+                "rocket shortcode in `{sample}` was not expanded: {rendered}"
+            );
+        }
+        let html_emoji = markdown_to_sanitized_html(
+            "<details><summary>:rocket: Release</summary><p title=\":rocket: attr\">:rocket: text</p></details>\n",
+        );
+        assert!(html_emoji.contains("\u{1F680} Release"), "{html_emoji}");
+        assert!(html_emoji.contains("\u{1F680} text"), "{html_emoji}");
+        assert_eq!(
+            expand_html_emoji(r#"<p title=":rocket: attr">:rocket: text</p>"#),
+            "<p title=\":rocket: attr\">\u{1F680} text</p>"
+        );
         assert!(html.contains("class=\"comment-diff\""));
         assert!(html.contains("class=\"delta\""));
         assert!(html.contains("class=\"delta-hunk\""));
