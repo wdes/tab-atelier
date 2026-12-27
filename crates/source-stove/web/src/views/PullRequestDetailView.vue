@@ -13,6 +13,7 @@ import MdIcon from '../components/MdIcon.vue'
 import MilestoneEditor from '../components/MilestoneEditor.vue'
 import ReviewThread from '../components/ReviewThread.vue'
 import SavedIndicator from '../components/SavedIndicator.vue'
+import SourceCodeBlock from '../components/SourceCodeBlock.vue'
 import TitleEditor from '../components/TitleEditor.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { navigate, repositoryItemsPath } from '../router'
@@ -935,7 +936,17 @@ function toggleExpanded(file: PullRequestFileView): void {
 }
 
 function onFileNameClick(file: PullRequestFileView, event: MouseEvent): void {
-  // The filename folds/unfolds the diff; approval belongs to the checkbox only.
+  if (file.changed_since_review) {
+    event.preventDefault()
+    toggleExpanded(file)
+    return
+  }
+  if (!file.reviewed) {
+    // Let the native label-for activation tick the checkbox once.
+    return
+  }
+  // Approval is one-way from the file-name link: once approved it only folds.
+  // Unticking the checkbox itself is the sole way to unapprove.
   event.preventDefault()
   toggleExpanded(file)
 }
@@ -962,8 +973,6 @@ async function toggleReviewed(file: PullRequestFileView, event: Event): Promise<
     file.changed_since_review = response.changed_since_review
     if (response.reviewed) {
       expanded.value = { ...expanded.value, [file.path]: false }
-    } else {
-      expanded.value = { ...expanded.value, [file.path]: true }
     }
   } catch (caught) {
     file.reviewed = previous
@@ -1134,16 +1143,16 @@ function reviewStateClass(state: string | null | undefined): string {
               @save="applyMilestone"
             />
             <SavedIndicator
-              v-if="labelSaving || labelSaveSuccess"
-              :loading="labelSaving"
+              :saving="labelSaving"
+              :saved="labelSaveSuccess"
               title="Labels saved"
-              loading-title="Saving labels..."
+              saving-title="Saving labels..."
             />
             <SavedIndicator
-              v-if="milestoneSaving || milestoneSaveSuccess"
-              :loading="milestoneSaving"
+              :saving="milestoneSaving"
+              :saved="milestoneSaveSuccess"
               title="Milestone saved"
-              loading-title="Saving milestone..."
+              saving-title="Saving milestone..."
             />
           </div>
           <div v-if="labelSaveError" class="alert alert-danger small py-1 px-2 mb-2">
@@ -1180,10 +1189,10 @@ function reviewStateClass(state: string | null | undefined): string {
       </div>
       <div v-if="detail" class="d-flex flex-wrap align-items-center gap-2 ms-auto">
         <SavedIndicator
-          v-if="reviewSaving || reviewSaved"
-          :loading="reviewSaving"
+          :saving="reviewSaving"
+          :saved="reviewSaved"
           title="Review saved"
-          loading-title="Saving review..."
+          saving-title="Saving review..."
         />
         <a
           class="btn btn-outline-dark"
@@ -1640,7 +1649,10 @@ function reviewStateClass(state: string | null | undefined): string {
                   >
                     Source truncated at 500,000 characters.
                   </div>
-                  <pre class="pr-file-source"><code>{{ fileView(file, 'source').source }}</code></pre>
+                  <SourceCodeBlock
+                    :source="fileView(file, 'source').source"
+                    :path="file.path"
+                  />
                 </template>
               </template>
 

@@ -4,28 +4,30 @@ import MdIcon from './MdIcon.vue'
 
 withDefaults(
   defineProps<{
+    saving: boolean
+    saved: boolean
     title?: string
-    loading?: boolean
-    loadingTitle?: string
+    savingTitle?: string
   }>(),
-  { title: 'Saved', loading: false, loadingTitle: 'Saving...' },
+  { title: 'Saved', savingTitle: 'Saving...' },
 )
 </script>
 
 <template>
   <span
+    v-if="saving || saved"
     class="save-success"
-    :class="{ 'save-loading': loading }"
-    :title="loading ? loadingTitle : title"
-    :aria-label="loading ? loadingTitle : title"
+    :class="{ 'save-loading': saving }"
+    :title="saving ? savingTitle : title"
+    :aria-label="saving ? savingTitle : title"
   >
     <span
-      v-if="loading"
+      v-if="saving"
       class="spinner-border spinner-border-sm"
       role="status"
       aria-hidden="true"
     ></span>
     <MdIcon v-else name="approved" :size="18" />
-    <span>{{ loading ? 'Saving...' : 'Saved' }}</span>
+    <span>{{ saving ? 'Saving...' : 'Saved' }}</span>
   </span>
 </template>

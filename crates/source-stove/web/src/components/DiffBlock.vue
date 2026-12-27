@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import { DiffModeEnum, DiffView, highlighter } from '@git-diff-view/vue'
 import { resolvedTheme } from '../theme'
+import { languageFor } from '../syntax'
 import type { PullRequestThread } from '../types'
 import ReviewThread from './ReviewThread.vue'
 
@@ -32,49 +33,6 @@ function parseFileNames(diff: string, fallback: string): { oldName: string; newN
     newName = newHeader[1]
   }
   return { oldName, newName }
-}
-
-function languageFor(path: string): string {
-  const extension = path.toLowerCase().split('.').pop() ?? ''
-  const languages: Record<string, string> = {
-    bash: 'bash',
-    c: 'c',
-    cc: 'cpp',
-    cpp: 'cpp',
-    css: 'css',
-    go: 'go',
-    h: 'c',
-    hpp: 'cpp',
-    htm: 'xml',
-    html: 'xml',
-    ini: 'ini',
-    java: 'java',
-    js: 'javascript',
-    json: 'json',
-    jsx: 'javascript',
-    md: 'markdown',
-    phtml: 'php',
-    php: 'php',
-    php3: 'php',
-    php4: 'php',
-    php5: 'php',
-    phps: 'php',
-    inc: 'php',
-    py: 'python',
-    rb: 'ruby',
-    rs: 'rust',
-    scss: 'scss',
-    sh: 'bash',
-    sql: 'sql',
-    toml: 'ini',
-    ts: 'typescript',
-    tsx: 'typescript',
-    vue: 'xml',
-    xml: 'xml',
-    yaml: 'yaml',
-    yml: 'yaml',
-  }
-  return languages[extension] ?? 'plaintext'
 }
 
 function maxLineDigits(diff: string): number {

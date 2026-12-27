@@ -7,6 +7,7 @@ import BackButton from '../components/BackButton.vue'
 import LabelEditor from '../components/LabelEditor.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MilestoneEditor from '../components/MilestoneEditor.vue'
+import SavedIndicator from '../components/SavedIndicator.vue'
 import MdIcon from '../components/MdIcon.vue'
 import TitleEditor from '../components/TitleEditor.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
@@ -38,6 +39,26 @@ const labelError = ref('')
 const availableMilestones = ref<MilestoneItem[]>([])
 const milestoneEditorNumber = ref<number | null>(null)
 const milestoneError = ref('')
+type ItemSaveField = 'labels' | 'milestone'
+type ItemSaveState = 'idle' | 'saving' | 'saved'
+const itemSaveStates = ref<Record<string, ItemSaveState>>({})
+
+function itemSaveKey(field: ItemSaveField, number: number): string {
+  return `${field}:${number}`
+}
+
+function setItemSaveState(field: ItemSaveField, number: number, state: ItemSaveState): void {
+  const key = itemSaveKey(field, number)
+  itemSaveStates.value = { ...itemSaveStates.value, [key]: state }
+}
+
+function itemSaving(field: ItemSaveField, number: number): boolean {
+  return itemSaveStates.value[itemSaveKey(field, number)] === 'saving'
+}
+
+function itemSaved(field: ItemSaveField, number: number): boolean {
+  return itemSaveStates.value[itemSaveKey(field, number)] === 'saved'
+}
 const titleError = ref('')
 const prListContainer = ref<HTMLElement | null>(null)
 const assigneeErrors = ref<Record<number, boolean>>({})
@@ -90,6 +111,7 @@ async function load(): Promise<void> {
   availableLabels.value = []
   milestoneError.value = ''
   milestoneEditorNumber.value = null
+  itemSaveStates.value = {}
   availableMilestones.value = []
   try {
     await fetchListing()
@@ -110,6 +132,7 @@ async function refreshAll(): Promise<void> {
   labelEditorNumber.value = null
   milestoneError.value = ''
   milestoneEditorNumber.value = null
+  itemSaveStates.value = {}
   try {
     await api.refreshRepository(props.repositoryId)
     await fetchListing()
@@ -378,6 +401,7 @@ async function saveLabels(number: number, names: string[]): Promise<void> {
   if (target) {
     target.labels = labelMetadata(names)
   }
+  setItemSaveState('labels', number, 'saving')
   try {
     const response =
       props.kind === 'issues'
@@ -386,11 +410,13 @@ async function saveLabels(number: number, names: string[]): Promise<void> {
     if (target) {
       target.labels = response.labels
     }
+    setItemSaveState('labels', number, 'saved')
   } catch (caught) {
     if (target) {
       target.labels = previous
     }
     labelError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+    setItemSaveState('labels', number, 'idle')
   }
 }
 
@@ -408,6 +434,7 @@ async function saveMilestone(number: number, milestoneId: number | null): Promis
   if (target) {
     target.milestone = optimistic
   }
+  setItemSaveState('milestone', number, 'saving')
   try {
     const response =
       props.kind === 'issues'
@@ -416,11 +443,13 @@ async function saveMilestone(number: number, milestoneId: number | null): Promis
     if (target) {
       target.milestone = response.milestone ?? null
     }
+    setItemSaveState('milestone', number, 'saved')
   } catch (caught) {
     if (target) {
       target.milestone = previous
     }
     milestoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+    setItemSaveState('milestone', number, 'idle')
   }
 }
 
@@ -545,27 +574,41 @@ function initials(person: Person): string {
               </span>
             </div>
 
-            <LabelEditor
-              class="mt-2"
-              :labels="issue.labels"
-              :available-labels="labelOptions"
-              :open="labelEditorNumber === issue.number"
-              show-prefix
-              title="Apply labels to this issue"
-              @update:open="setLabelEditorOpen(issue.number, $event)"
-              @save="saveLabels(issue.number, $event)"
-            />
+            <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+              <LabelEditor
+                :labels="issue.labels"
+                :available-labels="labelOptions"
+                :open="labelEditorNumber === issue.number"
+                show-prefix
+                title="Apply labels to this issue"
+                @update:open="setLabelEditorOpen(issue.number, $event)"
+                @save="saveLabels(issue.number, $event)"
+              />
+              <SavedIndicator
+                :saving="itemSaving('labels', issue.number)"
+                :saved="itemSaved('labels', issue.number)"
+                title="Labels saved"
+                saving-title="Saving labels..."
+              />
+            </div>
 
-            <MilestoneEditor
-              class="mt-2"
-              :milestone="issue.milestone"
-              :available-milestones="milestoneOptions"
-              :open="milestoneEditorNumber === issue.number"
-              show-prefix
-              title="Set milestone for this issue"
-              @update:open="setMilestoneEditorOpen(issue.number, $event)"
-              @save="saveMilestone(issue.number, $event)"
-            />
+            <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+              <MilestoneEditor
+                :milestone="issue.milestone"
+                :available-milestones="milestoneOptions"
+                :open="milestoneEditorNumber === issue.number"
+                show-prefix
+                title="Set milestone for this issue"
+                @update:open="setMilestoneEditorOpen(issue.number, $event)"
+                @save="saveMilestone(issue.number, $event)"
+              />
+              <SavedIndicator
+                :saving="itemSaving('milestone', issue.number)"
+                :saved="itemSaved('milestone', issue.number)"
+                title="Milestone saved"
+                saving-title="Saving milestone..."
+              />
+            </div>
 
             <div
               v-if="issue.assignees.length > 0"
@@ -649,26 +692,40 @@ function initials(person: Person): string {
                   </span>
                 </div>
 
-                <LabelEditor
-                  class="mt-2"
-                  :labels="pullRequest.labels"
-                  :available-labels="labelOptions"
-                  :open="labelEditorNumber === pullRequest.number"
-                  show-prefix
-                  @update:open="setLabelEditorOpen(pullRequest.number, $event)"
-                  @save="saveLabels(pullRequest.number, $event)"
-                />
+                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                  <LabelEditor
+                    :labels="pullRequest.labels"
+                    :available-labels="labelOptions"
+                    :open="labelEditorNumber === pullRequest.number"
+                    show-prefix
+                    @update:open="setLabelEditorOpen(pullRequest.number, $event)"
+                    @save="saveLabels(pullRequest.number, $event)"
+                  />
+                  <SavedIndicator
+                    :saving="itemSaving('labels', pullRequest.number)"
+                    :saved="itemSaved('labels', pullRequest.number)"
+                    title="Labels saved"
+                    saving-title="Saving labels..."
+                  />
+                </div>
 
-                <MilestoneEditor
-                  class="mt-2"
-                  :milestone="pullRequest.milestone"
-                  :available-milestones="milestoneOptions"
-                  :open="milestoneEditorNumber === pullRequest.number"
-                  show-prefix
-                  title="Set milestone for this pull request"
-                  @update:open="setMilestoneEditorOpen(pullRequest.number, $event)"
-                  @save="saveMilestone(pullRequest.number, $event)"
-                />
+                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                  <MilestoneEditor
+                    :milestone="pullRequest.milestone"
+                    :available-milestones="milestoneOptions"
+                    :open="milestoneEditorNumber === pullRequest.number"
+                    show-prefix
+                    title="Set milestone for this pull request"
+                    @update:open="setMilestoneEditorOpen(pullRequest.number, $event)"
+                    @save="saveMilestone(pullRequest.number, $event)"
+                  />
+                  <SavedIndicator
+                    :saving="itemSaving('milestone', pullRequest.number)"
+                    :saved="itemSaved('milestone', pullRequest.number)"
+                    title="Milestone saved"
+                    saving-title="Saving milestone..."
+                  />
+                </div>
 
                 <div class="mt-2 d-flex flex-wrap align-items-center gap-3">
                   <div class="d-flex flex-wrap align-items-center gap-2">
