@@ -59,6 +59,19 @@ pub struct LabelItem {
     pub description: Option<String>,
 }
 
+/// One repository milestone; `id` is the provider value used when assigning.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct MilestoneItem {
+    pub id: u64,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub due_on: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
 /// One open issue with labels and assignees.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct IssueItem {
@@ -67,6 +80,8 @@ pub struct IssueItem {
     pub web_url: String,
     #[serde(default)]
     pub labels: Vec<LabelItem>,
+    #[serde(default)]
+    pub milestone: Option<MilestoneItem>,
     #[serde(default)]
     pub assignees: Vec<Person>,
     #[serde(default)]
@@ -82,6 +97,8 @@ pub struct PullRequestItem {
     pub web_url: String,
     #[serde(default)]
     pub labels: Vec<LabelItem>,
+    #[serde(default)]
+    pub milestone: Option<MilestoneItem>,
     #[serde(default)]
     pub assignees: Vec<Person>,
     #[serde(default)]
@@ -206,6 +223,10 @@ pub struct PullRequestDetail {
     pub labels: Vec<LabelItem>,
     #[serde(default)]
     pub available_labels: Vec<LabelItem>,
+    #[serde(default)]
+    pub milestone: Option<MilestoneItem>,
+    #[serde(default)]
+    pub available_milestones: Vec<MilestoneItem>,
     #[serde(default)]
     pub assignees: Vec<Person>,
     #[serde(default)]
@@ -598,6 +619,59 @@ pub trait Provider: Send + Sync {
         ))
     }
 
+    /// List every milestone defined on a repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_repository_milestones(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<MilestoneItem>, ProviderError> {
+        Err(ProviderError("this provider does not support milestones".to_owned()))
+    }
+
+    /// Assign or clear the milestone of one pull/merge request.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn update_pull_request_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        Err(ProviderError(
+            "this provider does not support pull request milestones".to_owned(),
+        ))
+    }
+
+    /// Assign or clear the milestone of one issue.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn update_issue_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        Err(ProviderError(
+            "this provider does not support issue milestones".to_owned(),
+        ))
+    }
+
     /// List every label defined on a repository.
     ///
     /// # Errors
@@ -831,6 +905,49 @@ pub(crate) fn normalize_label_color(raw: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+pub(crate) fn parse_milestone(value: Option<&Value>) -> Option<MilestoneItem> {
+    let value = value?;
+    if value.is_null() {
+        return None;
+    }
+    let id = value
+        .get("number")
+        .and_then(Value::as_u64)
+        .or_else(|| value.get("id").and_then(Value::as_u64))?;
+    let title = value.get("title").and_then(Value::as_str)?.trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some(MilestoneItem {
+        id,
+        title: title.to_owned(),
+        description: value
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned),
+        due_on: value
+            .get("due_on")
+            .or_else(|| value.get("due_date"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .filter(|text| !text.is_empty()),
+        state: value
+            .get("state")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .filter(|text| !text.is_empty()),
+    })
+}
+
+pub(crate) fn parse_milestones(value: Option<&Value>) -> Vec<MilestoneItem> {
+    let Some(Value::Array(items)) = value else {
+        return Vec::new();
+    };
+    items.iter().filter_map(|item| parse_milestone(Some(item))).collect()
 }
 
 pub(crate) fn parse_labels(value: Option<&Value>) -> Vec<LabelItem> {

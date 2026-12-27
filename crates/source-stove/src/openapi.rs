@@ -12,16 +12,16 @@ use tab_atelier_api::openapi::{Route, SpecInfo, json};
 
 use crate::audit::AuditEntry;
 use crate::data::{
-    CloneRootTestResponse, ImapAccountView, InternalReviewsResponse, LabelsResponse, ProjectView,
-    PullRequestApprovalsResponse, PullRequestAssigneesResponse, PullRequestDetailView, PullRequestReviewActionResponse,
-    PullRequestReviewResponse, RepositoryView, ReviewPromptsResponse, SourceView, TitleResponse, UserSettingsView,
-    WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
+    CloneRootTestResponse, ImapAccountView, InternalReviewsResponse, LabelsResponse, MilestoneResponse,
+    MilestonesResponse, ProjectView, PullRequestApprovalsResponse, PullRequestAssigneesResponse, PullRequestDetailView,
+    PullRequestReviewActionResponse, PullRequestReviewResponse, RepositoryView, ReviewPromptsResponse, SourceView,
+    TitleResponse, UserSettingsView, WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
 use crate::providers::ProviderDescriptor;
 use crate::routes::{
     ApprovalDecisionRequest, CloneRootRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse,
     Overview, ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
-    RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetLabelsRequest,
+    RepositoryPullRequestsResponse, RunWorkflowRequest, SaveAiConnectorRequest, SetLabelsRequest, SetMilestoneRequest,
     SetPullRequestReviewRequest, SetReviewPromptsRequest, SetTitleRequest, StartInternalReviewRequest,
     UpdateSettingsRequest, UpdateSource,
 };
@@ -137,6 +137,29 @@ pub fn routes() -> Vec<Route> {
         )
         .operation_id("repositories.labels")
         .ok::<LabelsResponse>("Repository labels"),
+        Route::get(
+            "/api/repositories/{id}/milestones",
+            "Repositories",
+            "List repository milestone definitions",
+        )
+        .operation_id("repositories.milestones")
+        .ok::<MilestonesResponse>("Repository milestones"),
+        Route::put(
+            "/api/repositories/{id}/issues/{number}/milestone",
+            "Repositories",
+            "Assign or clear issue milestone",
+        )
+        .operation_id("repositories.setIssueMilestone")
+        .body::<SetMilestoneRequest>("Milestone id, or null to clear")
+        .ok::<MilestoneResponse>("Updated milestone"),
+        Route::put(
+            "/api/repositories/{id}/pull-requests/{number}/milestone",
+            "Repositories",
+            "Assign or clear pull request milestone",
+        )
+        .operation_id("repositories.setPullRequestMilestone")
+        .body::<SetMilestoneRequest>("Milestone id, or null to clear")
+        .ok::<MilestoneResponse>("Updated milestone"),
         Route::get(
             "/api/repositories/{id}/pull-requests/{number}/internal-reviews",
             "Repositories",

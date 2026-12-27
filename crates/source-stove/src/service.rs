@@ -10,19 +10,20 @@ use std::time::Duration;
 
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
-    AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, CloneRootTestResponse, ImapAccount,
-    ImapAccountView, ImapFolder, InternalReviewView, LabelsResponse, ProjectView, PullRequestApprovalsResponse,
-    PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileReview, PullRequestFileView,
-    PullRequestReviewActionResponse, PullRequestReviewResponse, PullRequestReviewSnapshot, RepoCounts, Repository,
-    RepositoryView, ReviewPrompt, Source, SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings,
-    UserSettingsView, WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView,
-    WorkflowRun, WorkflowRunProgress, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
+    AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, CachedRepositoryMilestones,
+    CloneRootTestResponse, ImapAccount, ImapAccountView, ImapFolder, InternalReviewView, LabelsResponse,
+    MilestoneResponse, MilestonesResponse, ProjectView, PullRequestApprovalsResponse, PullRequestAssigneesResponse,
+    PullRequestDetailView, PullRequestFileReview, PullRequestFileView, PullRequestReviewActionResponse,
+    PullRequestReviewResponse, PullRequestReviewSnapshot, RepoCounts, Repository, RepositoryView, ReviewPrompt, Source,
+    SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings, UserSettingsView, WorkerSettingsResponse,
+    WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun, WorkflowRunProgress,
+    WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
 use crate::providers::{
-    IssueItem, LabelItem, Person, Provider, PullRequestItem, image_content_type_for_path, instance_matches_source,
-    render_comment_html, render_diff_hunk_html, sort_issues, sort_pull_requests,
+    IssueItem, LabelItem, MilestoneItem, Person, Provider, PullRequestItem, image_content_type_for_path,
+    instance_matches_source, render_comment_html, render_diff_hunk_html, sort_issues, sort_pull_requests,
 };
 use crate::realtime::RealtimeMessage;
 use crate::server::AppState;
@@ -30,7 +31,8 @@ use crate::util::now_unix;
 
 const LISTING_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 const LISTING_LIMIT: usize = 50;
-const PULL_REQUEST_LISTING_REVISION: u32 = 2;
+const ISSUE_LISTING_REVISION: u32 = 1;
+const PULL_REQUEST_LISTING_REVISION: u32 = 3;
 
 /// Build a source view from a user's stored state.
 #[must_use]
@@ -773,7 +775,10 @@ pub(crate) fn list_repository_issues(
         data.user(username)
             .and_then(|user| user.listing_cache.get(repository_id))
             .and_then(|cache| cache.issues.as_ref())
-            .filter(|cache| now.saturating_sub(cache.fetched_at) < LISTING_CACHE_TTL_SECS)
+            .filter(|cache| {
+                cache.revision == ISSUE_LISTING_REVISION
+                    && now.saturating_sub(cache.fetched_at) < LISTING_CACHE_TTL_SECS
+            })
             .map(|cache| cache.items.clone())
     } {
         return Ok((view, cached));
@@ -793,6 +798,7 @@ pub(crate) fn list_repository_issues(
         user.listing_cache.entry(repository_id.to_owned()).or_default().issues = Some(CachedIssues {
             fetched_at: now,
             items: issues.clone(),
+            revision: ISSUE_LISTING_REVISION,
         });
         data.save().map_err(|error| (500, error))?;
     }
@@ -1068,6 +1074,97 @@ fn ensure_repository_labels(
     available
 }
 
+fn cached_repository_milestones(state: &AppState, username: &str, repository_id: &str) -> Option<Vec<MilestoneItem>> {
+    let data = state.lock_data();
+    data.user(username)
+        .and_then(|user| user.repository_milestones.get(repository_id))
+        .map(|cache| cache.milestones.clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn refresh_repository_milestones(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    provider: &dyn Provider,
+    source: &Source,
+    repository: &Repository,
+    actor: &AuditActor,
+) -> Result<Vec<MilestoneItem>, (u16, String)> {
+    let milestones = provider
+        .fetch_repository_milestones(source, repository, actor)
+        .map_err(|error| (502, error.to_string()))?;
+    {
+        let mut data = state.lock_data();
+        data.user_mut(username).repository_milestones.insert(
+            repository_id.to_owned(),
+            CachedRepositoryMilestones {
+                fetched_at: now_unix(),
+                milestones: milestones.clone(),
+            },
+        );
+        if let Err(error) = data.save() {
+            log::warn!("source-stove: failed to persist repository milestones cache: {error}");
+        }
+    }
+    Ok(milestones)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ensure_repository_milestones(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    provider: &dyn Provider,
+    source: &Source,
+    repository: &Repository,
+    current_milestone: Option<&MilestoneItem>,
+    actor: &AuditActor,
+) -> Vec<MilestoneItem> {
+    let cached = cached_repository_milestones(state, username, repository_id);
+    let needs_refresh = cached.as_ref().is_none_or(|milestones| {
+        current_milestone.is_some_and(|milestone| {
+            !milestones
+                .iter()
+                .any(|cached_milestone| cached_milestone.id == milestone.id)
+        })
+    });
+    let mut refreshed = false;
+    let base = if needs_refresh {
+        match refresh_repository_milestones(state, username, repository_id, provider, source, repository, actor) {
+            Ok(milestones) => {
+                refreshed = true;
+                milestones
+            }
+            Err((_, message)) => {
+                log::warn!("source-stove: repository milestones refresh failed: {message}");
+                cached.unwrap_or_default()
+            }
+        }
+    } else {
+        cached.unwrap_or_default()
+    };
+    let mut available = base;
+    let appended_current = if let Some(milestone) = current_milestone
+        && !available.iter().any(|option| option.id == milestone.id)
+    {
+        available.push(milestone.clone());
+        true
+    } else {
+        false
+    };
+    if refreshed && appended_current {
+        let mut data = state.lock_data();
+        if let Some(cache) = data.user_mut(username).repository_milestones.get_mut(repository_id) {
+            cache.milestones.clone_from(&available);
+            if let Err(error) = data.save() {
+                log::warn!("source-stove: failed to persist merged milestone cache: {error}");
+            }
+        }
+    }
+    available
+}
+
 /// Fetch one pull/merge request with files, comments, threads and labels.
 ///
 /// # Errors
@@ -1117,6 +1214,16 @@ pub(crate) fn get_pull_request_detail(
         &source,
         &repository,
         &detail.labels,
+        actor,
+    );
+    let available_milestones = ensure_repository_milestones(
+        state,
+        username,
+        repository_id,
+        provider,
+        &source,
+        &repository,
+        detail.milestone.as_ref(),
         actor,
     );
     let detail_assignees = detail.assignees.clone();
@@ -1191,6 +1298,8 @@ pub(crate) fn get_pull_request_detail(
         threads: detail.threads,
         labels: detail.labels,
         available_labels,
+        milestone: detail.milestone,
+        available_milestones,
         assignees: detail_assignees,
         viewer: detail.viewer,
         reviewed_count,
@@ -1417,6 +1526,181 @@ fn update_cached_listing_labels(
         data.save().map_err(|error| (500, error))?;
     }
     Ok(())
+}
+
+fn update_cached_listing_milestone(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    target: LabelTarget,
+    number: u64,
+    milestone: Option<&MilestoneItem>,
+) -> Result<(), (u16, String)> {
+    let mut data = state.lock_data();
+    let changed = {
+        let user = data.user_mut(username);
+        let Some(cache) = user.listing_cache.get_mut(repository_id) else {
+            return Ok(());
+        };
+        match target {
+            LabelTarget::PullRequest => {
+                if let Some(item) = cache
+                    .pull_requests
+                    .as_mut()
+                    .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+                {
+                    if item.milestone.as_ref() == milestone {
+                        false
+                    } else {
+                        item.milestone = milestone.cloned();
+                        true
+                    }
+                } else {
+                    false
+                }
+            }
+            LabelTarget::Issue => {
+                if let Some(item) = cache
+                    .issues
+                    .as_mut()
+                    .and_then(|listing| listing.items.iter_mut().find(|item| item.number == number))
+                {
+                    if item.milestone.as_ref() == milestone {
+                        false
+                    } else {
+                        item.milestone = milestone.cloned();
+                        true
+                    }
+                } else {
+                    false
+                }
+            }
+        }
+    };
+    if changed {
+        data.save().map_err(|error| (500, error))?;
+    }
+    Ok(())
+}
+
+/// Return repository milestone definitions, using the persisted cache when present.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for missing repositories or provider failures.
+pub(crate) fn get_repository_milestones(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    actor: &AuditActor,
+) -> Result<MilestonesResponse, (u16, String)> {
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let milestones = match cached_repository_milestones(state, username, repository_id) {
+        Some(milestones) => milestones,
+        None => refresh_repository_milestones(state, username, repository_id, provider, &source, &repository, actor)?,
+    };
+    Ok(MilestonesResponse { milestones })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replace_milestone(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    requested: Option<u64>,
+    actor: &AuditActor,
+    target: LabelTarget,
+) -> Result<MilestoneResponse, (u16, String)> {
+    if number == 0 {
+        return Err((400, format!("{} number must be positive", target.noun())));
+    }
+    if requested == Some(0) {
+        return Err((400, "milestone id must be positive".to_owned()));
+    }
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    let resolved = if let Some(milestone_id) = requested {
+        let mut options = cached_repository_milestones(state, username, repository_id).unwrap_or_default();
+        if !options.iter().any(|milestone| milestone.id == milestone_id) {
+            options =
+                refresh_repository_milestones(state, username, repository_id, provider, &source, &repository, actor)?;
+        }
+        Some(
+            options
+                .into_iter()
+                .find(|milestone| milestone.id == milestone_id)
+                .ok_or_else(|| (400, "milestone not found in repository".to_owned()))?,
+        )
+    } else {
+        None
+    };
+    match target {
+        LabelTarget::PullRequest => {
+            provider.update_pull_request_milestone(&source, &repository, number, requested, actor)
+        }
+        LabelTarget::Issue => provider.update_issue_milestone(&source, &repository, number, requested, actor),
+    }
+    .map_err(|error| (502, error.to_string()))?;
+    update_cached_listing_milestone(state, username, repository_id, target, number, resolved.as_ref())?;
+    Ok(MilestoneResponse { milestone: resolved })
+}
+
+/// Assign or clear the milestone of one pull/merge request.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// provider failures.
+pub(crate) fn set_pull_request_milestone(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    milestone_id: Option<u64>,
+    actor: &AuditActor,
+) -> Result<MilestoneResponse, (u16, String)> {
+    replace_milestone(
+        state,
+        username,
+        repository_id,
+        number,
+        milestone_id,
+        actor,
+        LabelTarget::PullRequest,
+    )
+}
+
+/// Assign or clear the milestone of one issue.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input, missing repositories or
+/// provider failures.
+pub(crate) fn set_issue_milestone(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    milestone_id: Option<u64>,
+    actor: &AuditActor,
+) -> Result<MilestoneResponse, (u16, String)> {
+    replace_milestone(
+        state,
+        username,
+        repository_id,
+        number,
+        milestone_id,
+        actor,
+        LabelTarget::Issue,
+    )
 }
 
 /// Return repository label definitions, using the persisted cache when present.

@@ -13,7 +13,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::providers::{IssueItem, LabelItem, Person, PullRequestComment, PullRequestItem, PullRequestThread};
+use crate::providers::{
+    IssueItem, LabelItem, MilestoneItem, Person, PullRequestComment, PullRequestItem, PullRequestThread,
+};
 use crate::review::ReviewFinding;
 
 use crate::util::write_private_atomic;
@@ -392,11 +394,22 @@ pub struct CachedRepositoryLabels {
     pub labels: Vec<LabelItem>,
 }
 
+/// Cached repository milestone definitions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CachedRepositoryMilestones {
+    pub fetched_at: u64,
+    pub milestones: Vec<MilestoneItem>,
+}
+
 /// Cached issue listing for one repository.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CachedIssues {
     pub fetched_at: u64,
     pub items: Vec<IssueItem>,
+    /// Cache format/selection revision. Bump when listing semantics change so
+    /// previously persisted entries are fetched again instead of served stale.
+    #[serde(default)]
+    pub revision: u32,
 }
 
 /// Cached pull/merge request listing for one repository.
@@ -475,6 +488,8 @@ pub struct PullRequestDetailView {
     pub threads: Vec<PullRequestThread>,
     pub labels: Vec<LabelItem>,
     pub available_labels: Vec<LabelItem>,
+    pub milestone: Option<MilestoneItem>,
+    pub available_milestones: Vec<MilestoneItem>,
     pub assignees: Vec<Person>,
     pub viewer: Option<Person>,
     pub reviewed_count: usize,
@@ -485,6 +500,18 @@ pub struct PullRequestDetailView {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct LabelsResponse {
     pub labels: Vec<LabelItem>,
+}
+
+/// Response returned with repository milestones for single-select assignment.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct MilestonesResponse {
+    pub milestones: Vec<MilestoneItem>,
+}
+
+/// Response returned after assigning or clearing a milestone.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
+pub struct MilestoneResponse {
+    pub milestone: Option<MilestoneItem>,
 }
 
 /// Response returned after updating an issue or pull request title.
@@ -558,6 +585,9 @@ pub struct UserData {
     /// Repository label definitions keyed by repository id.
     #[serde(default)]
     pub repository_labels: BTreeMap<String, CachedRepositoryLabels>,
+    /// Repository milestone definitions keyed by repository id.
+    #[serde(default)]
+    pub repository_milestones: BTreeMap<String, CachedRepositoryMilestones>,
     /// Lazily resolved pull request assignees keyed by `repository_id:number`.
     #[serde(default)]
     pub pull_request_assignees: BTreeMap<String, Vec<Person>>,

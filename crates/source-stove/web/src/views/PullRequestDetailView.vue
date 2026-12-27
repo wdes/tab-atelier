@@ -10,6 +10,7 @@ import FormError from '../components/FormError.vue'
 import LabelEditor from '../components/LabelEditor.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
 import MdIcon from '../components/MdIcon.vue'
+import MilestoneEditor from '../components/MilestoneEditor.vue'
 import ReviewThread from '../components/ReviewThread.vue'
 import SavedIndicator from '../components/SavedIndicator.vue'
 import TitleEditor from '../components/TitleEditor.vue'
@@ -47,6 +48,9 @@ const assignSelf = ref(false)
 const labelEditorOpen = ref(false)
 const labelSaveError = ref('')
 const labelSaveSuccess = ref(false)
+const milestoneEditorOpen = ref(false)
+const milestoneSaveError = ref('')
+const milestoneSaveSuccess = ref(false)
 const titleError = ref('')
 const reviewPrompts = ref<ReviewPrompt[]>([])
 const selectedReviewPromptId = ref('')
@@ -167,6 +171,19 @@ const reviewSubmitDisabled = computed(
     (reviewRestrictedToComments.value && reviewAction.value !== 'comment') ||
     (reviewAction.value !== 'approve' && reviewComment.value.trim() === ''),
 )
+
+const reviewSubmitLabel = computed(() => {
+  if (reviewBusy.value !== '') {
+    return 'Submitting...'
+  }
+  if (reviewAction.value === 'approve') {
+    return 'Submit Approval'
+  }
+  if (reviewAction.value === 'reject') {
+    return 'Submit Rejection'
+  }
+  return 'Submit Comment'
+})
 
 const viewerAlreadyAssigned = computed(() => {
   const viewer = detail.value?.viewer
@@ -368,6 +385,9 @@ async function load(): Promise<void> {
   labelEditorOpen.value = false
   labelSaveError.value = ''
   labelSaveSuccess.value = false
+  milestoneEditorOpen.value = false
+  milestoneSaveError.value = ''
+  milestoneSaveSuccess.value = false
   titleError.value = ''
   internalReviewError.value = ''
   stopInternalReviewPolling()
@@ -611,6 +631,49 @@ async function applyLabels(names: string[]): Promise<void> {
   }
 }
 
+function setMilestoneEditorOpen(open: boolean): void {
+  if (open) {
+    milestoneSaveError.value = ''
+    milestoneSaveSuccess.value = false
+  }
+  milestoneEditorOpen.value = open
+}
+
+async function applyMilestone(milestoneId: number | null): Promise<void> {
+  if (!detail.value) {
+    return
+  }
+  const previous = detail.value.milestone ?? null
+  const optimistic =
+    milestoneId === null
+      ? null
+      : (detail.value.available_milestones.find(
+          (milestone) => milestone.id === milestoneId,
+        ) ?? null)
+  detail.value.milestone = optimistic
+  milestoneSaveError.value = ''
+  milestoneSaveSuccess.value = false
+  let saved = false
+  try {
+    const response = await api.setPullRequestMilestone(
+      props.repositoryId,
+      props.number,
+      milestoneId,
+    )
+    saved = true
+    if (detail.value) {
+      detail.value.milestone = response.milestone ?? null
+    }
+    await refreshDetailFromProvider()
+    milestoneSaveSuccess.value = true
+  } catch (caught) {
+    if (!saved && detail.value) {
+      detail.value.milestone = previous
+    }
+    milestoneSaveError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  }
+}
+
 async function applyTitle(title: string): Promise<void> {
   if (!detail.value) {
     return
@@ -638,7 +701,14 @@ function onPageKeydown(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
     return
   }
-  if (event.key.toLowerCase() !== 'l' || reviewModalOpen.value || labelEditorOpen.value || !detail.value) {
+  const key = event.key.toLowerCase()
+  if (
+    (key !== 'l' && key !== 'm') ||
+    reviewModalOpen.value ||
+    labelEditorOpen.value ||
+    milestoneEditorOpen.value ||
+    !detail.value
+  ) {
     return
   }
   const target = event.target
@@ -652,7 +722,11 @@ function onPageKeydown(event: KeyboardEvent): void {
     return
   }
   event.preventDefault()
-  setLabelEditorOpen(true)
+  if (key === 'l') {
+    setLabelEditorOpen(true)
+  } else {
+    setMilestoneEditorOpen(true)
+  }
 }
 
 async function refreshFromToast(): Promise<void> {
@@ -890,10 +964,25 @@ function reviewStateClass(state: string | null | undefined): string {
               @update:open="setLabelEditorOpen"
               @save="applyLabels"
             />
+            <MilestoneEditor
+              class="ms-2"
+              :milestone="detail.milestone"
+              :available-milestones="detail.available_milestones"
+              :open="milestoneEditorOpen"
+              :trigger-title="
+                milestoneEditorOpen ? 'Close milestone editor' : 'Edit milestone (M)'
+              "
+              @update:open="setMilestoneEditorOpen"
+              @save="applyMilestone"
+            />
             <SavedIndicator v-if="labelSaveSuccess" title="Labels saved" />
+            <SavedIndicator v-if="milestoneSaveSuccess" title="Milestone saved" />
           </div>
           <div v-if="labelSaveError" class="alert alert-danger small py-1 px-2 mb-2">
             {{ labelSaveError }}
+          </div>
+          <div v-if="milestoneSaveError" class="alert alert-danger small py-1 px-2 mb-2">
+            {{ milestoneSaveError }}
           </div>
           <div v-if="titleError" class="alert alert-danger small py-1 px-2 mb-2">
             {{ titleError }}
@@ -1429,8 +1518,8 @@ function reviewStateClass(state: string | null | undefined): string {
                   :disabled="reviewBusy !== '' || reviewRestrictedToComments"
                 />
                 <label class="form-check-label" for="review-modal-action-approve">
-                  <span class="fw-semibold">Approve</span>
-                  <span class="d-block small text-muted">
+                  <span class="fw-semibold text-success">Approve</span>
+                  <span class="d-block small text-success">
                     Submit feedback and approve merging these changes.
                   </span>
                 </label>
@@ -1445,8 +1534,8 @@ function reviewStateClass(state: string | null | undefined): string {
                   :disabled="reviewBusy !== '' || reviewRestrictedToComments"
                 />
                 <label class="form-check-label" for="review-modal-action-reject">
-                  <span class="fw-semibold">Reject</span>
-                  <span class="d-block small text-muted">
+                  <span class="fw-semibold text-danger">Reject</span>
+                  <span class="d-block small text-danger">
                     Submit feedback that must be addressed before merging.
                   </span>
                 </label>
@@ -1471,7 +1560,7 @@ function reviewStateClass(state: string | null | undefined): string {
               :disabled="reviewSubmitDisabled"
               @click="submitReviewAction"
             >
-              {{ reviewBusy !== '' ? 'Submitting...' : 'Submit review' }}
+              {{ reviewSubmitLabel }}
             </button>
           </div>
         </div>

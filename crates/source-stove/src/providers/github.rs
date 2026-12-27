@@ -10,12 +10,12 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, LabelItem, Person, Provider, ProviderCounts,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, LabelItem, MilestoneItem, Person, Provider, ProviderCounts,
     ProviderDescriptor, ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread,
     RemoteRepository, build_pull_request_file, format_scopes, host_from_list_id, host_from_message_id, id_string,
-    json_array, normalize_scopes, optional_id_string, optional_str, parse_labels, parse_people, parse_person,
-    parse_u64_field, render_comment_html, require_known_scopes, required_str, sort_pull_request_comments,
-    sort_pull_request_threads, string_field,
+    json_array, normalize_scopes, optional_id_string, optional_str, parse_labels, parse_milestone, parse_milestones,
+    parse_people, parse_person, parse_u64_field, render_comment_html, require_known_scopes, required_str,
+    sort_pull_request_comments, sort_pull_request_threads, string_field,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -742,6 +742,7 @@ impl Provider for GitHubProvider {
                     title: string_field(item, "title").unwrap_or_default(),
                     web_url: string_field(item, "html_url").unwrap_or_default(),
                     labels: parse_labels(item.get("labels")),
+                    milestone: parse_milestone(item.get("milestone")),
                     assignees: parse_people(item.get("assignees"), &["login"], &["name", "login"]),
                     created_at: string_field(item, "created_at"),
                 });
@@ -789,6 +790,7 @@ impl Provider for GitHubProvider {
                     title: string_field(item, "title").unwrap_or_default(),
                     web_url: string_field(item, "html_url").unwrap_or_default(),
                     labels: parse_labels(item.get("labels")),
+                    milestone: parse_milestone(item.get("milestone")),
                     assignees,
                     assignees_known,
                     approvals: Vec::new(),
@@ -854,6 +856,7 @@ impl Provider for GitHubProvider {
         Ok(parse_people(value.get("assignees"), &["login"], &["name", "login"]))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn fetch_pull_request_detail(
         &self,
         source: &Source,
@@ -957,9 +960,57 @@ impl Provider for GitHubProvider {
             threads,
             labels: parse_labels(meta.get("labels")),
             available_labels: Vec::new(),
+            milestone: parse_milestone(meta.get("milestone")),
+            available_milestones: Vec::new(),
             assignees: parse_people(meta.get("assignees"), &["login"], &["name", "login"]),
             viewer,
         })
+    }
+
+    fn fetch_repository_milestones(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<MilestoneItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let items = self.fetch_github_pages(
+            &api,
+            repository,
+            &["milestones"],
+            "GitHub repository milestones",
+            &borrowed,
+            actor,
+        )?;
+        let value = Value::Array(items);
+        Ok(parse_milestones(Some(&value)))
+    }
+
+    fn update_pull_request_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        self.set_github_issue_milestone(source, repository, number, milestone_id, actor)
+    }
+
+    fn update_issue_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        self.set_github_issue_milestone(source, repository, number, milestone_id, actor)
     }
 
     fn fetch_repository_labels(
@@ -1336,4 +1387,29 @@ pub fn parse_github_list_id(value: &str) -> Option<String> {
         return None;
     }
     Some(format!("{org}/{repo}"))
+}
+
+impl GitHubProvider {
+    fn set_github_issue_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["issues", &number_text])?;
+        let payload = serde_json::json!({"milestone": milestone_id});
+        let _ = self
+            .http
+            .patch_json_accepted(&url, &borrowed, &payload, actor, "GitHub update milestone", &[])?;
+        Ok(())
+    }
 }

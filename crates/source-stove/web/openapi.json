@@ -376,6 +376,17 @@
             },
             "type": "array"
           },
+          "milestone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MilestoneItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "number": {
             "format": "uint64",
             "minimum": 0.0,
@@ -418,6 +429,45 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "MilestoneItem": {
+        "description": "One repository milestone; `id` is the provider value used when assigning.",
+        "properties": {
+          "description": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_on": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "state": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
         ],
         "type": "object"
       },
@@ -692,6 +742,17 @@
               "$ref": "#/components/schemas/LabelItem"
             },
             "type": "array"
+          },
+          "milestone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MilestoneItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "number": {
             "format": "uint64",
@@ -3330,6 +3391,82 @@
         ]
       }
     },
+    "/api/repositories/{id}/issues/{number}/milestone": {
+      "put": {
+        "operationId": "repositories.setIssueMilestone",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Milestone id, or null to clear",
+              "schema": {
+                "properties": {
+                  "milestone_id": {
+                    "default": null,
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned after assigning or clearing a milestone.",
+                  "properties": {
+                    "milestone": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/MilestoneItem"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated milestone"
+          }
+        },
+        "summary": "Assign or clear issue milestone",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
     "/api/repositories/{id}/issues/{number}/title": {
       "put": {
         "operationId": "repositories.setIssueTitle",
@@ -3443,6 +3580,50 @@
         ]
       }
     },
+    "/api/repositories/{id}/milestones": {
+      "get": {
+        "operationId": "repositories.milestones",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned with repository milestones for single-select assignment.",
+                  "properties": {
+                    "milestones": {
+                      "items": {
+                        "$ref": "#/components/schemas/MilestoneItem"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "milestones"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Repository milestones"
+          }
+        },
+        "summary": "List repository milestone definitions",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
     "/api/repositories/{id}/pull-requests": {
       "get": {
         "operationId": "repositories.pullRequests",
@@ -3542,6 +3723,12 @@
                       },
                       "type": "array"
                     },
+                    "available_milestones": {
+                      "items": {
+                        "$ref": "#/components/schemas/MilestoneItem"
+                      },
+                      "type": "array"
+                    },
                     "base_sha": {
                       "type": "string"
                     },
@@ -3580,6 +3767,16 @@
                         "$ref": "#/components/schemas/LabelItem"
                       },
                       "type": "array"
+                    },
+                    "milestone": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/MilestoneItem"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "number": {
                       "format": "uint64",
@@ -3640,6 +3837,7 @@
                   "required": [
                     "assignees",
                     "available_labels",
+                    "available_milestones",
                     "base_sha",
                     "comments",
                     "description",
@@ -4090,6 +4288,82 @@
           }
         },
         "summary": "Replace pull request labels",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/pull-requests/{number}/milestone": {
+      "put": {
+        "operationId": "repositories.setPullRequestMilestone",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "description": "Milestone id, or null to clear",
+              "schema": {
+                "properties": {
+                  "milestone_id": {
+                    "default": null,
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Response returned after assigning or clearing a milestone.",
+                  "properties": {
+                    "milestone": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/MilestoneItem"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated milestone"
+          }
+        },
+        "summary": "Assign or clear pull request milestone",
         "tags": [
           "Repositories"
         ]

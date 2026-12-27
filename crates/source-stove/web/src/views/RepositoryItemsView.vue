@@ -6,6 +6,7 @@ import { formatDate } from '../datetime'
 import BackButton from '../components/BackButton.vue'
 import LabelEditor from '../components/LabelEditor.vue'
 import LiveUpdateToast from '../components/LiveUpdateToast.vue'
+import MilestoneEditor from '../components/MilestoneEditor.vue'
 import MdIcon from '../components/MdIcon.vue'
 import TitleEditor from '../components/TitleEditor.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
@@ -13,6 +14,7 @@ import { pullRequestPath } from '../router'
 import type {
   IssueItem,
   LabelItem,
+  MilestoneItem,
   Person,
   PullRequestItem,
   RepositoryView,
@@ -33,6 +35,9 @@ const pendingUpdate = ref<RealtimeUpdate | null>(null)
 const availableLabels = ref<LabelItem[]>([])
 const labelEditorNumber = ref<number | null>(null)
 const labelError = ref('')
+const availableMilestones = ref<MilestoneItem[]>([])
+const milestoneEditorNumber = ref<number | null>(null)
+const milestoneError = ref('')
 const titleError = ref('')
 const prListContainer = ref<HTMLElement | null>(null)
 const assigneeErrors = ref<Record<number, boolean>>({})
@@ -67,6 +72,15 @@ async function loadAvailableLabels(): Promise<void> {
   }
 }
 
+async function loadAvailableMilestones(): Promise<void> {
+  try {
+    const result = await api.repositoryMilestones(props.repositoryId)
+    availableMilestones.value = result.milestones
+  } catch {
+    availableMilestones.value = []
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
@@ -74,9 +88,13 @@ async function load(): Promise<void> {
   titleError.value = ''
   labelEditorNumber.value = null
   availableLabels.value = []
+  milestoneError.value = ''
+  milestoneEditorNumber.value = null
+  availableMilestones.value = []
   try {
     await fetchListing()
     void loadAvailableLabels()
+    void loadAvailableMilestones()
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
@@ -90,10 +108,13 @@ async function refreshAll(): Promise<void> {
   labelError.value = ''
   titleError.value = ''
   labelEditorNumber.value = null
+  milestoneError.value = ''
+  milestoneEditorNumber.value = null
   try {
     await api.refreshRepository(props.repositoryId)
     await fetchListing()
     void loadAvailableLabels()
+    void loadAvailableMilestones()
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
@@ -311,6 +332,30 @@ function setLabelEditorOpen(number: number, open: boolean): void {
   }
 }
 
+const milestoneOptions = computed(() => {
+  const map = new Map<number, MilestoneItem>()
+  for (const milestone of availableMilestones.value) {
+    if (!map.has(milestone.id)) {
+      map.set(milestone.id, milestone)
+    }
+  }
+  for (const item of [...issues.value, ...pullRequests.value]) {
+    if (item.milestone && !map.has(item.milestone.id)) {
+      map.set(item.milestone.id, item.milestone)
+    }
+  }
+  return [...map.values()]
+})
+
+function setMilestoneEditorOpen(number: number, open: boolean): void {
+  if (open) {
+    milestoneError.value = ''
+    milestoneEditorNumber.value = number
+  } else if (milestoneEditorNumber.value === number) {
+    milestoneEditorNumber.value = null
+  }
+}
+
 function labelMetadata(names: string[]): LabelItem[] {
   const map = new Map(labelOptions.value.map((label) => [label.name, label]))
   return names.map(
@@ -346,6 +391,36 @@ async function saveLabels(number: number, names: string[]): Promise<void> {
       target.labels = previous
     }
     labelError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  }
+}
+
+async function saveMilestone(number: number, milestoneId: number | null): Promise<void> {
+  milestoneError.value = ''
+  const target =
+    props.kind === 'issues'
+      ? issues.value.find((issue) => issue.number === number)
+      : pullRequests.value.find((pullRequest) => pullRequest.number === number)
+  const previous = target?.milestone ?? null
+  const optimistic =
+    milestoneId === null
+      ? null
+      : (milestoneOptions.value.find((milestone) => milestone.id === milestoneId) ?? null)
+  if (target) {
+    target.milestone = optimistic
+  }
+  try {
+    const response =
+      props.kind === 'issues'
+        ? await api.setIssueMilestone(props.repositoryId, number, milestoneId)
+        : await api.setPullRequestMilestone(props.repositoryId, number, milestoneId)
+    if (target) {
+      target.milestone = response.milestone ?? null
+    }
+  } catch (caught) {
+    if (target) {
+      target.milestone = previous
+    }
+    milestoneError.value = errorMessage(caught instanceof Error ? caught : String(caught))
   }
 }
 
@@ -439,6 +514,7 @@ function initials(person: Person): string {
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
     <div v-if="labelError" class="alert alert-danger py-2 small">{{ labelError }}</div>
+    <div v-if="milestoneError" class="alert alert-danger py-2 small">{{ milestoneError }}</div>
     <div v-if="titleError" class="alert alert-danger py-2 small">{{ titleError }}</div>
     <div v-if="loading" class="text-center py-5 text-muted">Loading...</div>
 
@@ -478,6 +554,17 @@ function initials(person: Person): string {
               title="Apply labels to this issue"
               @update:open="setLabelEditorOpen(issue.number, $event)"
               @save="saveLabels(issue.number, $event)"
+            />
+
+            <MilestoneEditor
+              class="mt-2"
+              :milestone="issue.milestone"
+              :available-milestones="milestoneOptions"
+              :open="milestoneEditorNumber === issue.number"
+              show-prefix
+              title="Set milestone for this issue"
+              @update:open="setMilestoneEditorOpen(issue.number, $event)"
+              @save="saveMilestone(issue.number, $event)"
             />
 
             <div
@@ -570,6 +657,17 @@ function initials(person: Person): string {
                   show-prefix
                   @update:open="setLabelEditorOpen(pullRequest.number, $event)"
                   @save="saveLabels(pullRequest.number, $event)"
+                />
+
+                <MilestoneEditor
+                  class="mt-2"
+                  :milestone="pullRequest.milestone"
+                  :available-milestones="milestoneOptions"
+                  :open="milestoneEditorNumber === pullRequest.number"
+                  show-prefix
+                  title="Set milestone for this pull request"
+                  @update:open="setMilestoneEditorOpen(pullRequest.number, $event)"
+                  @save="saveMilestone(pullRequest.number, $event)"
                 />
 
                 <div class="mt-2 d-flex flex-wrap align-items-center gap-3">

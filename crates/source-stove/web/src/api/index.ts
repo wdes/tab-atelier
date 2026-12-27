@@ -45,6 +45,7 @@ export const api = {
   repositoryIssues: (id: string) => generated.repositories.issues({ path: { id } }),
   repositoryPullRequests: (id: string) => generated.repositories.pullRequests({ path: { id } }),
   repositoryLabels: (id: string) => generated.repositories.labels({ path: { id } }),
+  repositoryMilestones: (id: string) => generated.repositories.milestones({ path: { id } }),
   repositoryPullRequest: (id: string, number: number) =>
     generated.repositories.pullRequest({ path: { id, number: String(number) } }),
   setPullRequestFileReview: (
@@ -80,6 +81,18 @@ export const api = {
     generated.repositories.setIssueLabels({
       path: { id, number: String(number) },
       body: { labels },
+    }),
+
+  setPullRequestMilestone: (id: string, number: number, milestoneId: number | null) =>
+    generated.repositories.setPullRequestMilestone({
+      path: { id, number: String(number) },
+      body: { milestone_id: milestoneId },
+    }),
+
+  setIssueMilestone: (id: string, number: number, milestoneId: number | null) =>
+    generated.repositories.setIssueMilestone({
+      path: { id, number: String(number) },
+      body: { milestone_id: milestoneId },
     }),
 
   setPullRequestTitle: (id: string, number: number, title: string) =>

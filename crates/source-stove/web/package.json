@@ -8,7 +8,7 @@
     "build": "node scripts/check-no-any-unknown.mjs && vue-tsc --noEmit && vite build && node scripts/format-assets.mjs",
     "typecheck": "node scripts/check-no-any-unknown.mjs && vue-tsc --noEmit",
     "bench:diff": "node scripts/bench-diff-view.mjs",
-    "openapi:generate": "cargo run -q --manifest-path ../../../Cargo.toml --bin source-stove -- openapi > openapi.json && openapi-typescript openapi.json -o src/api/types.gen.ts && node scripts/rewrite-openapi-types.mjs && node scripts/gen-api-facade.mjs",
+    "openapi:generate": "cargo run -q -p source-stove --bin source-stove -- openapi > openapi.json && openapi-typescript openapi.json -o src/api/types.gen.ts && node scripts/rewrite-openapi-types.mjs && node scripts/gen-api-facade.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

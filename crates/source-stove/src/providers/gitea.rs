@@ -10,12 +10,12 @@ use url::Url;
 
 use super::http::{self, OutboundHttp, parse_base, with_segments};
 use super::{
-    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, LabelItem, Person, Provider, ProviderCounts,
+    EmailEventKind, EmailHeaders, EmailSignal, IssueItem, LabelItem, MilestoneItem, Person, Provider, ProviderCounts,
     ProviderDescriptor, ProviderError, PullRequestComment, PullRequestDetail, PullRequestItem, PullRequestThread,
     RemoteRepository, build_pull_request_file, format_scopes, host_from_list_id, host_from_value, id_string,
-    json_array, optional_id_string, optional_str, parse_labels, parse_people, parse_person, parse_scopes_field,
-    parse_u64_field, render_comment_html, require_known_scopes, required_str, sort_pull_request_comments,
-    sort_pull_request_threads, string_field, trailing_path_number,
+    json_array, optional_id_string, optional_str, parse_labels, parse_milestone, parse_milestones, parse_people,
+    parse_person, parse_scopes_field, parse_u64_field, render_comment_html, require_known_scopes, required_str,
+    sort_pull_request_comments, sort_pull_request_threads, string_field, trailing_path_number,
 };
 use crate::audit::{AuditActor, AuditLog};
 use crate::data::{Repository, Source, TokenScopeInfo};
@@ -430,6 +430,7 @@ impl Provider for GiteaProvider {
                     title: string_field(item, "title").unwrap_or_default(),
                     web_url: string_field(item, "html_url").unwrap_or_default(),
                     labels: parse_labels(item.get("labels")),
+                    milestone: parse_milestone(item.get("milestone")),
                     assignees: parse_people(
                         item.get("assignees"),
                         &["login", "username"],
@@ -492,6 +493,7 @@ impl Provider for GiteaProvider {
                     title: string_field(item, "title").unwrap_or_default(),
                     web_url: string_field(item, "html_url").unwrap_or_default(),
                     labels: parse_labels(item.get("labels")),
+                    milestone: parse_milestone(item.get("milestone")),
                     assignees,
                     assignees_known,
                     approvals: Vec::new(),
@@ -713,9 +715,57 @@ impl Provider for GiteaProvider {
             threads,
             labels: parse_labels(meta.get("labels")),
             available_labels: Vec::new(),
+            milestone: parse_milestone(meta.get("milestone")),
+            available_milestones: Vec::new(),
             assignees: parse_people(meta.get("assignees"), &["login"], &["full_name", "login"]),
             viewer,
         })
+    }
+
+    fn fetch_repository_milestones(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Vec<MilestoneItem>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let items = self.fetch_gitea_pages(
+            &api,
+            repository,
+            &["milestones"],
+            "Gitea repository milestones",
+            &borrowed,
+            actor,
+        )?;
+        let value = Value::Array(items);
+        Ok(parse_milestones(Some(&value)))
+    }
+
+    fn update_pull_request_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        self.set_gitea_issue_milestone(source, repository, number, milestone_id, actor)
+    }
+
+    fn update_issue_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        self.set_gitea_issue_milestone(source, repository, number, milestone_id, actor)
     }
 
     fn fetch_repository_labels(
@@ -1166,4 +1216,29 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         has_issues,
         has_pull_requests,
     })
+}
+
+impl GiteaProvider {
+    fn set_gitea_issue_milestone(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        number: u64,
+        milestone_id: Option<u64>,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let number_text = number.to_string();
+        let url = Self::repo_api_url(&api, repository, &["issues", &number_text])?;
+        let payload = serde_json::json!({"milestone": milestone_id.unwrap_or(0)});
+        let _ = self
+            .http
+            .patch_json_accepted(&url, &borrowed, &payload, actor, "Gitea update milestone", &[])?;
+        Ok(())
+    }
 }

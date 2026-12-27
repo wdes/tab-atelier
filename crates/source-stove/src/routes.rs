@@ -163,6 +163,12 @@ pub struct SetLabelsRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetMilestoneRequest {
+    #[serde(default)]
+    milestone_id: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetTitleRequest {
     title: String,
 }
@@ -1320,6 +1326,85 @@ pub async fn repository_labels(id: &str, user: AuthUser, state: Held<'_>) -> Rep
     }
 }
 
+#[get("/api/repositories/<id>/milestones")]
+pub async fn repository_milestones(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    match blocking(move || {
+        service::get_repository_milestones(&task_state, &username, &repository_id, &AuditActor::user(&username))
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[put("/api/repositories/<id>/pull-requests/<number>/milestone", data = "<body>")]
+pub async fn pull_request_milestone(
+    id: &str,
+    number: u64,
+    body: Json<SetMilestoneRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let milestone_id = body.milestone_id;
+    match blocking(move || {
+        service::set_pull_request_milestone(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            milestone_id,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[put("/api/repositories/<id>/issues/<number>/milestone", data = "<body>")]
+pub async fn issue_milestone(
+    id: &str,
+    number: u64,
+    body: Json<SetMilestoneRequest>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let milestone_id = body.milestone_id;
+    match blocking(move || {
+        service::set_issue_milestone(
+            &task_state,
+            &username,
+            &repository_id,
+            number,
+            milestone_id,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[put("/api/repositories/<id>/pull-requests/<number>/labels", data = "<body>")]
 pub async fn pull_request_labels(
     id: &str,
@@ -1716,6 +1801,7 @@ pub fn all() -> Vec<rocket::Route> {
         repository_issues,
         repository_pull_requests,
         repository_labels,
+        repository_milestones,
         repository_pull_request_detail,
         pull_request_file_review,
         pull_request_review_action,
@@ -1723,6 +1809,8 @@ pub fn all() -> Vec<rocket::Route> {
         pull_request_approvals,
         pull_request_labels,
         issue_labels,
+        pull_request_milestone,
+        issue_milestone,
         pull_request_title,
         issue_title,
         review_prompts,

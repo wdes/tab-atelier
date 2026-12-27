@@ -353,6 +353,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/issues/{number}/milestone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Assign or clear issue milestone */
+        put: operations["repositories.setIssueMilestone"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/issues/{number}/title": {
         parameters: {
             query?: never;
@@ -379,6 +396,23 @@ export interface paths {
         };
         /** List repository label definitions */
         get: operations["repositories.labels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/repositories/{id}/milestones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List repository milestone definitions */
+        get: operations["repositories.milestones"];
         put?: never;
         post?: never;
         delete?: never;
@@ -500,6 +534,23 @@ export interface paths {
         get?: never;
         /** Replace pull request labels */
         put: operations["repositories.setLabels"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/repositories/{id}/pull-requests/{number}/milestone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Assign or clear pull request milestone */
+        put: operations["repositories.setPullRequestMilestone"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1031,6 +1082,8 @@ export interface components {
             created_at: string | null;
             /** @default [] */
             labels: components["schemas"]["LabelItem"][];
+            /** @default null */
+            milestone: components["schemas"]["MilestoneItem"] | null;
             /** Format: uint64 */
             number: number;
             title: string;
@@ -1043,6 +1096,18 @@ export interface components {
             /** @default null */
             description: string | null;
             name: string;
+        };
+        /** @description One repository milestone; `id` is the provider value used when assigning. */
+        MilestoneItem: {
+            /** @default null */
+            description: string | null;
+            /** @default null */
+            due_on: string | null;
+            /** Format: uint64 */
+            id: number;
+            /** @default null */
+            state: string | null;
+            title: string;
         };
         /** @description A user shown as an avatar bubble (assignee or approver). */
         Person: {
@@ -1140,6 +1205,8 @@ export interface components {
             is_draft: boolean;
             /** @default [] */
             labels: components["schemas"]["LabelItem"][];
+            /** @default null */
+            milestone: components["schemas"]["MilestoneItem"] | null;
             /** Format: uint64 */
             number: number;
             /** @default  */
@@ -2299,6 +2366,43 @@ export interface operations {
             };
         };
     };
+    "repositories.setIssueMilestone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Milestone id, or null to clear */
+                "application/json": {
+                    /**
+                     * Format: uint64
+                     * @default null
+                     */
+                    milestone_id?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated milestone */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        milestone?: components["schemas"]["MilestoneItem"] | null;
+                    };
+                };
+            };
+        };
+    };
     "repositories.setIssueTitle": {
         parameters: {
             query?: never;
@@ -2357,6 +2461,31 @@ export interface operations {
             };
         };
     };
+    "repositories.milestones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Repository milestones */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        milestones: components["schemas"]["MilestoneItem"][];
+                    };
+                };
+            };
+        };
+    };
     "repositories.pullRequests": {
         parameters: {
             query?: never;
@@ -2406,6 +2535,7 @@ export interface operations {
                         assignees: components["schemas"]["Person"][];
                         author?: components["schemas"]["Person"] | null;
                         available_labels: components["schemas"]["LabelItem"][];
+                        available_milestones: components["schemas"]["MilestoneItem"][];
                         base_sha: string;
                         comments: components["schemas"]["PullRequestComment"][];
                         created_at?: string | null;
@@ -2415,6 +2545,7 @@ export interface operations {
                         files: components["schemas"]["PullRequestFileView"][];
                         head_sha: string;
                         labels: components["schemas"]["LabelItem"][];
+                        milestone?: components["schemas"]["MilestoneItem"] | null;
                         /** Format: uint64 */
                         number: number;
                         repository: components["schemas"]["RepositoryView"];
@@ -2635,6 +2766,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         labels: components["schemas"]["LabelItem"][];
+                    };
+                };
+            };
+        };
+    };
+    "repositories.setPullRequestMilestone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /** @description Milestone id, or null to clear */
+                "application/json": {
+                    /**
+                     * Format: uint64
+                     * @default null
+                     */
+                    milestone_id?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated milestone */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        milestone?: components["schemas"]["MilestoneItem"] | null;
                     };
                 };
             };

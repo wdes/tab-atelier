@@ -6131,12 +6131,210 @@ fn providers_list_and_update_repository_labels() {
 }
 
 #[test]
+fn providers_list_and_update_repository_milestones() {
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let actor = AuditActor::user("alice");
+
+    let github_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path.starts_with("/api/v3/repos/acme/widget/milestones?") {
+            MockResponse::json(json!([{
+                "number": 4,
+                "title": "v1.0",
+                "description": "First release",
+                "due_on": "2026-12-31T00:00:00Z",
+                "state": "open"
+            }]))
+        } else if request.method == "PATCH" && request.path == "/api/v3/repos/acme/widget/issues/20" {
+            MockResponse::json(json!({"number": 20}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let github_source = source_for("github", &github_mock.base_url);
+    let repository = Repository {
+        id: "repo-milestones".to_owned(),
+        source_id: github_source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "42".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+    };
+    let milestones = registry
+        .get("github")
+        .unwrap()
+        .fetch_repository_milestones(&github_source, &repository, &actor)
+        .unwrap();
+    assert_eq!(milestones.len(), 1);
+    assert_eq!(milestones[0].id, 4);
+    assert_eq!(milestones[0].title, "v1.0");
+    assert_eq!(milestones[0].description.as_deref(), Some("First release"));
+    assert_eq!(milestones[0].due_on.as_deref(), Some("2026-12-31T00:00:00Z"));
+    registry
+        .get("github")
+        .unwrap()
+        .update_pull_request_milestone(&github_source, &repository, 20, Some(4), &actor)
+        .unwrap();
+    let request = github_mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PATCH")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["milestone"], json!(4));
+    registry
+        .get("github")
+        .unwrap()
+        .update_issue_milestone(&github_source, &repository, 20, None, &actor)
+        .unwrap();
+    let clear_request = github_mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PATCH")
+        .unwrap();
+    let clear_payload: Value = serde_json::from_str(&clear_request.body).unwrap();
+    assert!(clear_payload["milestone"].is_null());
+
+    let gitea_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path.starts_with("/api/v1/repos/acme/widget/milestones?") {
+            MockResponse::json(json!([{
+                "id": 7,
+                "title": "v2",
+                "description": "Gitea milestone",
+                "due_on": "2026-11-30T00:00:00Z",
+                "state": "open"
+            }]))
+        } else if request.method == "PATCH" && request.path == "/api/v1/repos/acme/widget/issues/20" {
+            MockResponse::json(json!({"number": 20}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitea_source = source_for("gitea", &gitea_mock.base_url);
+    let gitea_milestones = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_repository_milestones(&gitea_source, &repository, &actor)
+        .unwrap();
+    assert_eq!(gitea_milestones[0].id, 7);
+    assert_eq!(gitea_milestones[0].title, "v2");
+    registry
+        .get("gitea")
+        .unwrap()
+        .update_pull_request_milestone(&gitea_source, &repository, 20, Some(7), &actor)
+        .unwrap();
+    let request = gitea_mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PATCH")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["milestone"], json!(7));
+    registry
+        .get("gitea")
+        .unwrap()
+        .update_issue_milestone(&gitea_source, &repository, 20, None, &actor)
+        .unwrap();
+    let clear_request = gitea_mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PATCH")
+        .unwrap();
+    let clear_payload: Value = serde_json::from_str(&clear_request.body).unwrap();
+    assert_eq!(clear_payload["milestone"], json!(0));
+
+    let gitlab_mock = MockServer::start(|request| {
+        if request.method == "GET" && request.path.starts_with("/api/v4/projects/42/milestones?") {
+            MockResponse::json(json!([{
+                "id": 9,
+                "title": "v3",
+                "description": "GitLab milestone",
+                "due_date": "2026-10-15",
+                "state": "active"
+            }]))
+        } else if request.method == "PUT"
+            && (request.path == "/api/v4/projects/42/merge_requests/20"
+                || request.path == "/api/v4/projects/42/issues/20")
+        {
+            MockResponse::json(json!({"milestone": {"id": 9, "title": "v3"}}))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: "{}".to_owned(),
+            }
+        }
+    });
+    let gitlab_source = source_for("gitlab", &gitlab_mock.base_url);
+    let gitlab_milestones = registry
+        .get("gitlab")
+        .unwrap()
+        .fetch_repository_milestones(&gitlab_source, &repository, &actor)
+        .unwrap();
+    assert_eq!(gitlab_milestones[0].id, 9);
+    assert_eq!(gitlab_milestones[0].due_on.as_deref(), Some("2026-10-15"));
+    registry
+        .get("gitlab")
+        .unwrap()
+        .update_pull_request_milestone(&gitlab_source, &repository, 20, Some(9), &actor)
+        .unwrap();
+    let request = gitlab_mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PUT")
+        .unwrap();
+    let payload: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(payload["milestone_id"], json!(9));
+    registry
+        .get("gitlab")
+        .unwrap()
+        .update_issue_milestone(&gitlab_source, &repository, 20, None, &actor)
+        .unwrap();
+    let clear_request = gitlab_mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PUT")
+        .unwrap();
+    let clear_payload: Value = serde_json::from_str(&clear_request.body).unwrap();
+    assert_eq!(clear_payload["milestone_id"], json!(0));
+}
+
+#[test]
 fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
     use std::sync::atomic::AtomicUsize;
 
     let label_fetches = Arc::new(AtomicUsize::new(0));
+    let milestone_fetches = Arc::new(AtomicUsize::new(0));
     let current_label = Arc::new(Mutex::new("bug".to_owned()));
     let fetches = Arc::clone(&label_fetches);
+    let milestone_fetches_for_mock = Arc::clone(&milestone_fetches);
     let label = Arc::clone(&current_label);
     let mock = MockServer::start(move |request| {
         let path = request.path.as_str();
@@ -6161,6 +6359,17 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
                 "patch": "@@ -1 +1,2 @@\n <?php\n+echo 1;",
                 "sha": "blob-text"
             }]))
+        } else if path.starts_with("/api/v3/repos/acme/widget/milestones?") {
+            milestone_fetches_for_mock.fetch_add(1, Ordering::Relaxed);
+            MockResponse::json(json!([
+                {
+                    "number": 4,
+                    "title": "v1.0",
+                    "description": "First release",
+                    "due_on": "2026-12-31T00:00:00Z",
+                    "state": "open"
+                }
+            ]))
         } else if path.starts_with("/api/v3/repos/acme/widget/labels?") {
             fetches.fetch_add(1, Ordering::Relaxed);
             MockResponse::json(json!([
@@ -6183,6 +6392,8 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             MockResponse::json(json!({"title": "Renamed issue"}))
         } else if request.method == "PATCH" && path == "/api/v3/repos/acme/widget/pulls/20" {
             MockResponse::json(json!({"title": "Renamed pull request"}))
+        } else if request.method == "PATCH" && path == "/api/v3/repos/acme/widget/issues/20" {
+            MockResponse::json(json!({"milestone": {"number": 4, "title": "v1.0"}}))
         } else if request.method == "PUT" && path == "/api/v3/repos/acme/widget/issues/20/labels" {
             MockResponse::json(json!([
                 {"name": "bug", "color": "d73a4a", "description": "Broken thing"},
@@ -6244,8 +6455,16 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             .unwrap();
         assert_eq!(cached.labels.len(), 2);
     }
+    assert_eq!(milestone_fetches.load(Ordering::Relaxed), 1);
+    assert_eq!(detail.available_milestones.len(), 1);
+    assert_eq!(detail.available_milestones[0].title, "v1.0");
+    assert_eq!(
+        detail.available_milestones[0].due_on.as_deref(),
+        Some("2026-12-31T00:00:00Z")
+    );
     let _second = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert_eq!(label_fetches.load(Ordering::Relaxed), 1);
+    assert_eq!(milestone_fetches.load(Ordering::Relaxed), 1);
     *current_label.lock().unwrap() = "unknown-label".to_owned();
     let refreshed = service::get_pull_request_detail(&state, "alice", "repo-widget", 20, &actor).unwrap();
     assert_eq!(label_fetches.load(Ordering::Relaxed), 2);
@@ -6309,6 +6528,41 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
     assert_eq!(pr_titled.title, "Renamed pull request");
     let invalid_title = service::set_issue_title(&state, "alice", "repo-widget", 7, "   ", &actor).unwrap_err();
     assert_eq!(invalid_title.0, 400);
+    let milestones = service::get_repository_milestones(&state, "alice", "repo-widget", &actor).unwrap();
+    assert_eq!(milestones.milestones.len(), 1);
+    assert_eq!(milestones.milestones[0].id, 4);
+    assert_eq!(milestone_fetches.load(Ordering::Relaxed), 1);
+    let pr_milestone =
+        service::set_pull_request_milestone(&state, "alice", "repo-widget", 20, Some(4), &actor).unwrap();
+    assert_eq!(pr_milestone.milestone.unwrap().title, "v1.0");
+    let pr_milestone_request = mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PATCH" && request.path == "/api/v3/repos/acme/widget/issues/20")
+        .unwrap();
+    let pr_milestone_payload: Value = serde_json::from_str(&pr_milestone_request.body).unwrap();
+    assert_eq!(pr_milestone_payload["milestone"], json!(4));
+    let cleared = service::set_pull_request_milestone(&state, "alice", "repo-widget", 20, None, &actor).unwrap();
+    assert!(cleared.milestone.is_none());
+    let clear_request = mock
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.method == "PATCH" && request.path == "/api/v3/repos/acme/widget/issues/20")
+        .unwrap();
+    let clear_payload: Value = serde_json::from_str(&clear_request.body).unwrap();
+    assert!(clear_payload["milestone"].is_null());
+    let issue_milestone = service::set_issue_milestone(&state, "alice", "repo-widget", 7, Some(4), &actor).unwrap();
+    assert_eq!(issue_milestone.milestone.unwrap().title, "v1.0");
+    let (_, issues_after_milestone) = service::list_repository_issues(&state, "alice", "repo-widget", &actor).unwrap();
+    assert_eq!(issues_after_milestone[0].milestone.as_ref().unwrap().id, 4);
+    let missing_milestone =
+        service::set_pull_request_milestone(&state, "alice", "repo-widget", 20, Some(99), &actor).unwrap_err();
+    assert_eq!(missing_milestone.0, 400);
+    let invalid_milestone =
+        service::set_pull_request_milestone(&state, "alice", "repo-widget", 20, Some(0), &actor).unwrap_err();
+    assert_eq!(invalid_milestone.0, 400);
     let saved_prompts = service::save_review_prompts(
         &state,
         "alice",
@@ -6362,6 +6616,7 @@ fn pull_request_limit_keeps_newest_across_target_branches() {
         title: format!("PR {number}"),
         web_url: String::new(),
         labels: Vec::new(),
+        milestone: None,
         assignees: Vec::new(),
         assignees_known: true,
         approvals: Vec::new(),
