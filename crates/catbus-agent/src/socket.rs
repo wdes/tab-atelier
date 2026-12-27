@@ -457,6 +457,7 @@ pub async fn answer_once(
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         if tokio::time::Instant::now() >= deadline {
+            agent.emit_interrupted_usage();
             crate::events::emit(&crate::events::AgentEvent::Error {
                 message: format!("prompt did not finish within {limit:?}"),
             });

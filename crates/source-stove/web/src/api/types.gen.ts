@@ -1068,8 +1068,18 @@ export interface components {
             security: string;
             username: string;
         };
+        /** @description Spent and maximum budget for one currency on an internal review. */
+        InternalReviewBudgetUsage: {
+            currency: string;
+            /** Format: uint64 */
+            max_micros: number;
+            /** Format: uint64 */
+            spent_micros: number;
+        };
         /** @description Internal AI review result attached to one pull request. */
         InternalReviewView: {
+            /** @default [] */
+            budget_usage: components["schemas"]["InternalReviewBudgetUsage"][];
             /**
              * Format: uint64
              * @default 0

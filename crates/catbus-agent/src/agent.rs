@@ -84,6 +84,11 @@ from exactly where it stopped, mid-sentence if that is where the cut fell — re
 already wrote, do not restate the question, do not start over, and do not apologise. \
 If a tool call was cut in half, make that call again from the start with the full arguments.";
 
+/// What the model is told when only the final 10% of its time budget remains.
+const TIME_WRAP_UP_CUE: &str = "\
+The time budget is at 90% and tools are now disabled for the remaining time. Do not call any \
+tools. Stop using tools and send your final answer now, based on the information you already have.";
+
 /// What the model is asked to write, and why it changed.
 ///
 /// Nothing session-specific may be added to this text: the working directory and
@@ -263,6 +268,8 @@ pub struct Agent {
     costs: std::sync::Arc<std::sync::Mutex<crate::cost::Costs>>,
     /// Maximum spend per currency for this process, from `CATBUS_MAX_BUDGETS`.
     budgets: BTreeMap<String, f64>,
+    /// Wall-clock budget for one prompt, when the launcher passed `--timeout`.
+    time_limit: Option<std::time::Duration>,
     /// The model this session runs as.
     ///
     /// Session state, not a launch flag: `/model` sets it, the sidecar remembers
@@ -630,6 +637,7 @@ impl Agent {
             // rather than from zero. See `Session::load_tokens`.
             costs: std::sync::Arc::new(std::sync::Mutex::new(costs)),
             budgets: budget_from_env(),
+            time_limit: None,
             // Built-in behaviour until an operator says otherwise. See
             // `crate::identity`.
             identity: crate::identity::Identity::Auto,
@@ -1023,6 +1031,13 @@ impl Agent {
         self
     }
 
+    /// Give one prompt a wall-clock budget, surfaced in the runtime hint before every request.
+    #[must_use]
+    pub const fn with_time_limit(mut self, limit: Option<std::time::Duration>) -> Self {
+        self.time_limit = limit;
+        self
+    }
+
     /// Tell the agent whether its answers are read in a terminal.
     ///
     /// A builder rather than a `new` parameter because it describes the sink,
@@ -1229,6 +1244,8 @@ impl Agent {
         // The live view starts each turn empty, so what is on screen is only
         // ever about the turn actually running.
         self.clear_live();
+        let turn_started = std::time::Instant::now();
+        let turn_deadline = self.time_limit.map(|limit| turn_started + limit);
         // Cap on tool rounds. 200 is intentionally high — the model
         // self-terminates via end_turn long before this in normal use.
         // The env-var escape hatch exists for unusually long tasks.
@@ -1254,6 +1271,7 @@ impl Agent {
             .and_then(|s| s.parse().ok())
             .unwrap_or(8);
         let mut continuations: u32 = 0;
+        let mut finalizing = false;
         for round in 0..max_rounds {
             if cancel.is_cancelled() {
                 return Err(AgentError::Cancelled);
@@ -1267,10 +1285,13 @@ impl Agent {
                 return Err(AgentError::Api(reason));
             }
             *self.status.lock().expect("status mutex") = Some(crate::statusline::THINKING_MARKER.to_owned());
+            if self.time_wrap_up_reached(turn_started, turn_deadline) {
+                finalizing = true;
+            }
             let turns_left = max_rounds.saturating_sub(round);
-            let limits = self.limits_hint(turns_left, max_rounds);
+            let limits = self.limits_hint(turns_left, max_rounds, turn_started, turn_deadline, finalizing);
             let resp = tokio::select! {
-                res = self.call_relay(&self.relay, Some(&limits)) => res?,
+                res = self.call_relay(&self.relay, Some(&limits), !finalizing) => res?,
                 () = cancel.cancelled() => return Err(AgentError::Cancelled),
             };
             crate::events::emit(&crate::events::AgentEvent::Usage {
@@ -1468,6 +1489,11 @@ impl Agent {
             // blocks (Messages API wants them all in one message,
             // in the same order the model produced the tool_use
             // blocks).
+            let wrap_up_now = finalizing || self.time_wrap_up_reached(turn_started, turn_deadline);
+            if wrap_up_now && !finalizing {
+                finalizing = true;
+                log::info!("time budget reached 90%; disabling tools and requesting the final answer");
+            }
             let gate = self.gate();
             // Asked before anything is dispatched, because that is the whole
             // point of catching this shape: the call has nothing new to tell the
@@ -1475,95 +1501,115 @@ impl Agent {
             // refused — never dispatched — and answered with a `tool_result` that
             // says so; see `progress` for why the previous rounds' output has to
             // have stalled too before a repeat counts as a loop.
-            let stop = loop_guard.before(tool_uses.iter().map(|(_, name, input)| (*name, *input)));
+            let stop = if wrap_up_now {
+                None
+            } else {
+                loop_guard.before(tool_uses.iter().map(|(_, name, input)| (*name, *input)))
+            };
             let mut results: Vec<Block> = Vec::with_capacity(tool_uses.len());
-            for (id, name, input) in &tool_uses {
-                if cancel.is_cancelled() {
-                    return Err(AgentError::Cancelled);
-                }
-                // A refused call still gets a `tool_result`: the API requires one
-                // for every `tool_use`, and the model reads the refusal as the
-                // outcome of the call it made.
-                if let Some(stop) = &stop {
+            if wrap_up_now {
+                for (id, name, _input) in &tool_uses {
+                    let content = TIME_WRAP_UP_CUE.to_owned();
+                    crate::events::emit(&crate::events::AgentEvent::ToolResult {
+                        label: (*name).to_owned(),
+                        ok: false,
+                        bytes: content.len(),
+                    });
                     results.push(Block::ToolResult {
                         tool_use_id: (*id).to_string(),
-                        content: stop.refusal(),
+                        content,
                         is_error: true,
                     });
-                    continue;
                 }
-                // Show the tool name (and a short input summary for Bash)
-                // in the status so the spinner reflects what's running.
-                let label = tool_status_label(name, input);
-                *self.status.lock().expect("status mutex") = Some(label.clone());
-                crate::events::emit(&crate::events::AgentEvent::Tool { label: label.clone() });
-
-                // Auto mode grades a write-capable action before running it.
-                //
-                // Only write-capable ones: reading is never blocked, on the
-                // monitor prompt's own exception, and judging a read would make
-                // auto mode slower than plan-mode while guarding nothing.
-                // `Delegate` is not judged here either — the child runs under
-                // this same gate and judges its own actions, so grading the
-                // spawn would charge twice for one decision.
-                //
-                // The verdict is turned into a `tool_result` rather than ending
-                // the turn: the model needs to see the refusal and propose
-                // something else, which is exactly the behaviour plan-mode
-                // produces and the reason it is useful.
-                // Every verdict is recorded, allowed or refused. A judge that
-                // allows and says nothing is indistinguishable from one that
-                // never ran, so a working gate can be reported as doing nothing —
-                // and there is no way to tell a permissive judge from an absent
-                // one. The record goes to the log and, when allowed, into the
-                // tool result, which is where the operator or a later session
-                // will actually look.
-                let vetted: Option<String> = if gate.judges() && self.tools.call_changes_the_world(name, input) {
-                    *self.status.lock().expect("status mutex") = Some(format!("checking {name}"));
-                    let history = { self.active.read().await.history.clone() };
-                    let verdict = self.judge_action(name, input, &history).await;
-                    let record = format!("auto checked {name}: {}", verdict.summary());
-                    log::info!("gate: {record}");
-                    if verdict.blocks() {
+            } else {
+                for (id, name, input) in &tool_uses {
+                    if cancel.is_cancelled() {
+                        return Err(AgentError::Cancelled);
+                    }
+                    // A refused call still gets a `tool_result`: the API requires one
+                    // for every `tool_use`, and the model reads the refusal as the
+                    // outcome of the call it made.
+                    if let Some(stop) = &stop {
                         results.push(Block::ToolResult {
                             tool_use_id: (*id).to_string(),
-                            content: verdict.describe(),
+                            content: stop.refusal(),
                             is_error: true,
                         });
                         continue;
                     }
-                    Some(record)
-                } else {
-                    None
-                };
+                    // Show the tool name (and a short input summary for Bash)
+                    // in the status so the spinner reflects what's running.
+                    let label = tool_status_label(name, input);
+                    *self.status.lock().expect("status mutex") = Some(label.clone());
+                    crate::events::emit(&crate::events::AgentEvent::Tool { label: label.clone() });
 
-                // Reported for **every** tool call, not only the judged ones. It was inside the branch
-                // above, so a session running in `open` mode — the default — never sent a label and the
-                // tab's indicator stayed on `thinking` with nothing naming the tool. The label is the
-                // same name the status row shows, so the tab and the agent cannot disagree about what
-                // is running.
-                self.report_status(crate::applink::State::Thinking, Some((*name).to_owned()));
+                    // Auto mode grades a write-capable action before running it.
+                    //
+                    // Only write-capable ones: reading is never blocked, on the
+                    // monitor prompt's own exception, and judging a read would make
+                    // auto mode slower than plan-mode while guarding nothing.
+                    // `Delegate` is not judged here either — the child runs under
+                    // this same gate and judges its own actions, so grading the
+                    // spawn would charge twice for one decision.
+                    //
+                    // The verdict is turned into a `tool_result` rather than ending
+                    // the turn: the model needs to see the refusal and propose
+                    // something else, which is exactly the behaviour plan-mode
+                    // produces and the reason it is useful.
+                    // Every verdict is recorded, allowed or refused. A judge that
+                    // allows and says nothing is indistinguishable from one that
+                    // never ran, so a working gate can be reported as doing nothing —
+                    // and there is no way to tell a permissive judge from an absent
+                    // one. The record goes to the log and, when allowed, into the
+                    // tool result, which is where the operator or a later session
+                    // will actually look.
+                    let vetted: Option<String> = if gate.judges() && self.tools.call_changes_the_world(name, input) {
+                        *self.status.lock().expect("status mutex") = Some(format!("checking {name}"));
+                        let history = { self.active.read().await.history.clone() };
+                        let verdict = self.judge_action(name, input, &history).await;
+                        let record = format!("auto checked {name}: {}", verdict.summary());
+                        log::info!("gate: {record}");
+                        if verdict.blocks() {
+                            results.push(Block::ToolResult {
+                                tool_use_id: (*id).to_string(),
+                                content: verdict.describe(),
+                                is_error: true,
+                            });
+                            continue;
+                        }
+                        Some(record)
+                    } else {
+                        None
+                    };
 
-                let (mut content, is_error) = tokio::select! {
-                    out = self.tools.dispatch(name, input, &session.cwd, gate, &self.asker) => {
-                        out.map_or_else(|e| (format!("Error: {e}"), true), |out| (out, false))
+                    // Reported for **every** tool call, not only the judged ones. It was inside the branch
+                    // above, so a session running in `open` mode — the default — never sent a label and the
+                    // tab's indicator stayed on `thinking` with nothing naming the tool. The label is the
+                    // same name the status row shows, so the tab and the agent cannot disagree about what
+                    // is running.
+                    self.report_status(crate::applink::State::Thinking, Some((*name).to_owned()));
+
+                    let (mut content, is_error) = tokio::select! {
+                        out = self.tools.dispatch(name, input, &session.cwd, gate, &self.asker) => {
+                            out.map_or_else(|e| (format!("Error: {e}"), true), |out| (out, false))
+                        }
+                        () = cancel.cancelled() => return Err(AgentError::Cancelled),
+                    };
+                    if let Some(record) = vetted {
+                        content = format!("{content}\n\n[{record}]");
                     }
-                    () = cancel.cancelled() => return Err(AgentError::Cancelled),
-                };
-                if let Some(record) = vetted {
-                    content = format!("{content}\n\n[{record}]");
+                    let bytes = content.len();
+                    crate::events::emit(&crate::events::AgentEvent::ToolResult {
+                        label: label.clone(),
+                        ok: !is_error,
+                        bytes,
+                    });
+                    results.push(Block::ToolResult {
+                        tool_use_id: (*id).to_string(),
+                        content,
+                        is_error,
+                    });
                 }
-                let bytes = content.len();
-                crate::events::emit(&crate::events::AgentEvent::ToolResult {
-                    label: label.clone(),
-                    ok: !is_error,
-                    bytes,
-                });
-                results.push(Block::ToolResult {
-                    tool_use_id: (*id).to_string(),
-                    content,
-                    is_error,
-                });
             }
             // The other half of the guard, on the signal this side can actually
             // see: if this round's results matched the round before, the model
@@ -1572,12 +1618,16 @@ impl Agent {
             // the shape the 2026-09-25 loop took. Skipped when the calls were
             // already refused above: those results are the refusal text, and
             // feeding it to the result check would count a refusal as staleness.
-            let stop = stop.or_else(|| {
-                loop_guard.after(results.iter().filter_map(|block| match block {
-                    Block::ToolResult { content, .. } => Some(content.as_str()),
-                    _ => None,
-                }))
-            });
+            let stop = if wrap_up_now {
+                None
+            } else {
+                stop.or_else(|| {
+                    loop_guard.after(results.iter().filter_map(|block| match block {
+                        Block::ToolResult { content, .. } => Some(content.as_str()),
+                        _ => None,
+                    }))
+                })
+            };
             // Done with the borrows — move resp.content into history now.
             let _ = tool_uses;
             // Whatever the next round says follows tool results, so it is a new statement rather
@@ -1638,9 +1688,43 @@ impl Agent {
     }
 
     /// Text appended to the synthetic env turn for the next model request.
-    fn limits_hint(&self, turns_left: u32, max_rounds: u32) -> String {
+    fn time_wrap_up_reached(
+        &self,
+        turn_started: std::time::Instant,
+        turn_deadline: Option<std::time::Instant>,
+    ) -> bool {
+        let (Some(total), Some(_deadline)) = (self.time_limit, turn_deadline) else {
+            return false;
+        };
+        let total_secs = total.as_secs_f64().max(1.0);
+        turn_started.elapsed().as_secs_f64() >= total_secs * 0.9
+    }
+
+    fn limits_hint(
+        &self,
+        turns_left: u32,
+        max_rounds: u32,
+        turn_started: std::time::Instant,
+        turn_deadline: Option<std::time::Instant>,
+        finalizing: bool,
+    ) -> String {
         let mut parts = Vec::new();
         let mut near_budget = false;
+        let mut near_time = false;
+        if let (Some(total), Some(deadline)) = (self.time_limit, turn_deadline) {
+            let total_secs = total.as_secs_f64().max(1.0);
+            let elapsed = turn_started.elapsed().as_secs_f64();
+            let remaining = deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs_f64();
+            let tenths = (elapsed / total_secs * 10.0).floor().clamp(0.0, 10.0) as u32;
+            if tenths >= 8 {
+                near_time = true;
+            }
+            parts.push(format!(
+                "Time budget: {tenths}/10 used ({elapsed:.0}s elapsed of {total_secs:.0}s, {remaining:.0}s left)"
+            ));
+        }
         if !self.budgets.is_empty()
             && let Ok(costs) = self.costs.lock()
         {
@@ -1660,8 +1744,10 @@ impl Agent {
             }
         }
         parts.push(format!("Turns left: {turns_left} of {max_rounds}"));
-        let warning = if near_budget || turns_left <= 5 {
-            " WARNING: nearly out of budget or turns; finish the review and return the final answer now."
+        let warning = if finalizing {
+            " FINAL ANSWER ONLY: tools are disabled because the time budget is nearly exhausted; do not call tools, send your final answer now."
+        } else if near_budget || near_time || turns_left <= 5 {
+            " WARNING: nearly out of time, budget or turns; wrap up and return your final answer now."
         } else {
             ""
         };
@@ -1671,13 +1757,57 @@ impl Agent {
         )
     }
 
+    /// Emit the partial usage and cost of an in-flight response before a timeout kills it.
+    pub fn emit_interrupted_usage(&self) {
+        let Ok(report) = self.live.lock() else {
+            return;
+        };
+        let inflight_bytes = self.inflight_input_bytes.load(std::sync::atomic::Ordering::Relaxed);
+        let estimate = crate::statusline::estimate_input_tokens(usize::try_from(inflight_bytes).unwrap_or(usize::MAX));
+        let output = if report.usage.output_tokens > 0 {
+            report.usage.output_tokens
+        } else {
+            crate::statusline::estimate_input_tokens(usize::try_from(report.output_bytes).unwrap_or(usize::MAX))
+        };
+        let mut usage = if report.started {
+            report.usage
+        } else {
+            Usage {
+                input_tokens: estimate,
+                ..Usage::default()
+            }
+        };
+        usage.output_tokens = output;
+        let model = report.model.clone();
+        drop(report);
+        if usage.is_empty() {
+            return;
+        }
+        crate::events::emit(&crate::events::AgentEvent::Usage {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_input_tokens,
+            cache_write_tokens: usage.cache_creation_input_tokens,
+        });
+        if let Some(model) = model
+            && let Ok(mut costs) = self.costs.lock()
+        {
+            costs.record(&model, usage.tokens());
+            Self::emit_cost_event(&costs);
+        }
+    }
+
     /// Build the Anthropic Messages request body for the current history.
     ///
     /// Shared by [`Self::call_relay`] and [`Self::dry_run_request`], so every
     /// byte a dry run measures is a byte the real call posts.
-    async fn build_relay_request(&self, limits: Option<&str>) -> Result<BuiltRequest, AgentError> {
+    async fn build_relay_request(&self, limits: Option<&str>, include_tools: bool) -> Result<BuiltRequest, AgentError> {
         let active = self.active.read().await;
-        let tool_specs = self.tools.specs().to_vec();
+        let tool_specs = if include_tools {
+            self.tools.specs().to_vec()
+        } else {
+            Vec::new()
+        };
         // Both system blocks are static text, and the live state is the last
         // entry in `history` rather than a block here. It used to be the
         // *middle* block — before the static instructions — which meant a cwd
@@ -1799,8 +1929,13 @@ impl Agent {
     /// no `anthropic-beta` and no `x-app`: the relay owns those, resolving
     /// the credential and the beta flags for the upstream it picks. Sending
     /// ours as well would either be dropped or fight the relay's choice.
-    async fn call_relay(&self, relay: &Relay, limits: Option<&str>) -> Result<MessagesResp, AgentError> {
-        let built = self.build_relay_request(limits).await?;
+    async fn call_relay(
+        &self,
+        relay: &Relay,
+        limits: Option<&str>,
+        include_tools: bool,
+    ) -> Result<MessagesResp, AgentError> {
+        let built = self.build_relay_request(limits, include_tools).await?;
         let payload = built.payload;
         let request_label = built.request_label;
         let payload_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
@@ -1867,7 +2002,7 @@ impl Agent {
                 content: ApiContent::Plain(text.to_owned()),
             });
         }
-        let built = self.build_relay_request(None).await?;
+        let built = self.build_relay_request(None, true).await?;
         Ok(built.summary)
     }
 }
@@ -2414,6 +2549,7 @@ struct MessagesReq<'a> {
     model: &'a str,
     max_tokens: u32,
     system: Vec<SystemBlock<'a>>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
     tools: &'a [serde_json::Value],
     messages: &'a [ApiMessage],
     /// Ask for the reply as server-sent events.
@@ -2424,6 +2560,10 @@ struct MessagesReq<'a> {
     /// difference is that this way the reasoning can be watched as it arrives
     /// instead of all at once at the end.
     stream: bool,
+}
+
+const fn slice_is_empty<T>(slice: &[T]) -> bool {
+    slice.is_empty()
 }
 
 #[derive(Serialize)]
@@ -3118,7 +3258,7 @@ mod tests {
         assert_eq!(lines[5], "dry run: nothing sent");
 
         // The very builder the live call uses, on the same history.
-        let built = agent.build_relay_request(None).await.expect("real builder");
+        let built = agent.build_relay_request(None, true).await.expect("real builder");
         assert_eq!(
             summary.body_bytes,
             built.payload.len(),
@@ -3144,6 +3284,31 @@ mod tests {
             !session.project_dir.join(format!("{}.jsonl", session.id)).exists(),
             "a dry run must not create a transcript"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[tokio::test]
+    async fn runtime_limits_include_time_tenths_and_near_time_warning() {
+        let dir = std::env::temp_dir().join(format!("catbus-time-hint-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let session = crate::session::open_read_only(&dir, None, true).expect("read-only session");
+        let agent = Agent::new(Relay::new("http://127.0.0.1:9", "test-token"), session)
+            .with_time_limit(Some(std::time::Duration::from_mins(20)));
+        let now = std::time::Instant::now();
+        let started = now
+            .checked_sub(std::time::Duration::from_mins(4))
+            .expect("past instant");
+        let deadline = now + std::time::Duration::from_mins(16);
+        let hint = agent.limits_hint(10, 20, started, Some(deadline), false);
+        assert!(hint.contains("Time budget: 2/10 used"), "{hint}");
+        assert!(hint.contains("Turns left: 10 of 20"), "{hint}");
+        assert!(!hint.contains("WARNING"), "{hint}");
+        let late_start = now
+            .checked_sub(std::time::Duration::from_mins(18))
+            .expect("past instant");
+        let late_deadline = now + std::time::Duration::from_mins(2);
+        let late_hint = agent.limits_hint(10, 20, late_start, Some(late_deadline), false);
+        assert!(late_hint.contains("Time budget: 9/10 used"), "{late_hint}");
+        assert!(late_hint.contains("nearly out of time"), "{late_hint}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

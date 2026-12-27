@@ -59,6 +59,7 @@ export type WorkerSettingsResponse = {
   clone_root: string
 }
 export type InternalReviewView = Schemas['InternalReviewView']
+export type InternalReviewBudgetUsage = Schemas['InternalReviewBudgetUsage']
 export type InternalReviewsResponse = { reviews: InternalReviewView[] }
 
 type JsonResponse<Op extends { responses: object }, Status extends number> = Op['responses'] extends {

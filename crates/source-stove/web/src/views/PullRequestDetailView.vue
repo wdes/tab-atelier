@@ -18,6 +18,7 @@ import TitleEditor from '../components/TitleEditor.vue'
 import { onRealtimeUpdate, type RealtimeUpdate } from '../realtime'
 import { navigate, repositoryItemsPath } from '../router'
 import type {
+  InternalReviewBudgetUsage,
   InternalReviewView,
   LabelItem,
   PromptBudget,
@@ -705,6 +706,14 @@ function formatTokenCount(value: number | undefined): string {
   return (value ?? 0).toLocaleString('en-US')
 }
 
+function formatBudgetUsage(entry: InternalReviewBudgetUsage): string {
+  const currency = entry.currency.toUpperCase()
+  const prefix = currency === 'USD' ? '$' : `${entry.currency} `
+  const spent = (entry.spent_micros / 1_000_000).toFixed(4)
+  const max = (entry.max_micros / 1_000_000).toFixed(2)
+  return `${prefix}${spent} used out of ${prefix}${max} total budget`
+}
+
 function internalReviewStatusClass(status: string): string {
   if (status === 'success') {
     return 'text-bg-success'
@@ -1315,6 +1324,12 @@ function reviewStateClass(state: string | null | undefined): string {
                   >
                     (cache read {{ formatTokenCount(review.cache_read_tokens) }},
                     cache write {{ formatTokenCount(review.cache_write_tokens) }})
+                  </span>
+                </div>
+                <div v-if="review.budget_usage.length > 0" class="small text-muted mb-1">
+                  Budget:
+                  <span v-for="(usage, index) in review.budget_usage" :key="usage.currency">
+                    {{ index > 0 ? '; ' : '' }}{{ formatBudgetUsage(usage) }}
                   </span>
                 </div>
               <div v-if="review.status === 'running' || review.status === 'waiting'">

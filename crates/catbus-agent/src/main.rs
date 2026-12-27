@@ -509,8 +509,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("TERM").ok(),
         std::env::var("NO_COLOR").ok()
     );
+    let time_limit = args
+        .prompt_file
+        .as_ref()
+        .map(|_| std::time::Duration::from_secs(args.timeout));
     let agent = Arc::new(
         agent::Agent::new(relay, session)
+            .with_time_limit(time_limit)
             .with_judge(judge_model, monitor_prompt)
             // The identity file's `AllowedHosts`, enforced by the SSH tool itself: the tool needs it
             // mid-call, and the dispatcher is where a tool is reached.

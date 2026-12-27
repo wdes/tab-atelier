@@ -12,14 +12,14 @@ use std::time::Duration;
 use crate::audit::{AuditActor, AuditEntry};
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, CachedRepositoryMilestones,
-    CloneRootTestResponse, ImapAccount, ImapAccountView, ImapFolder, InternalReviewView, LabelsResponse,
-    MilestoneResponse, MilestonesResponse, ProjectView, PullRequestApprovalsResponse, PullRequestAssigneesResponse,
-    PullRequestDetailView, PullRequestFileLineRange, PullRequestFileRenderResponse, PullRequestFileReview,
-    PullRequestFileTextResponse, PullRequestFileView, PullRequestReviewActionResponse, PullRequestReviewResponse,
-    PullRequestReviewSnapshot, RenderPullRequestFileRequest, RepoCounts, Repository, RepositoryView, ReviewPrompt,
-    Source, SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings, UserSettingsView,
-    WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView, WorkflowRun,
-    WorkflowRunProgress, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
+    CloneRootTestResponse, ImapAccount, ImapAccountView, ImapFolder, InternalReviewBudgetUsage, InternalReviewView,
+    LabelsResponse, MilestoneResponse, MilestonesResponse, ProjectView, PullRequestApprovalsResponse,
+    PullRequestAssigneesResponse, PullRequestDetailView, PullRequestFileLineRange, PullRequestFileRenderResponse,
+    PullRequestFileReview, PullRequestFileTextResponse, PullRequestFileView, PullRequestReviewActionResponse,
+    PullRequestReviewResponse, PullRequestReviewSnapshot, RenderPullRequestFileRequest, RepoCounts, Repository,
+    RepositoryView, ReviewPrompt, Source, SourceView, TitleResponse, TokenScopeInfo, UserData, UserSettings,
+    UserSettingsView, WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalDecision, WorkflowApprovalView,
+    WorkflowRun, WorkflowRunProgress, WorkflowRunStatus, WorkflowTargetResult, WorkflowTargetStatus,
 };
 use crate::events::{EmailEvent, EventAction};
 use crate::imap;
@@ -3468,6 +3468,11 @@ pub(crate) fn list_pull_request_internal_reviews(
                     .and_then(|value| value.get("cache_write_tokens"))
                     .and_then(serde_json::Value::as_u64)
                     .unwrap_or(0),
+                budget_usage: outputs
+                    .and_then(|value| value.get("budget_usage"))
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<Vec<InternalReviewBudgetUsage>>(value).ok())
+                    .unwrap_or_default(),
                 created_at: run.created_at,
                 finished_at: run.finished_at,
             }

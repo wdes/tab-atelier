@@ -2540,7 +2540,7 @@ fn execute_internal_pr_review(
             started_at,
         );
     }
-    let mut spent: BTreeMap<String, f64> = BTreeMap::new();
+    let mut meter = ReviewMeter::new(max_budgets.clone());
     let repo_root = if connector_needs_repository_filesystem(connector) {
         match prepare_repository_checkout(repository, inputs, started_at, progress, worker_clone_root) {
             Ok(root) => Some(root),
@@ -2550,7 +2550,7 @@ fn execute_internal_pr_review(
                     message: format!("AI review failed: {error}"),
                     percent: 3,
                 });
-                return catbus_failed(&error, "", started_at);
+                return catbus_failed_with_usage(&error, "", started_at, &meter);
             }
         }
     } else {
@@ -2564,15 +2564,11 @@ fn execute_internal_pr_review(
     let repo_root_text = repo_root
         .as_ref()
         .map_or_else(String::new, |root| root.to_string_lossy().into_owned());
-    let review_timeout = connector.timeout_secs.clamp(600, 3600);
+    let review_timeout = connector.timeout_secs.clamp(600, 3600).saturating_mul(2);
     let mut answers = Vec::new();
     let mut findings = Vec::new();
     let mut any_request_changes = false;
     let mut any_approve = false;
-    let mut input_tokens = 0_u64;
-    let mut output_tokens = 0_u64;
-    let mut cache_read_tokens = 0_u64;
-    let mut cache_write_tokens = 0_u64;
     let mut outbound = Vec::new();
     let mut stderr_all = String::new();
     let mut last_exit_code = None;
@@ -2610,11 +2606,11 @@ fn execute_internal_pr_review(
                 chunks.len(),
                 &repo_root_text,
             );
-            let baseline = spent.clone();
+            let baseline = meter.spent.clone();
             let mut chunk_spent = BTreeMap::new();
             let mut remaining = BTreeMap::new();
             for (currency, max) in &max_budgets {
-                let already = spent.get(currency).copied().unwrap_or(0.0);
+                let already = meter.spent.get(currency).copied().unwrap_or(0.0);
                 if already >= *max {
                     let detail = format!("budget exceeded for {currency}: spent {already:.6} of {max:.6}");
                     progress(&WorkflowProgress {
@@ -2622,7 +2618,7 @@ fn execute_internal_pr_review(
                         message: format!("AI review failed: {detail}"),
                         percent: live_percent,
                     });
-                    return catbus_failed(&detail, "", started_at);
+                    return catbus_failed_with_usage(&detail, "", started_at, &meter);
                 }
                 remaining.insert(currency.clone(), max - already);
             }
@@ -2633,10 +2629,10 @@ fn execute_internal_pr_review(
                     }
                     if kind == "usage" {
                         let (input, output, cache_read, cache_write) = parse_usage_message(message);
-                        input_tokens = input_tokens.saturating_add(input);
-                        output_tokens = output_tokens.saturating_add(output);
-                        cache_read_tokens = cache_read_tokens.saturating_add(cache_read);
-                        cache_write_tokens = cache_write_tokens.saturating_add(cache_write);
+                        meter.input_tokens = meter.input_tokens.saturating_add(input);
+                        meter.output_tokens = meter.output_tokens.saturating_add(output);
+                        meter.cache_read_tokens = meter.cache_read_tokens.saturating_add(cache_read);
+                        meter.cache_write_tokens = meter.cache_write_tokens.saturating_add(cache_write);
                     }
                     let bump = match kind {
                         "sse" | "tool" => 2,
@@ -2660,7 +2656,7 @@ fn execute_internal_pr_review(
                 )
             };
             for (currency, amount) in chunk_spent {
-                spent.insert(
+                meter.spent.insert(
                     currency.clone(),
                     baseline.get(&currency).copied().unwrap_or(0.0) + amount,
                 );
@@ -2674,7 +2670,7 @@ fn execute_internal_pr_review(
                         message,
                         percent: live_percent,
                     });
-                    return catbus_failed(&error, "", started_at);
+                    return catbus_failed_with_usage(&error, "", started_at, &meter);
                 }
             };
             last_exit_code = run.status_code;
@@ -2694,7 +2690,7 @@ fn execute_internal_pr_review(
                     message: format!("AI review failed: {detail}"),
                     percent: live_percent,
                 });
-                return catbus_failed(&detail, &run.stderr, started_at);
+                return catbus_failed_with_usage(&detail, &run.stderr, started_at, &meter);
             }
             if run.status_code != Some(0) {
                 let detail = last_nonempty_line(&run.stderr)
@@ -2705,7 +2701,7 @@ fn execute_internal_pr_review(
                     message: format!("AI review failed: {detail}"),
                     percent: live_percent,
                 });
-                return catbus_failed(&detail, &run.stderr, started_at);
+                return catbus_failed_with_usage(&detail, &run.stderr, started_at, &meter);
             }
             run.stdout.trim().clone_into(&mut answer);
             if answer.is_empty() {
@@ -2714,7 +2710,12 @@ fn execute_internal_pr_review(
                     message: "AI review failed: catbus-agent returned an empty review".to_owned(),
                     percent: live_percent,
                 });
-                return catbus_failed("catbus-agent returned an empty review", &run.stderr, started_at);
+                return catbus_failed_with_usage(
+                    "catbus-agent returned an empty review",
+                    &run.stderr,
+                    started_at,
+                    &meter,
+                );
             }
             let missing_now = review::missing_coverage(&answer, &chunk.files);
             if missing_now.is_empty() || attempt == 1 {
@@ -2765,22 +2766,20 @@ fn execute_internal_pr_review(
         message: "Finalizing internal review".to_owned(),
         percent: 99,
     });
+    let mut outputs = serde_json::json!({
+        "review": review,
+        "verdict": verdict,
+        "clean": clean,
+        "findings": findings,
+        "note": ""
+    });
+    meter.apply_outputs(&mut outputs);
     JobOutcome {
         status: WorkflowTargetStatus::Success,
         summary: format!("Internal review: {verdict}"),
-        stdout: review.clone(),
+        stdout: review,
         stderr: truncate_chars(&stderr_all, 32_000),
-        outputs: serde_json::json!({
-            "review": review,
-            "verdict": verdict,
-            "clean": clean,
-            "findings": findings,
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "cache_read_tokens": cache_read_tokens,
-            "cache_write_tokens": cache_write_tokens,
-            "note": ""
-        }),
+        outputs,
         steps: Vec::new(),
         runtime: Some("catbus-agent".to_owned()),
         exit_code: last_exit_code,
@@ -2790,6 +2789,79 @@ fn execute_internal_pr_review(
         approval: None,
         resume: None,
     }
+}
+
+#[derive(Clone, Default)]
+struct ReviewMeter {
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_tokens: u64,
+    cache_write_tokens: u64,
+    spent: BTreeMap<String, f64>,
+    max_budgets: BTreeMap<String, f64>,
+}
+
+impl ReviewMeter {
+    fn new(max_budgets: BTreeMap<String, f64>) -> Self {
+        Self {
+            max_budgets,
+            ..Self::default()
+        }
+    }
+
+    fn budget_usage_json(&self) -> Vec<Value> {
+        let mut currencies = std::collections::BTreeSet::new();
+        for currency in self.max_budgets.keys().chain(self.spent.keys()) {
+            currencies.insert(currency.clone());
+        }
+        currencies
+            .into_iter()
+            .map(|currency| {
+                let max = self.max_budgets.get(&currency).copied().unwrap_or(0.0);
+                let spent = self.spent.get(&currency).copied().unwrap_or(0.0);
+                serde_json::json!({
+                    "currency": currency,
+                    "spent_micros": amount_to_micros(spent),
+                    "max_micros": amount_to_micros(max),
+                })
+            })
+            .collect()
+    }
+
+    fn apply_outputs(&self, outputs: &mut Value) {
+        if let Some(map) = outputs.as_object_mut() {
+            map.insert("input_tokens".to_owned(), serde_json::json!(self.input_tokens));
+            map.insert("output_tokens".to_owned(), serde_json::json!(self.output_tokens));
+            map.insert(
+                "cache_read_tokens".to_owned(),
+                serde_json::json!(self.cache_read_tokens),
+            );
+            map.insert(
+                "cache_write_tokens".to_owned(),
+                serde_json::json!(self.cache_write_tokens),
+            );
+            map.insert("budget_usage".to_owned(), serde_json::json!(self.budget_usage_json()));
+        }
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+fn amount_to_micros(amount: f64) -> u64 {
+    if !amount.is_finite() || amount <= 0.0 {
+        0
+    } else {
+        (amount * 1_000_000.0).round().clamp(0.0, u64::MAX as f64) as u64
+    }
+}
+
+fn catbus_failed_with_usage(message: &str, stderr: &str, started_at: u64, meter: &ReviewMeter) -> JobOutcome {
+    let mut outcome = catbus_failed(message, stderr, started_at);
+    meter.apply_outputs(&mut outcome.outputs);
+    outcome
 }
 
 fn catbus_failed(message: &str, stderr: &str, started_at: u64) -> JobOutcome {
@@ -2927,7 +2999,7 @@ fn run_catbus_agent_prompt(
     working_dir: Option<&Path>,
     on_event: &mut dyn FnMut(&str, &str),
 ) -> Result<CatbusRun, String> {
-    let timeout_secs = timeout_secs.clamp(10, 3600);
+    let timeout_secs = timeout_secs.clamp(10, 7200);
     let dir = std::env::temp_dir().join(format!("source-stove-catbus-{}", random_hex(16)?));
     fs::create_dir_all(&dir).map_err(|error| format!("create catbus temp dir: {error}"))?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
@@ -3369,5 +3441,33 @@ mod tests {
             resolve_template_value("{{ inputs.title }} ({{ steps.update.outputs.count }})", &context),
             json!("Update actions (2)")
         );
+    }
+}
+
+#[cfg(test)]
+mod review_meter_tests {
+    use super::{ReviewMeter, amount_to_micros};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn review_meter_outputs_tokens_and_budget_micros() {
+        let mut budgets = BTreeMap::new();
+        budgets.insert("USD".to_owned(), 5.0);
+        let mut meter = ReviewMeter::new(budgets);
+        meter.input_tokens = 120;
+        meter.output_tokens = 34;
+        meter.cache_read_tokens = 56;
+        meter.cache_write_tokens = 7;
+        meter.spent.insert("USD".to_owned(), 0.123_456);
+        let mut outputs = serde_json::json!({ "review": "ok" });
+        meter.apply_outputs(&mut outputs);
+        assert_eq!(outputs["input_tokens"], 120);
+        assert_eq!(outputs["output_tokens"], 34);
+        let usage = outputs["budget_usage"].as_array().expect("budget usage array");
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0]["currency"], "USD");
+        assert_eq!(usage[0]["spent_micros"], 123_456);
+        assert_eq!(usage[0]["max_micros"], 5_000_000);
+        assert_eq!(amount_to_micros(f64::NAN), 0);
     }
 }

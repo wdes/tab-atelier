@@ -812,6 +812,14 @@ pub struct WorkflowRun {
     pub progress: BTreeMap<String, WorkflowRunProgress>,
 }
 
+/// Spent and maximum budget for one currency on an internal review.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct InternalReviewBudgetUsage {
+    pub currency: String,
+    pub spent_micros: u64,
+    pub max_micros: u64,
+}
+
 /// Internal AI review result attached to one pull request.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct InternalReviewView {
@@ -836,6 +844,8 @@ pub struct InternalReviewView {
     pub cache_read_tokens: u64,
     #[serde(default)]
     pub cache_write_tokens: u64,
+    #[serde(default)]
+    pub budget_usage: Vec<InternalReviewBudgetUsage>,
     pub created_at: u64,
     pub finished_at: Option<u64>,
 }

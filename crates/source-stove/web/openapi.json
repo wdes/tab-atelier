@@ -239,9 +239,40 @@
         ],
         "type": "object"
       },
+      "InternalReviewBudgetUsage": {
+        "description": "Spent and maximum budget for one currency on an internal review.",
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "max_micros": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "spent_micros": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "max_micros",
+          "spent_micros"
+        ],
+        "type": "object"
+      },
       "InternalReviewView": {
         "description": "Internal AI review result attached to one pull request.",
         "properties": {
+          "budget_usage": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/InternalReviewBudgetUsage"
+            },
+            "type": "array"
+          },
           "cache_read_tokens": {
             "default": 0,
             "format": "uint64",
