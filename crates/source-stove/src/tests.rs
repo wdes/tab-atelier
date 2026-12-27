@@ -4862,6 +4862,32 @@ fn workflow_test_job(workflow_id: &str, inputs: BTreeMap<String, String>) -> cra
 }
 
 #[test]
+fn plouf_tool_injects_skill_instructions() {
+    let connector = crate::data::AiConnector {
+        id: "ai-1".to_owned(),
+        name: "Catbus".to_owned(),
+        kind: "catbus".to_owned(),
+        binary: "catbus-agent".to_owned(),
+        relay_url: "https://relay.example".to_owned(),
+        relay_token: "relay-secret".to_owned(),
+        system_prompt: "Reviewer.".to_owned(),
+        allowed_tools: vec!["Read".to_owned()],
+        timeout_secs: 180,
+        updated_at: 1,
+    };
+    let without = crate::workflows::catbus_identity(&connector);
+    assert!(!without.contains("Plouf code graph skill"));
+    let with_plouf = crate::data::AiConnector {
+        allowed_tools: vec!["Read".to_owned(), "Plouf".to_owned()],
+        ..connector
+    };
+    let identity = crate::workflows::catbus_identity(&with_plouf);
+    assert!(identity.contains("AllowedTools: Read, Plouf"));
+    assert!(identity.contains("Plouf code graph skill"));
+    assert!(identity.contains("\"action\":\"index\""));
+}
+
+#[test]
 fn worker_clone_root_setting_round_trips() {
     let dir = test_support::ScratchDir::new("worker-clone-root");
     let default_root = crate::config::load_worker_clone_root(dir.path());
@@ -4943,7 +4969,7 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file|--tools-config) shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"request\",\"label\":\"POST https://relay.example/v1/messages\",\"attempt\":1}}' >&2\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"cost\",\"amounts\":[{{\"currency\":\"EUR\",\"amount\":1.25}}]}}' >&2\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"sse_delta\",\"block\":\"thinking\",\"text\":\"  original thinking line\"}}' >&2\nprintf '%s\\n' '- important | src/a.php:1 | handle the empty case' 'COVERAGE' '- src/a.php | findings' 'VERDICT: request changes'\n",
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --identity-file|--tools-config) shift ;;\n  esac\n  shift\ndone\ncat > '{}'\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"request\",\"label\":\"POST https://relay.example/v1/messages\",\"attempt\":1}}' >&2\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"cost\",\"amounts\":[{{\"currency\":\"EUR\",\"amount\":1.25}}]}}' >&2\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"sse_delta\",\"block\":\"thinking\",\"text\":\"  original thinking line\"}}' >&2\nprintf '%s\\n' '@@CATBUS_EVENT {{\"event\":\"usage\",\"input_tokens\":100,\"output_tokens\":20,\"cache_read_tokens\":30,\"cache_write_tokens\":5}}' >&2\nprintf '%s\\n' '- important | src/a.php:1 | handle the empty case' 'COVERAGE' '- src/a.php | findings' 'VERDICT: request changes'\n",
             prompt_capture.display()
         ),
     )
@@ -5017,6 +5043,10 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
     assert_eq!(result.status, crate::data::WorkflowTargetStatus::Success, "{result:?}");
     assert_eq!(result.outputs["verdict"], "request changes");
     assert_eq!(result.outputs["clean"], false);
+    assert_eq!(result.outputs["input_tokens"], 100);
+    assert_eq!(result.outputs["output_tokens"], 20);
+    assert_eq!(result.outputs["cache_read_tokens"], 30);
+    assert_eq!(result.outputs["cache_write_tokens"], 5);
     let findings = result.outputs["findings"].as_array().unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0]["location"], "src/a.php:1");
@@ -5032,6 +5062,11 @@ fn internal_pr_review_uses_mounch_method_and_emits_progress() {
         progress
             .iter()
             .any(|update| update.step == "cost" && update.message.contains("EUR 1.250000"))
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|update| update.step == "usage" && update.message.contains("input 100"))
     );
     assert!(
         progress

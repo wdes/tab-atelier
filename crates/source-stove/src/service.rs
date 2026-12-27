@@ -2903,6 +2903,22 @@ pub(crate) fn list_pull_request_internal_reviews(
                     .unwrap_or(false),
                 findings,
                 note: output_text("note"),
+                input_tokens: outputs
+                    .and_then(|value| value.get("input_tokens"))
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+                output_tokens: outputs
+                    .and_then(|value| value.get("output_tokens"))
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+                cache_read_tokens: outputs
+                    .and_then(|value| value.get("cache_read_tokens"))
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
+                cache_write_tokens: outputs
+                    .and_then(|value| value.get("cache_write_tokens"))
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
                 created_at: run.created_at,
                 finished_at: run.finished_at,
             }

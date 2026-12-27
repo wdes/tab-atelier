@@ -242,6 +242,18 @@
       "InternalReviewView": {
         "description": "Internal AI review result attached to one pull request.",
         "properties": {
+          "cache_read_tokens": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "clean": {
             "type": "boolean"
           },
@@ -264,8 +276,20 @@
               "null"
             ]
           },
+          "input_tokens": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "note": {
             "type": "string"
+          },
+          "output_tokens": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
           },
           "progress": {
             "anyOf": [

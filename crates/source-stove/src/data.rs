@@ -742,6 +742,14 @@ pub struct InternalReviewView {
     pub clean: bool,
     pub findings: Vec<ReviewFinding>,
     pub note: String,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
     pub created_at: u64,
     pub finished_at: Option<u64>,
 }

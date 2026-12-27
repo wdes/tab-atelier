@@ -1254,7 +1254,7 @@ impl Agent {
             .and_then(|s| s.parse().ok())
             .unwrap_or(8);
         let mut continuations: u32 = 0;
-        for _ in 0..max_rounds {
+        for round in 0..max_rounds {
             if cancel.is_cancelled() {
                 return Err(AgentError::Cancelled);
             }
@@ -1267,10 +1267,18 @@ impl Agent {
                 return Err(AgentError::Api(reason));
             }
             *self.status.lock().expect("status mutex") = Some(crate::statusline::THINKING_MARKER.to_owned());
+            let turns_left = max_rounds.saturating_sub(round);
+            let limits = self.limits_hint(turns_left, max_rounds);
             let resp = tokio::select! {
-                res = self.call_relay(&self.relay) => res?,
+                res = self.call_relay(&self.relay, Some(&limits)) => res?,
                 () = cancel.cancelled() => return Err(AgentError::Cancelled),
             };
+            crate::events::emit(&crate::events::AgentEvent::Usage {
+                input_tokens: resp.usage.input_tokens,
+                output_tokens: resp.usage.output_tokens,
+                cache_read_tokens: resp.usage.cache_read_input_tokens,
+                cache_write_tokens: resp.usage.cache_creation_input_tokens,
+            });
             // Accumulate token usage immediately so the sidecar file
             // written after each prompt is always up to date.
             self.tokens_in
@@ -1629,11 +1637,45 @@ impl Agent {
         }
     }
 
+    /// Text appended to the synthetic env turn for the next model request.
+    fn limits_hint(&self, turns_left: u32, max_rounds: u32) -> String {
+        let mut parts = Vec::new();
+        let mut near_budget = false;
+        if !self.budgets.is_empty()
+            && let Ok(costs) = self.costs.lock()
+        {
+            let amounts = costs.amounts();
+            for (currency, max) in &self.budgets {
+                let spent = amounts
+                    .iter()
+                    .find(|(code, _)| code == currency)
+                    .map_or(0.0, |(_, amount)| *amount);
+                let percent = if *max > 0.0 { spent / max * 100.0 } else { 100.0 };
+                if percent >= 85.0 {
+                    near_budget = true;
+                }
+                parts.push(format!(
+                    "Budget {currency}: {spent:.6} of {max:.6} used ({percent:.1}%)"
+                ));
+            }
+        }
+        parts.push(format!("Turns left: {turns_left} of {max_rounds}"));
+        let warning = if near_budget || turns_left <= 5 {
+            " WARNING: nearly out of budget or turns; finish the review and return the final answer now."
+        } else {
+            ""
+        };
+        format!(
+            "Runtime limits (updated before every request): {}.{warning}",
+            parts.join("; ")
+        )
+    }
+
     /// Build the Anthropic Messages request body for the current history.
     ///
     /// Shared by [`Self::call_relay`] and [`Self::dry_run_request`], so every
     /// byte a dry run measures is a byte the real call posts.
-    async fn build_relay_request(&self) -> Result<BuiltRequest, AgentError> {
+    async fn build_relay_request(&self, limits: Option<&str>) -> Result<BuiltRequest, AgentError> {
         let active = self.active.read().await;
         let tool_specs = self.tools.specs().to_vec();
         // Both system blocks are static text, and the live state is the last
@@ -1721,7 +1763,7 @@ impl Agent {
         // four-breakpoint budget that `mark_breakpoints` fills afterwards.
         let separators = cache::apply_cache_separators(&mut encoded);
         let pruned = cache::prune_empty_content_report(&mut encoded);
-        cache::append_env_turn(&mut encoded, &cwd, self.gate().as_str());
+        cache::append_env_turn_with_limits(&mut encoded, &cwd, self.gate().as_str(), limits);
         let breakpoints = cache::mark_breakpoints(&mut encoded);
         log::debug!(
             "relay request: {reshaped} messages reshaped, {} empty blocks or turns pruned, \
@@ -1757,8 +1799,8 @@ impl Agent {
     /// no `anthropic-beta` and no `x-app`: the relay owns those, resolving
     /// the credential and the beta flags for the upstream it picks. Sending
     /// ours as well would either be dropped or fight the relay's choice.
-    async fn call_relay(&self, relay: &Relay) -> Result<MessagesResp, AgentError> {
-        let built = self.build_relay_request().await?;
+    async fn call_relay(&self, relay: &Relay, limits: Option<&str>) -> Result<MessagesResp, AgentError> {
+        let built = self.build_relay_request(limits).await?;
         let payload = built.payload;
         let request_label = built.request_label;
         let payload_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
@@ -1825,7 +1867,7 @@ impl Agent {
                 content: ApiContent::Plain(text.to_owned()),
             });
         }
-        let built = self.build_relay_request().await?;
+        let built = self.build_relay_request(None).await?;
         Ok(built.summary)
     }
 }
@@ -3075,7 +3117,7 @@ mod tests {
         assert_eq!(lines[5], "dry run: nothing sent");
 
         // The very builder the live call uses, on the same history.
-        let built = agent.build_relay_request().await.expect("real builder");
+        let built = agent.build_relay_request(None).await.expect("real builder");
         assert_eq!(
             summary.body_bytes,
             built.payload.len(),

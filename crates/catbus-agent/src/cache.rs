@@ -557,13 +557,25 @@ pub fn mark_breakpoints(body: &mut Value) -> usize {
 /// without building a body. Says who wrote it, because anything reading a
 /// transcript — a human, a log grep, or the judge — must not mistake it for
 /// something the user typed.
+#[cfg(test)]
 #[must_use]
 pub fn env_text(cwd: &str, gate: &str) -> String {
-    format!(
+    env_text_with_limits(cwd, gate, None)
+}
+
+/// Like [`env_text`], with an optional runtime-limits hint appended.
+#[must_use]
+pub fn env_text_with_limits(cwd: &str, gate: &str, limits: Option<&str>) -> String {
+    let mut text = format!(
         "{ENV_MARKER}cwd=\"{cwd}\" gate=\"{gate}\"/>\n\
          This block is written by the agent harness, not by the user. It records the working \
-         directory and the current permission mode."
-    )
+         directory, the current permission mode, and any runtime limits."
+    );
+    if let Some(limits) = limits.map(str::trim).filter(|limits| !limits.is_empty()) {
+        text.push('\n');
+        text.push_str(limits);
+    }
+    text
 }
 
 /// Append the synthetic turn carrying live state, and return its text.
@@ -574,8 +586,14 @@ pub fn env_text(cwd: &str, gate: &str) -> String {
 /// Deliberately a `user` turn: a `system` turn would be another prefix
 /// position, and the point of moving it is that it comes after every
 /// breakpoint.
+#[cfg(test)]
 pub fn append_env_turn(body: &mut Value, cwd: &str, gate: &str) -> String {
-    let text = env_text(cwd, gate);
+    append_env_turn_with_limits(body, cwd, gate, None)
+}
+
+/// Append the synthetic live-state turn with an optional runtime-limits hint.
+pub fn append_env_turn_with_limits(body: &mut Value, cwd: &str, gate: &str, limits: Option<&str>) -> String {
+    let text = env_text_with_limits(cwd, gate, limits);
     if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
         messages.push(serde_json::json!({ "role": "user", "content": text }));
     }
@@ -1080,5 +1098,19 @@ mod tests {
         assert_eq!(apply_cache_separators(&mut b), 0);
         assert_eq!(b["messages"][0]["content"][0]["text"], "hello");
         assert!(!serde_json::to_string(&b).unwrap().contains("<!-- cache -->"));
+    }
+
+    #[test]
+    fn env_turn_carries_runtime_limits_only_when_provided() {
+        let plain = env_text("/w", "open");
+        assert!(!plain.contains("Runtime limits"));
+        let limited = env_text_with_limits(
+            "/w",
+            "open",
+            Some("Runtime limits: Budget USD: 1.250000 of 5.000000 used (25.0%); Turns left: 4 of 20."),
+        );
+        assert!(limited.starts_with(ENV_MARKER));
+        assert!(limited.contains("Budget USD: 1.250000 of 5.000000"));
+        assert!(limited.contains("Turns left: 4 of 20"));
     }
 }

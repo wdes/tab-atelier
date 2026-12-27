@@ -429,6 +429,7 @@ onMounted(load)
                 </div>
                 <div class="form-text">
                   Only checked tools are offered to the Catbus agent. Leave all unchecked to disable tools.
+                  Checking <strong>Plouf</strong> also injects the Plouf code-graph skill instructions.
                 </div>
               </div>
             </div>

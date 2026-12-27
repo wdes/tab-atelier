@@ -376,6 +376,18 @@ const INTERNAL_REVIEW_OUTPUTS: &[WorkflowOutputDescriptor] = &[
         description: "Structured findings parsed from the review.",
     },
     WorkflowOutputDescriptor {
+        name: "input_tokens",
+        label: "Input tokens",
+        kind: "number",
+        description: "Input tokens consumed by the run.",
+    },
+    WorkflowOutputDescriptor {
+        name: "output_tokens",
+        label: "Output tokens",
+        kind: "number",
+        description: "Output tokens produced by the run.",
+    },
+    WorkflowOutputDescriptor {
         name: "note",
         label: "Note",
         kind: "text",
@@ -2336,6 +2348,10 @@ fn execute_internal_pr_review(
     let mut findings = Vec::new();
     let mut any_request_changes = false;
     let mut any_approve = false;
+    let mut input_tokens = 0_u64;
+    let mut output_tokens = 0_u64;
+    let mut cache_read_tokens = 0_u64;
+    let mut cache_write_tokens = 0_u64;
     let mut outbound = Vec::new();
     let mut stderr_all = String::new();
     let mut last_exit_code = None;
@@ -2393,6 +2409,13 @@ fn execute_internal_pr_review(
                 let mut emit_event = |kind: &str, message: &str| {
                     if kind == "cost" {
                         parse_cost_message(message, &mut chunk_spent);
+                    }
+                    if kind == "usage" {
+                        let (input, output, cache_read, cache_write) = parse_usage_message(message);
+                        input_tokens = input_tokens.saturating_add(input);
+                        output_tokens = output_tokens.saturating_add(output);
+                        cache_read_tokens = cache_read_tokens.saturating_add(cache_read);
+                        cache_write_tokens = cache_write_tokens.saturating_add(cache_write);
                     }
                     let bump = match kind {
                         "sse" | "tool" => 2,
@@ -2531,6 +2554,10 @@ fn execute_internal_pr_review(
             "verdict": verdict,
             "clean": clean,
             "findings": findings,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_write_tokens": cache_write_tokens,
             "note": ""
         }),
         steps: Vec::new(),
@@ -2588,14 +2615,36 @@ fn last_nonempty_line(text: &str) -> Option<String> {
         .map(|line| truncate_chars(line, 500))
 }
 
-fn catbus_identity(connector: &AiConnector) -> String {
+const PLOUF_SKILL: &str = "\
+## Plouf code graph skill
+
+The Plouf tool is enabled together with this skill. Use the code graph to orient
+before reading files blindly:
+
+- On first use in a repository, or after large refactors, run Plouf with
+  {\"action\":\"index\"} from the repository root to build/refresh the graph index.
+- Use Plouf orient/find/sig/body/callers/uses/missing to locate definitions and
+  understand blast radius before editing or reporting a finding.
+- Use Plouf twin and tests to find duplicated behaviour and existing test coverage.
+- Use Plouf grep when you need a symbol-aware search; fall back to Grep/Read for
+  non-code files or when the index is unavailable.
+- If plouf-rs is missing or the index cannot be built, fall back to Read, Grep,
+  and FileTree instead of retrying the same failing Plouf call.
+";
+
+pub(crate) fn catbus_identity(connector: &AiConnector) -> String {
     let tools = connector.allowed_tools.join(", ");
     let prompt = connector.system_prompt.trim();
-    if tools.is_empty() {
+    let mut identity = if tools.is_empty() {
         format!("---\nAllowedTools:\n---\n{prompt}\n")
     } else {
         format!("---\nAllowedTools: {tools}\n---\n{prompt}\n")
+    };
+    if connector.allowed_tools.iter().any(|tool| tool == "Plouf") {
+        identity.push('\n');
+        identity.push_str(PLOUF_SKILL);
     }
+    identity
 }
 
 fn catbus_prompt(inputs: &BTreeMap<String, String>) -> String {
@@ -2805,6 +2854,16 @@ fn format_catbus_event(payload: &str) -> Option<(String, String)> {
                 .unwrap_or_default();
             ("cost", format!("Cost so far | {parts}"))
         }
+        "usage" => (
+            "usage",
+            format!(
+                "Usage | input {} | output {} | cache_read {} | cache_write {}",
+                event_u64(&value, "input_tokens"),
+                event_u64(&value, "output_tokens"),
+                event_u64(&value, "cache_read_tokens"),
+                event_u64(&value, "cache_write_tokens")
+            ),
+        ),
         "sse_block_stop" => ("sse", "content_block_stop".to_owned()),
         "sse_message_delta" => (
             "sse",
@@ -2947,6 +3006,30 @@ fn run_command_with_timeout(
         stdout,
         stderr,
     })
+}
+
+fn parse_usage_message(message: &str) -> (u64, u64, u64, u64) {
+    let mut input = 0_u64;
+    let mut output = 0_u64;
+    let mut cache_read = 0_u64;
+    let mut cache_write = 0_u64;
+    for part in message.split('|').skip(1) {
+        let mut fields = part.split_whitespace();
+        let (Some(key), Some(value)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let Ok(value) = value.parse::<u64>() else {
+            continue;
+        };
+        match key {
+            "input" => input = value,
+            "output" => output = value,
+            "cache_read" => cache_read = value,
+            "cache_write" => cache_write = value,
+            _ => {}
+        }
+    }
+    (input, output, cache_read, cache_write)
 }
 
 fn parse_cost_message(message: &str, out: &mut BTreeMap<String, f64>) {

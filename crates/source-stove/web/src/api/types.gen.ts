@@ -968,13 +968,33 @@ export interface components {
         };
         /** @description Internal AI review result attached to one pull request. */
         InternalReviewView: {
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            cache_read_tokens: number;
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            cache_write_tokens: number;
             clean: boolean;
             /** Format: uint64 */
             created_at: number;
             findings: components["schemas"]["ReviewFinding"][];
             /** Format: uint64 */
             finished_at?: number | null;
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            input_tokens: number;
             note: string;
+            /**
+             * Format: uint64
+             * @default 0
+             */
+            output_tokens: number;
             progress?: components["schemas"]["WorkflowRunProgress"] | null;
             prompt_id: string;
             prompt_name: string;

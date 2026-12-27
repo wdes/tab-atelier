@@ -482,6 +482,10 @@ const INTERNAL_LOG_TAGS: Record<string, string> = {
   tool_result: 'TOOL',
   retry: 'RETRY',
   answer: 'DONE',
+  usage: 'USAGE',
+  cost: 'COST',
+  clone: 'GIT',
+  info: 'INFO',
   error: 'ERR',
   heartbeat: '..',
   log: 'LOG',
@@ -512,6 +516,10 @@ function scrollInternalReviewLogs(): void {
       element.scrollTop = element.scrollHeight
     })
   })
+}
+
+function formatTokenCount(value: number | undefined): string {
+  return (value ?? 0).toLocaleString('en-US')
 }
 
 function internalReviewStatusClass(status: string): string {
@@ -994,34 +1002,50 @@ function reviewStateClass(state: string | null | undefined): string {
             </button>
           </p>
           <FormError :message="internalReviewError" />
-          <div v-if="internalReviews.length > 0" class="d-flex flex-column gap-2 mt-2">
-            <article
-              v-for="review in internalReviews"
-              :key="review.run_id"
-              class="internal-review border rounded p-2"
-            >
-              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                <strong class="small">{{ review.prompt_name }}</strong>
-                <span class="badge" :class="internalReviewStatusClass(review.target_status ?? review.status)">
-                  {{ review.target_status ?? review.status }}
-                </span>
-                <span
-                  v-if="review.target_status === 'success'"
-                  class="badge"
-                  :class="
-                    review.verdict === 'approve'
-                      ? 'text-bg-success'
-                      : review.verdict === 'request changes'
-                        ? 'text-bg-danger'
-                        : 'text-bg-secondary'
-                  "
-                >
-                  {{ review.verdict }}
-                </span>
-                <span class="small text-muted ms-auto">
-                  {{ formatDateTime(review.created_at) }}
-                </span>
-              </div>
+          <div v-if="internalReviews.length > 0" class="d-flex flex-column mt-2">
+            <template v-for="(review, reviewIndex) in internalReviews" :key="review.run_id">
+              <hr
+                v-if="reviewIndex > 0"
+                class="internal-review-separator"
+                aria-hidden="true"
+              />
+              <article class="internal-review border rounded p-2">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                  <strong class="small">{{ review.prompt_name }}</strong>
+                  <span class="small text-muted">
+                    Run {{ internalReviews.length - reviewIndex }}
+                  </span>
+                  <span class="badge" :class="internalReviewStatusClass(review.target_status ?? review.status)">
+                    {{ review.target_status ?? review.status }}
+                  </span>
+                  <span
+                    v-if="review.target_status === 'success'"
+                    class="badge"
+                    :class="
+                      review.verdict === 'approve'
+                        ? 'text-bg-success'
+                        : review.verdict === 'request changes'
+                          ? 'text-bg-danger'
+                          : 'text-bg-secondary'
+                    "
+                  >
+                    {{ review.verdict }}
+                  </span>
+                  <span class="small text-muted ms-auto">
+                    {{ formatDateTime(review.created_at) }}
+                  </span>
+                </div>
+                <div class="small text-muted mb-1">
+                  Input {{ formatTokenCount(review.input_tokens) }} tokens
+                  | Output {{ formatTokenCount(review.output_tokens) }} tokens
+                  <span
+                    v-if="review.cache_read_tokens || review.cache_write_tokens"
+                    class="ms-1"
+                  >
+                    (cache read {{ formatTokenCount(review.cache_read_tokens) }},
+                    cache write {{ formatTokenCount(review.cache_write_tokens) }})
+                  </span>
+                </div>
               <div v-if="review.status === 'running' || review.status === 'waiting'">
                 <div class="d-flex align-items-center gap-2 small text-muted mb-1">
                   <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
@@ -1069,7 +1093,8 @@ function reviewStateClass(state: string | null | undefined): string {
                   ></textarea>
                 </details>
               </template>
-            </article>
+              </article>
+            </template>
           </div>
         </div>
       </section>

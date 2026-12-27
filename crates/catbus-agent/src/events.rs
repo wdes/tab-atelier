@@ -68,6 +68,14 @@ pub enum AgentEvent {
     Cost {
         amounts: Vec<CostAmount>,
     },
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+        #[serde(default)]
+        cache_read_tokens: u64,
+        #[serde(default)]
+        cache_write_tokens: u64,
+    },
     Answer {
         answer_chars: usize,
         reasoning_chars: usize,
