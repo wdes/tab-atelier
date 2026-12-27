@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Built-in review prompts and the Mounch-style Catbus PR review method.
+//! Built-in review prompts and the structured Catbus PR review method.
 
 use std::fmt::Write as _;
 
@@ -74,7 +74,7 @@ pub fn default_prompts() -> Vec<ReviewPrompt> {
     vec![
         ReviewPrompt {
             id: "mocking-bird".to_owned(),
-            name: "Mocking bird (Mounch method)".to_owned(),
+            name: "Mocking bird (structured review)".to_owned(),
             description: "Full correctness, security, regression and test review.".to_owned(),
             prompt: concat!(
                 "You are an exacting senior engineer reviewing a pull request before merge.\n\n",
@@ -218,7 +218,7 @@ pub fn split_diff_chunks(diff: &str, max_bytes: usize) -> Vec<DiffChunk> {
     chunks
 }
 
-/// Build the prompt for one chunk, including PR context and Mounch's coverage
+/// Build the prompt for one chunk, including PR context and required coverage
 /// and verdict contract.
 #[must_use]
 #[allow(clippy::too_many_arguments)]

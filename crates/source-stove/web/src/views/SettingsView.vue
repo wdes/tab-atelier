@@ -430,7 +430,7 @@ onMounted(load)
                 </div>
                 <div class="form-text">
                   Only checked tools are offered to the Catbus agent. Leave all unchecked to disable tools.
-                  Checking <strong>Plouf</strong> also injects the Plouf code-graph skill instructions.
+                  Checking <strong>the code graph tool</strong> also injects its skill instructions.
                 </div>
               </div>
             </div>
@@ -527,7 +527,7 @@ ReadWritePaths=/path/to/clones</pre>
           </div>
           <p class="text-muted small mb-3">
             These prompts are selectable when requesting an internal review on a pull request.
-            The Mounch-style findings, COVERAGE manifest and verdict contract is appended automatically.
+            The structured findings, COVERAGE manifest and verdict contract is appended automatically.
             Each prompt carries its own tool selection; prompt tools override the AI connector tools.
           </p>
           <FormError :message="promptsError" />
