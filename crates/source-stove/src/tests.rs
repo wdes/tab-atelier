@@ -4890,7 +4890,7 @@ fn workflow_test_job(workflow_id: &str, inputs: BTreeMap<String, String>) -> cra
 }
 
 #[test]
-fn code_graph_tool_injects_skill_instructions() {
+fn plouf_tool_injects_skill_instructions() {
     let connector = crate::data::AiConnector {
         id: "ai-1".to_owned(),
         name: "Catbus".to_owned(),
@@ -4904,14 +4904,14 @@ fn code_graph_tool_injects_skill_instructions() {
         updated_at: 1,
     };
     let without = crate::workflows::catbus_identity(&connector);
-    assert!(!without.contains("Code graph skill"));
-    let with_code_graph = crate::data::AiConnector {
-        allowed_tools: vec!["Read".to_owned(), crate::data::CODE_GRAPH_TOOL.to_owned()],
+    assert!(!without.contains("Plouf code graph skill"));
+    let with_plouf = crate::data::AiConnector {
+        allowed_tools: vec!["Read".to_owned(), "Plouf".to_owned()],
         ..connector
     };
-    let identity = crate::workflows::catbus_identity(&with_code_graph);
-    assert!(identity.contains(&format!("AllowedTools: Read, {}", crate::data::CODE_GRAPH_TOOL)));
-    assert!(identity.contains("Code graph skill"));
+    let identity = crate::workflows::catbus_identity(&with_plouf);
+    assert!(identity.contains("AllowedTools: Read, Plouf"));
+    assert!(identity.contains("Plouf code graph skill"));
     assert!(identity.contains("\"action\":\"index\""));
 }
 

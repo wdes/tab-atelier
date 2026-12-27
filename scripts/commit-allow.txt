@@ -19,6 +19,8 @@ Claude
 Rust
 catbus
 tab-atelier
+Plouf
+plouf-rs
 Wdes SAS
 Wdes
 wdes.fr

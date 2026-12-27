@@ -206,9 +206,6 @@ pub const CATBUS_TOOLS: &[&str] = &[
     "Bash",
 ];
 
-/// Tool name for the code-graph integration, taken from the public tool list.
-pub const CODE_GRAPH_TOOL: &str = CATBUS_TOOLS[3];
-
 /// Validate and canonicalize selected Catbus tool names.
 ///
 /// # Errors

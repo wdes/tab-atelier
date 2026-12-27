@@ -2324,18 +2324,7 @@ fn clone_with_gix_inner(
 
 fn connector_needs_repository_filesystem(connector: &AiConnector) -> bool {
     const FILESYSTEM_TOOLS: &[&str] = &[
-        "Read",
-        "FileTree",
-        "Grep",
-        "Write",
-        "Edit",
-        "Bash",
-        "Git",
-        "PHPUnit",
-        "Composer",
-        "Bun",
-        crate::data::CODE_GRAPH_TOOL,
-        "Delegate",
+        "Read", "FileTree", "Grep", "Write", "Edit", "Bash", "Git", "PHPUnit", "Composer", "Bun", "Plouf", "Delegate",
         "Spawn",
     ];
     connector
@@ -2847,21 +2836,21 @@ fn last_nonempty_line(text: &str) -> Option<String> {
         .map(|line| truncate_chars(line, 500))
 }
 
-const CODE_GRAPH_SKILL: &str = "\
-## Code graph skill
+const PLOUF_SKILL: &str = "\
+## Plouf code graph skill
 
-The code graph tool is enabled together with this skill. Use it to orient
+The Plouf tool is enabled together with this skill. Use Plouf to orient
 before reading files blindly:
 
-- On first use in a repository, or after large refactors, run the code graph tool with
+- On first use in a repository, or after large refactors, run Plouf with
   {\"action\":\"index\"} from the repository root to build/refresh the graph index.
-- Use orient/find/sig/body/callers/uses/missing actions to locate definitions and
+- Use Plouf orient/find/sig/body/callers/uses/missing to locate definitions and
   understand blast radius before editing or reporting a finding.
-- Use twin and tests actions to find duplicated behaviour and existing test coverage.
-- Use grep when you need a symbol-aware search; fall back to Grep/Read for
+- Use Plouf twin and tests to find duplicated behaviour and existing test coverage.
+- Use Plouf grep when you need a symbol-aware search; fall back to Grep/Read for
   non-code files or when the index is unavailable.
-- If the code graph binary is missing or the index cannot be built, fall back to Read, Grep,
-  and FileTree instead of retrying the same failing code graph call.
+- If plouf-rs is missing or the index cannot be built, fall back to Read, Grep,
+  and FileTree instead of retrying the same failing Plouf call.
 ";
 
 pub(crate) fn catbus_identity(connector: &AiConnector) -> String {
@@ -2872,13 +2861,9 @@ pub(crate) fn catbus_identity(connector: &AiConnector) -> String {
     } else {
         format!("---\nAllowedTools: {tools}\n---\n{prompt}\n")
     };
-    if connector
-        .allowed_tools
-        .iter()
-        .any(|tool| tool == crate::data::CODE_GRAPH_TOOL)
-    {
+    if connector.allowed_tools.iter().any(|tool| tool == "Plouf") {
         identity.push('\n');
-        identity.push_str(CODE_GRAPH_SKILL);
+        identity.push_str(PLOUF_SKILL);
     }
     identity
 }
