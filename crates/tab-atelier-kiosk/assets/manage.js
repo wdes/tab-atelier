@@ -62,6 +62,29 @@ async function loadRemotes() {
     token.className = `badge${remote.has_token ? " ok" : ""}`;
     token.textContent = remote.has_token ? "jeton" : "sans jeton";
 
+    // Where the BROWSER goes for this remote (a tunnel), apart from the address
+    // the Kiosk itself calls. Empty: the browser goes to `url`.
+    const publicUrl = document.createElement("span");
+    publicUrl.className = "url";
+    publicUrl.textContent = remote.public_url ? `→ navigateur : ${remote.public_url}` : "→ navigateur : même URL";
+    const editPublic = document.createElement("button");
+    editPublic.className = "link";
+    editPublic.textContent = "url publique";
+    editPublic.addEventListener("click", async () => {
+      const value = window.prompt("URL publique du navigateur (vide = même URL que l'API)", remote.public_url || "");
+      if (value === null) return;
+      try {
+        await api(`/kiosk/remotes/${encodeURIComponent(remote.id)}/public-url`, {
+          method: "POST",
+          body: { public_url: value },
+        });
+        status(`URL publique mise à jour : ${remote.label}`, "ok");
+        await loadRemotes();
+      } catch (err) {
+        status(err.message, "err");
+      }
+    });
+
     const select = document.createElement("button");
     select.className = "link spacer";
     select.textContent = selected === remote.id ? "sélectionné" : "onglets";
@@ -86,7 +109,7 @@ async function loadRemotes() {
       }
     });
 
-    li.append(label, url, token, select, forget);
+    li.append(label, url, publicUrl, token, editPublic, select, forget);
     list.append(li);
   }
 }
@@ -138,7 +161,12 @@ $("add-remote").addEventListener("submit", async (event) => {
   try {
     const { remote } = await api("/kiosk/remotes", {
       method: "POST",
-      body: { label: field("label"), url: field("url"), token: field("token") },
+      body: {
+        label: field("label"),
+        url: field("url"),
+        token: field("token"),
+        ...(field("public_url").trim() ? { public_url: field("public_url").trim() } : {}),
+      },
     });
     form.reset();
     status(`ajouté : ${remote.label}`, "ok");

@@ -323,7 +323,10 @@ pub async fn remote_tab_view(panes: &Panes, daemon: &Daemon, id: &str, tab: &str
         Err(RemoteError::NotFound) => return tab_atelier_api::problem(404, "no such server"),
         Err(_) => return tab_atelier_api::problem(503, "the servers are unavailable"),
     };
-    let base = remote.url.clone();
+    // The browser is sent to `public_url` when the remote sets one (a tunnel),
+    // and to `url` otherwise — while the daemon calls above and below keep
+    // using `url`, the address the Kiosk itself reaches.
+    let base = remote.browser_base().to_string();
     let share_path = format!("/tabs/by-id/{tab}/share");
     let caller = daemon.clone();
     let answered = tokio::task::spawn_blocking(move || caller.post(&remote, &share_path, &serde_json::json!({}))).await;

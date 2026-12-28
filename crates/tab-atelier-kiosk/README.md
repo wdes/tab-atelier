@@ -32,7 +32,8 @@ operator's — each read and written directly, behind its own token:
 | `POST /kiosk/remotes/<id>/intent/<slug>/launch` | open a worker tab on a remote for an intention |
 | `GET /catalog/list` | the skills catalogue (`{retired, skills}`) |
 | `GET /kiosk/remotes` | the servers the Kiosk shows (tokens redacted) |
-| `POST /kiosk/remotes` | add a server (label, url, token) |
+| `POST /kiosk/remotes` | add a server (label, url, token, optional public_url) |
+| `POST /kiosk/remotes/<id>/public-url` | the browser-facing base URL of a server (empty clears it) |
 | `POST /kiosk/remotes/<id>/remove` | forget a server |
 | `GET /kiosk/remotes/<id>/tabs` | a remote's tabs, reached with its token |
 | `POST /kiosk/remotes/<id>/tabs` | open a tab on a remote |
@@ -56,6 +57,14 @@ the Kiosk reaches that server **server-side**. The browser holds only the Kiosk
 token; a remote's token is never sent to a page, so a cross-site script on the
 Kiosk origin cannot walk off with the fleet's credentials. This mirrors the
 desktop app's `tab-atelier remote add`.
+
+A remote can also carry a **public URL** (`public_url`, optional): the base URL
+a *browser* is sent to for that server when the operator reaches it under
+another address than the Kiosk does — a tunnel, e.g. `https://box.example`.
+Opening a tab's viewer is a redirect from the Kiosk to the remote's
+`/tabs/by-id/<tab>/view`; that redirect goes to `public_url` when set and to
+`url` otherwise, while the Kiosk keeps calling `url` (the address it can
+reach — a Cloudflare Access tunnel refuses the Kiosk's server-side calls).
 
 ## Running it
 

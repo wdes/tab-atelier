@@ -33,9 +33,28 @@ pub struct Remote {
     pub label: String,
     /// Base URL of the remote's API: `http://host:port` or `https://host:port`.
     pub url: String,
+    /// Base URL the **browser** is sent to for this remote, when it reaches the
+    /// server under another address than the Kiosk does — a tunnel, e.g.
+    /// `https://example.org`. Empty means "same as `url`". The Kiosk itself
+    /// always calls `url`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub public_url: String,
     /// Bearer token for that server. Never leaves the Kiosk.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub token: String,
+}
+
+impl Remote {
+    /// The base URL a browser is sent to: [`Remote::public_url`] when set, else
+    /// [`Remote::url`].
+    #[must_use]
+    pub fn browser_base(&self) -> &str {
+        if self.public_url.is_empty() {
+            &self.url
+        } else {
+            &self.public_url
+        }
+    }
 }
 
 /// A remote as the settings screen sees it: everything but the token.
@@ -51,6 +70,9 @@ pub struct RemoteView {
     pub label: String,
     /// See [`Remote::url`].
     pub url: String,
+    /// See [`Remote::public_url`]; absent when no browser-facing URL is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
     /// Whether a token is set, without disclosing it.
     pub has_token: bool,
 }
@@ -61,6 +83,7 @@ impl From<&Remote> for RemoteView {
             id: remote.id.clone(),
             label: remote.label.clone(),
             url: remote.url.clone(),
+            public_url: (!remote.public_url.is_empty()).then(|| remote.public_url.clone()),
             has_token: !remote.token.is_empty(),
         }
     }
@@ -122,7 +145,7 @@ impl Remotes {
     /// [`RemoteError::Invalid`] for a missing label, a URL that is not http(s),
     /// or a duplicate label — two servers under one name is a list the operator
     /// cannot read.
-    pub fn add(&self, label: &str, url: &str, token: &str) -> Result<Remote, RemoteError> {
+    pub fn add(&self, label: &str, url: &str, token: &str, public_url: &str) -> Result<Remote, RemoteError> {
         let label = label.trim();
         let url = url.trim().trim_end_matches('/');
         if label.is_empty() {
@@ -133,6 +156,7 @@ impl Remotes {
                 "url {url:?} must start with http:// or https://"
             )));
         }
+        let public_url = clean_public_url(public_url)?;
         let mut remotes = self.list()?;
         if remotes.iter().any(|remote| remote.label.eq_ignore_ascii_case(label)) {
             return Err(RemoteError::Invalid(format!(
@@ -143,6 +167,7 @@ impl Remotes {
             id: random_hex(8).map_err(|_| RemoteError::Unavailable)?,
             label: label.to_string(),
             url: url.to_string(),
+            public_url,
             token: token.trim().to_string(),
         };
         remotes.push(remote.clone());
@@ -184,6 +209,27 @@ impl Remotes {
         Ok(updated)
     }
 
+    /// Replaces the browser-facing base URL of a remote — for sending the
+    /// browser through a tunnel without touching the address the Kiosk calls.
+    /// An empty value clears it (the browser is sent to `url` again).
+    ///
+    /// # Errors
+    ///
+    /// [`RemoteError::Invalid`] for a public URL that is not http(s), and
+    /// [`RemoteError::NotFound`] when no remote carries the id.
+    pub fn set_public_url(&self, id: &str, public_url: &str) -> Result<Remote, RemoteError> {
+        let public_url = clean_public_url(public_url)?;
+        let mut remotes = self.list()?;
+        let remote = remotes
+            .iter_mut()
+            .find(|remote| remote.id == id)
+            .ok_or(RemoteError::NotFound)?;
+        remote.public_url = public_url;
+        let updated = remote.clone();
+        self.save(&remotes)?;
+        Ok(updated)
+    }
+
     /// Writes the whole list, `0600` — it holds tokens.
     fn save(&self, remotes: &[Remote]) -> Result<(), RemoteError> {
         if let Some(dir) = self.path.parent() {
@@ -193,6 +239,18 @@ impl Remotes {
         fs::write(&self.path, json).map_err(|_| RemoteError::Unavailable)?;
         crate::config::set_owner_only(&self.path).map_err(|_| RemoteError::Unavailable)
     }
+}
+
+/// A browser-facing base URL, trimmed: empty (none) or http(s). A typo like
+/// `example.org` would otherwise become a relative redirect in the browser.
+fn clean_public_url(public_url: &str) -> Result<String, RemoteError> {
+    let public_url = public_url.trim().trim_end_matches('/');
+    if !public_url.is_empty() && !public_url.starts_with("http://") && !public_url.starts_with("https://") {
+        return Err(RemoteError::Invalid(format!(
+            "public_url {public_url:?} must start with http:// or https://"
+        )));
+    }
+    Ok(public_url.to_string())
 }
 
 #[cfg(test)]
@@ -226,12 +284,12 @@ mod tests {
     fn add_persists_and_generates_an_id() {
         let remotes = store("add");
         let a = remotes
-            .add("build-box", "http://10.0.0.1:7890/", "tok-a")
+            .add("build-box", "http://10.0.0.1:7890/", "tok-a", "")
             .expect("add a");
         assert_eq!(a.url, "http://10.0.0.1:7890", "a trailing slash is trimmed");
         assert_eq!(a.id.len(), 16, "8 bytes of hex");
         let b = remotes
-            .add("colossus", "https://box.example:7890", "tok-b")
+            .add("colossus", "https://box.example:7890", "tok-b", "")
             .expect("add b");
         assert_ne!(a.id, b.id);
 
@@ -247,16 +305,16 @@ mod tests {
     fn add_validates() {
         let remotes = store("validate");
         assert!(matches!(
-            remotes.add("", "http://x:1", "t"),
+            remotes.add("", "http://x:1", "t", ""),
             Err(RemoteError::Invalid(_))
         ));
         assert!(matches!(
-            remotes.add("a", "ftp://x:1", "t"),
+            remotes.add("a", "ftp://x:1", "t", ""),
             Err(RemoteError::Invalid(_))
         ));
-        remotes.add("a", "http://x:1", "t").expect("add a");
+        remotes.add("a", "http://x:1", "t", "").expect("add a");
         assert!(
-            matches!(remotes.add("A", "http://y:1", "t"), Err(RemoteError::Invalid(_))),
+            matches!(remotes.add("A", "http://y:1", "t", ""), Err(RemoteError::Invalid(_))),
             "labels are unique case-insensitively"
         );
     }
@@ -265,8 +323,8 @@ mod tests {
     #[test]
     fn remove_takes_one() {
         let remotes = store("remove");
-        let a = remotes.add("a", "http://a:1", "t").expect("add");
-        remotes.add("b", "http://b:1", "t").expect("add");
+        let a = remotes.add("a", "http://a:1", "t", "").expect("add");
+        remotes.add("b", "http://b:1", "t", "").expect("add");
         let removed = remotes.remove(&a.id).expect("remove");
         assert_eq!(removed.label, "a");
         let left = remotes.list().expect("list");
@@ -279,7 +337,7 @@ mod tests {
     #[test]
     fn a_token_can_be_rotated() {
         let remotes = store("rotate");
-        let a = remotes.add("a", "http://a:1", "old").expect("add");
+        let a = remotes.add("a", "http://a:1", "old", "").expect("add");
         let updated = remotes.set_token(&a.id, "new").expect("rotate");
         assert_eq!(updated.token, "new");
         assert_eq!(updated.label, "a");
@@ -294,6 +352,7 @@ mod tests {
             id: "i".to_string(),
             label: "l".to_string(),
             url: "http://x:1".to_string(),
+            public_url: "https://box.example".to_string(),
             token: "secret".to_string(),
         };
         let view = super::RemoteView::from(&remote);
@@ -305,13 +364,102 @@ mod tests {
         );
     }
 
+    /// A remote can carry a browser-facing URL besides the address the Kiosk
+    /// calls; the browser is sent there, the Kiosk keeps calling `url`.
+    #[test]
+    fn a_browser_facing_url_sits_beside_the_api_url() {
+        let remotes = store("public");
+        let a = remotes
+            .add("home", "http://127.0.0.1:7890", "t", " https://box.example/ ")
+            .expect("add");
+        assert_eq!(a.public_url, "https://box.example", "trimmed, trailing slash gone");
+        assert_eq!(a.url, "http://127.0.0.1:7890", "the api url is untouched");
+        assert_eq!(
+            a.browser_base(),
+            "https://box.example",
+            "the browser goes to the public url"
+        );
+
+        let b = remotes
+            .add("plain", "http://127.0.0.1:7891", "t", "")
+            .expect("add plain");
+        assert_eq!(b.public_url, "");
+        assert_eq!(
+            b.browser_base(),
+            "http://127.0.0.1:7891",
+            "no public url: the api url is used"
+        );
+
+        assert!(matches!(
+            remotes.add("bad", "http://x:1", "t", "box.example"),
+            Err(RemoteError::Invalid(_))
+        ));
+
+        // Set or clear it on an existing remote without rotating the token.
+        let updated = remotes.set_public_url(&a.id, "https://tunnel.example").expect("set");
+        assert_eq!(updated.public_url, "https://tunnel.example");
+        assert_eq!(updated.token, "t", "the token is untouched");
+        assert_eq!(remotes.get(&a.id).expect("get").public_url, "https://tunnel.example");
+        let cleared = remotes.set_public_url(&a.id, "").expect("clear");
+        assert_eq!(
+            cleared.browser_base(),
+            "http://127.0.0.1:7890",
+            "cleared: back to the api url"
+        );
+        assert_eq!(remotes.set_public_url("nope", "https://x"), Err(RemoteError::NotFound));
+        assert!(matches!(
+            remotes.set_public_url(&a.id, "ftp://x"),
+            Err(RemoteError::Invalid(_))
+        ));
+    }
+
+    /// A remotes.json written before `public_url` existed still reads.
+    #[test]
+    fn a_file_without_public_url_still_reads() {
+        let dir = scratch("legacy");
+        let path = dir.join("remotes.json");
+        fs::write(
+            &path,
+            r#"[{"id":"abc","label":"old","url":"http://127.0.0.1:7890","token":"t"}]"#,
+        )
+        .expect("write");
+        let remotes = Remotes { path };
+        let listed = remotes.list().expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].public_url, "", "absent means empty");
+        assert_eq!(listed[0].browser_base(), "http://127.0.0.1:7890");
+    }
+
+    /// The list view carries the public URL (absent when empty).
+    #[test]
+    fn the_view_carries_the_public_url() {
+        let with = super::RemoteView::from(&Remote {
+            id: "i".to_string(),
+            label: "l".to_string(),
+            url: "http://x:1".to_string(),
+            public_url: "https://box.example".to_string(),
+            token: String::new(),
+        });
+        let json = serde_json::to_string(&with).expect("serialize");
+        assert!(json.contains(r#""public_url":"https://box.example""#), "{json}");
+        let without = super::RemoteView::from(&Remote {
+            id: "i".to_string(),
+            label: "l".to_string(),
+            url: "http://x:1".to_string(),
+            public_url: String::new(),
+            token: String::new(),
+        });
+        let json = serde_json::to_string(&without).expect("serialize");
+        assert!(!json.contains("public_url"), "empty is left out: {json}");
+    }
+
     /// The file is owner-only, since it holds tokens.
     #[cfg(unix)]
     #[test]
     fn the_store_is_owner_only() {
         use std::os::unix::fs::PermissionsExt as _;
         let remotes = store("mode");
-        remotes.add("a", "http://a:1", "t").expect("add");
+        remotes.add("a", "http://a:1", "t", "").expect("add");
         let mode = fs::metadata(&remotes.path).expect("stat").permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "the token store is not world-readable");
     }

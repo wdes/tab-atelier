@@ -40,7 +40,7 @@ use crate::panes::Panes;
 use crate::resources::{
     AddRemoteRequest, AskRequest, BroadcastStarted, Cards, CatalogEdited, CatalogList, CatalogVisibility, DecisionOne,
     Decisions, Doc, Fleet, IntentBody, IntentList, IntentOne, IntentPromoted, IntentRequest, NewIntentRequest,
-    RemoteAdded, RemoteRemoved, Remotes, Reports, TabClosed, TabLaunched, TranchRequest,
+    RemoteAdded, RemoteRemoved, Remotes, Reports, SetPublicUrlRequest, TabClosed, TabLaunched, TranchRequest,
 };
 use crate::server;
 
@@ -252,7 +252,25 @@ fn remotes_list(panes: &State<Panes>, _actor: Actor<KioskAuth>) -> Answer<Remote
 #[openapi(tag = "remotes")]
 #[post("/kiosk/remotes", data = "<body>")]
 fn remote_add(panes: &State<Panes>, _actor: Actor<KioskAuth>, body: Json<AddRemoteRequest>) -> Answer<RemoteAdded> {
-    panes.remote_add(&body.label, &body.url, &body.token)
+    panes.remote_add(
+        &body.label,
+        &body.url,
+        &body.token,
+        body.public_url.as_deref().unwrap_or(""),
+    )
+}
+
+/// `POST /kiosk/remotes/<id>/public-url` — where a browser is sent for this
+/// server (a tunnel), apart from the address the Kiosk calls.
+#[openapi(tag = "remotes")]
+#[post("/kiosk/remotes/<id>/public-url", data = "<body>")]
+fn remote_set_public_url(
+    panes: &State<Panes>,
+    _actor: Actor<KioskAuth>,
+    id: &str,
+    body: Json<SetPublicUrlRequest>,
+) -> Answer<RemoteAdded> {
+    panes.remote_set_public_url(id, &body.public_url)
 }
 
 /// `POST /kiosk/remotes/<id>/remove` — forget a server.
@@ -415,6 +433,7 @@ pub fn all() -> (
         catalog_restore,
         remotes_list,
         remote_add,
+        remote_set_public_url,
         remote_remove,
         fleet,
         remote_cards,
