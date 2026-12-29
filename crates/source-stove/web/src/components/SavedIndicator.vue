@@ -8,8 +8,10 @@ withDefaults(
     saved: boolean
     title?: string
     savingTitle?: string
+    savedLabel?: string
+    savingLabel?: string
   }>(),
-  { title: 'Saved', savingTitle: 'Saving...' },
+  { title: 'Saved', savingTitle: 'Saving...', savedLabel: 'Saved', savingLabel: 'Saving...' },
 )
 </script>
 
@@ -28,6 +30,6 @@ withDefaults(
       aria-hidden="true"
     ></span>
     <MdIcon v-else name="approved" :size="18" />
-    <span>{{ saving ? 'Saving...' : 'Saved' }}</span>
+    <span>{{ saving ? savingLabel : savedLabel }}</span>
   </span>
 </template>

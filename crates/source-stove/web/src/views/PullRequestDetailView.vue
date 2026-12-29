@@ -1200,8 +1200,10 @@ function reviewStateClass(state: string | null | undefined): string {
         <SavedIndicator
           :saving="reviewSaving"
           :saved="reviewSaved"
-          title="Review saved"
-          saving-title="Saving review..."
+          title="Review published"
+          saving-title="Publishing review..."
+          saved-label="Published"
+          saving-label="Publishing..."
         />
         <a
           class="btn btn-outline-dark"
