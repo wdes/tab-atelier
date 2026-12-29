@@ -123,6 +123,8 @@ fn data_store_roundtrips_and_views_hide_secrets() {
         last_sync_at: Some(20),
         last_error: None,
         token_scopes: crate::data::TokenScopeInfo::default(),
+        quota_remaining: None,
+        quota_remaining_at: None,
     };
     let repository = Repository {
         id: "source-1:101".to_owned(),
@@ -152,6 +154,7 @@ fn data_store_roundtrips_and_views_hide_secrets() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let user = store.user_mut("alice");
     user.sources.push(source);
@@ -431,6 +434,7 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let detail = registry
         .get("github")
@@ -585,6 +589,7 @@ fn gitea_pull_request_detail_includes_comments_and_resolved_threads() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let detail = registry
         .get("gitea")
@@ -704,6 +709,7 @@ fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let detail = registry
         .get("gitlab")
@@ -815,6 +821,7 @@ fn apply_event_publishes_scoped_realtime_update_for_matching_instance() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let repo_two = Repository {
         id: "repo-two".to_owned(),
@@ -1305,6 +1312,7 @@ fn update_github_actions_script_produces_diff_output() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let action = crate::workflows::find("update-gh-actions").unwrap();
     let inputs = BTreeMap::new();
@@ -1398,6 +1406,7 @@ fn open_pr_workflow_opens_pull_requests_on_github_gitea_and_gitlab() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let update_workflow = crate::workflows::find("update-gh-actions").unwrap();
     let no_inputs = BTreeMap::new();
@@ -1652,6 +1661,7 @@ fn validate_yaml_action_validates_text_and_repository_files() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let mut inputs = BTreeMap::new();
     inputs.insert(
@@ -1797,6 +1807,8 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
         last_sync_at: None,
         last_error: None,
         token_scopes: crate::data::TokenScopeInfo::default(),
+        quota_remaining: None,
+        quota_remaining_at: None,
     };
     {
         let mut data = state.lock_data();
@@ -1826,6 +1838,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         user.repositories.push(Repository {
             id: "repo-gitlab".to_owned(),
@@ -1850,6 +1863,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -2392,6 +2406,7 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let provider = registry.get("github").unwrap();
     let mut issues = provider
@@ -2621,6 +2636,7 @@ fn http_api_repository_issues_pull_requests_and_icons() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -2724,6 +2740,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -2917,6 +2934,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -3116,6 +3134,7 @@ fn outbound_http_records_provider_routes_actors_and_errors() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let provider = registry.get("github").unwrap();
     provider
@@ -3282,6 +3301,7 @@ fn gitea_disabled_issues_counts_as_zero() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let counts = registry
         .get("gitea")
@@ -3551,7 +3571,16 @@ fn handle_connection(
 
 fn github_mock() -> MockServer {
     MockServer::start(|request| {
-        if request.path.starts_with("/api/v3/user/repos") {
+        if request.method == "POST" && request.path == "/api/graphql" {
+            MockResponse::json(json!({
+                "data": {
+                    "repository": {
+                        "issues": { "totalCount": 5 },
+                        "pullRequests": { "totalCount": 2 }
+                    }
+                }
+            }))
+        } else if request.path.starts_with("/api/v3/user/repos") {
             MockResponse::json(json!([
                 {
                     "id": 101,
@@ -3572,10 +3601,16 @@ fn github_mock() -> MockServer {
                     "archived": true
                 }
             ]))
-        } else if request.path.starts_with("/api/v3/search/issues") && request.path.contains("is%3Aissue") {
-            MockResponse::json(json!({ "total_count": 5 }))
-        } else if request.path.starts_with("/api/v3/search/issues") && request.path.contains("is%3Apr") {
-            MockResponse::json(json!({ "total_count": 2 }))
+        } else if request.path.contains("/issues?") && request.path.contains("per_page=1") {
+            MockResponse::json(json!([{ "number": 1 }])).with_header(
+                "Link",
+                "<https://api.github.test/repos/acme/widget/issues?state=open&per_page=1&page=7>; rel=\"last\"",
+            )
+        } else if request.path.contains("/pulls?") && request.path.contains("per_page=1") {
+            MockResponse::json(json!([{ "number": 1 }])).with_header(
+                "Link",
+                "<https://api.github.test/repos/acme/widget/pulls?state=open&per_page=1&page=2>; rel=\"last\"",
+            )
         } else {
             MockResponse {
                 status: 404,
@@ -3671,6 +3706,8 @@ fn source_for(provider: &str, base_url: &str) -> Source {
         last_sync_at: None,
         last_error: None,
         token_scopes,
+        quota_remaining: None,
+        quota_remaining_at: None,
     }
 }
 
@@ -3725,6 +3762,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     assert_eq!(
         provider
@@ -3770,6 +3808,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     assert_eq!(
         provider
@@ -3815,6 +3854,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     assert_eq!(
         provider
@@ -3857,6 +3897,7 @@ fn poll_all_imap_refreshes_counts_from_new_mail() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         user.imap_accounts.push(ImapAccount {
             id: "imap-poll".to_owned(),
@@ -4018,6 +4059,7 @@ fn apply_event_refreshes_only_enabled_repositories() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let disabled = Repository {
         id: "repo-disabled".to_owned(),
@@ -4364,6 +4406,7 @@ fn gitea_pull_request_detail_reads_raw_diff_without_inline_patch() {
         has_issues: Some(true),
         has_pull_requests: Some(true),
         has_actions: None,
+        open_issues_count: None,
     };
     let detail = registry
         .get("gitea")
@@ -4476,6 +4519,7 @@ fn providers_fetch_repository_file_bytes_at_ref() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
 
     let github_source = source_for("github", &github.base_url);
@@ -4603,6 +4647,7 @@ fn pull_request_image_endpoint_proxies_bytes_with_safe_headers() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -4791,6 +4836,7 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -5533,6 +5579,7 @@ fn http_api_refreshes_token_scopes_and_workflow_preflight_refuses() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -5739,6 +5786,7 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
 
     let github_mock = MockServer::start(|request| {
@@ -5897,6 +5945,7 @@ fn providers_assign_pull_request_to_self() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
 
     let github_mock = MockServer::start(|request| {
@@ -6031,6 +6080,7 @@ fn providers_list_and_update_repository_labels() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let labels = registry
         .get("github")
@@ -6265,6 +6315,7 @@ fn providers_list_and_update_repository_milestones() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let milestones = registry
         .get("github")
@@ -6524,6 +6575,7 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -6790,6 +6842,7 @@ fn pull_request_list_defers_and_caches_assignees() {
             has_issues: None,
             has_pull_requests: None,
             has_actions: None,
+            open_issues_count: None,
         });
         data.save().unwrap();
     }
@@ -6844,6 +6897,7 @@ fn providers_fetch_pull_request_assignees_on_demand() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     let github = MockServer::start(|request| {
         if request.method == "GET" && request.path == "/api/v3/repos/acme/widget/pulls/20" {
@@ -6935,6 +6989,7 @@ fn repository_favorites_toggle_and_sort_first() {
         has_issues: None,
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: None,
     };
     {
         let mut data = state.lock_data();
@@ -6999,4 +7054,382 @@ fn repository_favorites_toggle_and_sort_first() {
     assert_eq!(toggled["favorite"], false);
     let (_, list) = request_json(&client, &cookie, Method::Get, "/api/repositories", None);
     assert_eq!(paths(&list), vec!["acme/alpha", "acme/beta"]);
+}
+
+#[test]
+fn provider_rate_limit_403_blocks_repeat_requests() {
+    let reset = crate::util::now_unix() + 120;
+    let mock = MockServer::start(move |request| {
+        if request.path.starts_with("/api/v3/user/repos") {
+            MockResponse {
+                status: 403,
+                headers: vec![
+                    ("x-ratelimit-remaining".to_owned(), "0".to_owned()),
+                    ("x-ratelimit-reset".to_owned(), reset.to_string()),
+                ],
+                body: json!({"message":"API rate limit exceeded for user ID 1"}).to_string(),
+            }
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: json!({"error":"not found"}).to_string(),
+            }
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("github", &mock.base_url);
+    let actor = AuditActor::user("alice");
+    let provider = registry.get("github").unwrap();
+
+    let first = provider
+        .list_repositories(&source, &actor)
+        .expect_err("403 rate limit should fail");
+    let message = first.to_string();
+    assert!(message.contains("rate limit exceeded (HTTP 403)"));
+    assert!(message.contains("retry in "));
+    assert!(message.contains("API rate limit exceeded for user ID 1"));
+    assert_eq!(mock.requests().len(), 1);
+
+    let second = provider
+        .list_repositories(&source, &actor)
+        .expect_err("cached rate limit should fail before sending");
+    assert!(second.to_string().contains("rate limit exceeded"));
+    assert!(second.to_string().contains("retry in "));
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[test]
+fn provider_rate_limit_headers_stop_next_request() {
+    let reset = crate::util::now_unix() + 120;
+    let mock = MockServer::start(move |request| {
+        if request.method == "POST" && request.path == "/api/graphql" {
+            MockResponse::json(json!({
+                "data": {
+                    "repository": {
+                        "issues": { "totalCount": 1 },
+                        "pullRequests": { "totalCount": 1 }
+                    }
+                }
+            }))
+            .with_header("x-ratelimit-limit", "5000")
+            .with_header("x-ratelimit-remaining", "0")
+            .with_header("x-ratelimit-reset", &reset.to_string())
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: json!({"error":"not found"}).to_string(),
+            }
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("github", &mock.base_url);
+    let actor = AuditActor::user("alice");
+    let provider = registry.get("github").unwrap();
+    let repo = Repository {
+        id: "source-github:101".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "101".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: None,
+        has_pull_requests: None,
+        has_actions: None,
+        open_issues_count: None,
+    };
+    let counts = provider.fetch_counts(&source, &repo, &actor).unwrap();
+    assert_eq!(counts, ProviderCounts { issues: 1, open_prs: 1 });
+    assert_eq!(mock.requests().len(), 1);
+    let error = provider
+        .fetch_counts(&source, &repo, &actor)
+        .expect_err("exhausted quota should stop next request");
+    let message = error.to_string();
+    assert!(message.contains("GitHub repository counts"));
+    assert!(message.contains("rate limit exceeded"));
+    assert!(message.contains("retry in "));
+    assert_eq!(mock.requests().len(), 1);
+}
+
+#[test]
+fn github_zero_open_items_skips_count_requests() {
+    let mock = MockServer::start(|_| MockResponse {
+        status: 500,
+        headers: Vec::new(),
+        body: "{\"error\":\"unexpected request\"}".to_owned(),
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("github", &mock.base_url);
+    let repo = Repository {
+        id: "source-github:102".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "102".to_owned(),
+        path: "acme/empty".to_owned(),
+        name: "empty".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/empty".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: Some(true),
+        has_pull_requests: None,
+        has_actions: None,
+        open_issues_count: Some(0),
+    };
+    let counts = registry
+        .get("github")
+        .unwrap()
+        .fetch_counts(&source, &repo, &AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(counts.issues, 0);
+    assert_eq!(counts.open_prs, 0);
+    assert!(mock.requests().is_empty());
+}
+
+fn scheduler_repository(id: &str, refreshed_at: Option<u64>, last_event_at: Option<u64>) -> Repository {
+    Repository {
+        id: id.to_owned(),
+        source_id: "source-github:1".to_owned(),
+        provider: "github".to_owned(),
+        external_id: id.to_owned(),
+        path: format!("acme/{id}"),
+        name: id.to_owned(),
+        description: None,
+        web_url: format!("https://github.test/acme/{id}"),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts {
+            refreshed_at,
+            ..RepoCounts::default()
+        },
+        last_event_at,
+        has_issues: Some(true),
+        has_pull_requests: None,
+        has_actions: None,
+        open_issues_count: None,
+    }
+}
+
+#[test]
+fn repository_refresh_prefers_hottest_and_round_robins_cold() {
+    use crate::config::RepositoryRefreshConfig;
+    let now = 10_000_u64;
+    let config = RepositoryRefreshConfig {
+        interval: std::time::Duration::from_mins(1),
+        hot_window_secs: 3_600,
+        hot_interval_secs: 300,
+        cold_interval_secs: 1_800,
+    };
+    let repo_a = scheduler_repository("a", None, Some(now - 60));
+    let repo_b = scheduler_repository("b", None, Some(now - 600));
+    let repo_cold = scheduler_repository("cold", None, None);
+    let candidates = vec![("alice".to_owned(), vec![repo_cold.clone(), repo_b.clone(), repo_a])];
+    let selected = crate::service::next_repository_refresh(&candidates, now, &config).unwrap();
+    assert_eq!(selected.repository_id, "a");
+
+    // Recently refreshed hot repo is skipped; the next hottest one wins.
+    let hot_a = scheduler_repository("a", Some(now - 100), Some(now - 60));
+    let candidates = vec![("alice".to_owned(), vec![repo_cold.clone(), repo_b, hot_a])];
+    let selected = crate::service::next_repository_refresh(&candidates, now, &config).unwrap();
+    assert_eq!(selected.repository_id, "b");
+
+    // With no hot repo due, cold repos round-robin by oldest refresh time.
+    let hot_a = scheduler_repository("a", Some(now - 100), Some(now - 60));
+    let hot_b = scheduler_repository("b", Some(now - 200), Some(now - 600));
+    let cold_due = scheduler_repository("cold-due", Some(now - 2_000), None);
+    let candidates = vec![("alice".to_owned(), vec![cold_due.clone(), repo_cold, hot_a, hot_b])];
+    let selected = crate::service::next_repository_refresh(&candidates, now, &config).unwrap();
+    assert_eq!(selected.repository_id, "cold");
+    let cold_updated = scheduler_repository("cold", Some(now), None);
+    let candidates = vec![(
+        "alice".to_owned(),
+        vec![
+            cold_due,
+            cold_updated,
+            scheduler_repository("a", Some(now - 100), Some(now - 60)),
+        ],
+    )];
+    let selected = crate::service::next_repository_refresh(&candidates, now, &config).unwrap();
+    assert_eq!(selected.repository_id, "cold-due");
+}
+
+#[test]
+fn gitea_zero_open_items_skips_count_requests() {
+    let mock = MockServer::start(|_| MockResponse {
+        status: 500,
+        headers: Vec::new(),
+        body: "{\"error\":\"unexpected request\"}".to_owned(),
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("gitea", &mock.base_url);
+    let repo = Repository {
+        id: "repo-gitea:zero".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "10".to_owned(),
+        path: "org/empty".to_owned(),
+        name: "empty".to_owned(),
+        description: None,
+        web_url: "https://gitea.test/org/empty".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: Some(true),
+        has_pull_requests: Some(true),
+        has_actions: None,
+        open_issues_count: Some(0),
+    };
+    let counts = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_counts(&source, &repo, &AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(counts.issues, 0);
+    assert_eq!(counts.open_prs, 0);
+    assert!(mock.requests().is_empty());
+}
+
+#[test]
+fn data_store_records_source_quota() {
+    let dir = test_support::ScratchDir::new("quota");
+    let path = dir.path().join("data.json");
+    let mut store = DataStore::load(&path).unwrap();
+    let source = Source {
+        id: "source-quota".to_owned(),
+        provider: "github".to_owned(),
+        label: "Work".to_owned(),
+        base_url: "https://github.com".to_owned(),
+        username: "alice".to_owned(),
+        token: "quota-secret-token".to_owned(),
+        created_at: 10,
+        last_sync_at: None,
+        last_error: None,
+        token_scopes: crate::data::TokenScopeInfo::default(),
+        quota_remaining: None,
+        quota_remaining_at: None,
+    };
+    store.user_mut("alice").sources.push(source);
+    assert!(store.record_source_quota(
+        "github",
+        "api.github.com",
+        &["Bearer quota-secret-token".to_owned()],
+        42,
+        1234,
+    ));
+    let stored = &store.user("alice").unwrap().sources[0];
+    assert_eq!(stored.quota_remaining, Some(42));
+    assert_eq!(stored.quota_remaining_at, Some(1234));
+    store.save().unwrap();
+    let loaded = DataStore::load(&path).unwrap();
+    assert_eq!(loaded.user("alice").unwrap().sources[0].quota_remaining, Some(42));
+    assert!(!store.record_source_quota(
+        "gitlab",
+        "api.github.com",
+        &["Bearer quota-secret-token".to_owned()],
+        41,
+        1235,
+    ));
+}
+
+#[test]
+fn provider_quota_sink_observes_response_headers() {
+    use crate::providers::{QuotaSink, QuotaUpdate};
+    let reset = crate::util::now_unix() + 60;
+    let mock = MockServer::start(move |request| {
+        if request.path.contains("/issues?") || request.path.contains("/pulls?") {
+            MockResponse::json(json!([]))
+                .with_header("X-Total-Count", "0")
+                .with_header("x-ratelimit-remaining", "17")
+                .with_header("x-ratelimit-reset", &reset.to_string())
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: json!({"error":"not found"}).to_string(),
+            }
+        }
+    });
+    let updates = std::sync::Arc::new(std::sync::Mutex::new(Vec::<QuotaUpdate>::new()));
+    let sink_updates = std::sync::Arc::clone(&updates);
+    let sink: QuotaSink = std::sync::Arc::new(move |update| {
+        sink_updates.lock().unwrap().push(update);
+    });
+    let registry = ProviderRegistry::builtin_with_quota(std::sync::Arc::new(AuditLog::memory()), Some(sink));
+    let source = source_for("gitea", &mock.base_url);
+    let repo = Repository {
+        id: "repo-gitea:quota".to_owned(),
+        source_id: source.id.clone(),
+        provider: "gitea".to_owned(),
+        external_id: "11".to_owned(),
+        path: "org/tool".to_owned(),
+        name: "tool".to_owned(),
+        description: None,
+        web_url: "https://gitea.test/org/tool".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: Some(true),
+        has_pull_requests: Some(true),
+        has_actions: None,
+        open_issues_count: None,
+    };
+    let counts = registry
+        .get("gitea")
+        .unwrap()
+        .fetch_counts(&source, &repo, &AuditActor::user("alice"))
+        .unwrap();
+    assert_eq!(counts.issues, 0);
+    assert_eq!(counts.open_prs, 0);
+    let updates = updates.lock().unwrap();
+    assert!(!updates.is_empty());
+    let update = &updates[0];
+    assert_eq!(update.provider, "gitea");
+    assert_eq!(update.remaining, 17);
+    assert!(
+        update
+            .credential_values
+            .iter()
+            .any(|value| value.contains(&source.token))
+    );
 }

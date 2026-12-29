@@ -25,9 +25,9 @@ pub struct GiteaProvider {
 }
 
 impl GiteaProvider {
-    pub fn new(audit: Arc<AuditLog>) -> Self {
+    pub fn new(audit: Arc<AuditLog>, quota_sink: Option<http::QuotaSink>) -> Self {
         Self {
-            http: OutboundHttp::new("gitea", audit),
+            http: OutboundHttp::new("gitea", audit, quota_sink),
         }
     }
 
@@ -335,6 +335,9 @@ impl Provider for GiteaProvider {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<ProviderCounts, ProviderError> {
+        if repository.open_issues_count == Some(0) {
+            return Ok(ProviderCounts { issues: 0, open_prs: 0 });
+        }
         let issues = if repository.has_issues == Some(false) {
             Some(0)
         } else {
@@ -1346,6 +1349,13 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
     let has_issues = item.get("has_issues").and_then(Value::as_bool);
     let has_pull_requests = item.get("has_pull_requests").and_then(Value::as_bool);
     let has_actions = item.get("has_actions").and_then(Value::as_bool);
+    let open_issues = item.get("open_issues_count").and_then(Value::as_u64);
+    let open_prs = item.get("open_pr_counter").and_then(Value::as_u64);
+    let open_issues_count = match (open_issues, open_prs) {
+        (Some(issues), Some(prs)) => Some(issues.saturating_add(prs)),
+        _ if has_issues == Some(false) && has_pull_requests == Some(false) => Some(0),
+        _ => None,
+    };
     Ok(RemoteRepository {
         external_id: id_string(item, context)?,
         path,
@@ -1358,6 +1368,7 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         has_issues,
         has_pull_requests,
         has_actions,
+        open_issues_count,
     })
 }
 

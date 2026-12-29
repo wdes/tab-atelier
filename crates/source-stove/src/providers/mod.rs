@@ -27,6 +27,7 @@ use crate::data::{Repository, Source, TokenScopeInfo};
 use self::gitea::GiteaProvider;
 use self::github::GitHubProvider;
 use self::gitlab::GitLabProvider;
+pub use self::http::{QuotaSink, QuotaUpdate};
 
 /// A provider error suitable for storing on a source or returning to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,6 +250,7 @@ pub struct RemoteRepository {
     pub has_issues: Option<bool>,
     pub has_pull_requests: Option<bool>,
     pub has_actions: Option<bool>,
+    pub open_issues_count: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
@@ -950,13 +952,19 @@ impl ProviderRegistry {
     /// Build the registry with the built-in providers.
     #[must_use]
     pub fn builtin(audit: Arc<AuditLog>) -> Self {
+        Self::builtin_with_quota(audit, None)
+    }
+
+    /// Build the registry with a shared quota-observation callback.
+    #[must_use]
+    pub fn builtin_with_quota(audit: Arc<AuditLog>, quota_sink: Option<QuotaSink>) -> Self {
         let mut registry = Self {
             providers: Vec::new(),
             descriptors: BTreeMap::new(),
         };
-        registry.register(Box::new(GiteaProvider::new(Arc::clone(&audit))));
-        registry.register(Box::new(GitLabProvider::new(Arc::clone(&audit))));
-        registry.register(Box::new(GitHubProvider::new(audit)));
+        registry.register(Box::new(GiteaProvider::new(Arc::clone(&audit), quota_sink.clone())));
+        registry.register(Box::new(GitLabProvider::new(Arc::clone(&audit), quota_sink.clone())));
+        registry.register(Box::new(GitHubProvider::new(audit, quota_sink)));
         registry
     }
 

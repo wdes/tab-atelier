@@ -4,12 +4,14 @@
 
 #![allow(clippy::significant_drop_tightening)]
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::audit::{AuditActor, AuditEntry};
+use crate::config::RepositoryRefreshConfig;
 use crate::data::{
     AiConnector, CachedIssues, CachedPullRequests, CachedRepositoryLabels, CachedRepositoryMilestones,
     CloneRootTestResponse, ImapAccount, ImapAccountView, ImapFolder, InternalReviewBudgetUsage, InternalReviewView,
@@ -214,6 +216,7 @@ fn sync_source_repositories(
                         has_issues: remote.has_issues,
                         has_pull_requests: remote.has_pull_requests,
                         has_actions: remote.has_actions,
+                        open_issues_count: remote.open_issues_count,
                         available: true,
                         setup: false,
                         dismissed: false,
@@ -364,6 +367,130 @@ pub(crate) fn refresh_counts(
         .find(|repository| repository.id == repository_id)
         .ok_or_else(|| "repository not found".to_owned())?;
     Ok(repository_view(state, user, stored_repository))
+}
+
+/// Target selected for one background repository refresh.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepositoryRefreshTarget {
+    pub username: String,
+    pub repository_id: String,
+}
+
+const fn repository_needs_background_refresh(repository: &Repository) -> bool {
+    repository.setup && !repository.dismissed && repository.available && !repository.archived
+}
+
+fn repository_refresh_due(repository: &Repository, now: u64, interval_secs: u64) -> bool {
+    repository
+        .counts
+        .refreshed_at
+        .is_none_or(|refreshed_at| now.saturating_sub(refreshed_at) >= interval_secs)
+}
+
+/// Pick the next repository to refresh in the background.
+///
+/// Hot repositories are those with the most recent stored events inside the
+/// hot window; among due hot repositories the most recent event wins. When no
+/// hot repository is due, cold repositories are round-robined by their oldest
+/// refresh timestamp.
+#[must_use]
+pub(crate) fn next_repository_refresh(
+    candidates: &[(String, Vec<Repository>)],
+    now: u64,
+    config: &RepositoryRefreshConfig,
+) -> Option<RepositoryRefreshTarget> {
+    let mut hot: Option<(Reverse<u64>, u64, &str, &str, &Repository)> = None;
+    let mut cold: Option<(u64, &str, &str, &Repository)> = None;
+    for (username, repositories) in candidates {
+        for repository in repositories {
+            if !repository_needs_background_refresh(repository) {
+                continue;
+            }
+            let refreshed_at = repository.counts.refreshed_at.unwrap_or(0);
+            let hot_event = repository
+                .last_event_at
+                .filter(|event_at| now.saturating_sub(*event_at) <= config.hot_window_secs);
+            if let Some(event_at) = hot_event {
+                if repository_refresh_due(repository, now, config.hot_interval_secs) {
+                    let key = (
+                        Reverse(event_at),
+                        refreshed_at,
+                        username.as_str(),
+                        repository.id.as_str(),
+                    );
+                    if hot
+                        .as_ref()
+                        .is_none_or(|(current_event, current_refreshed, current_user, current_id, _)| {
+                            key < (*current_event, *current_refreshed, *current_user, *current_id)
+                        })
+                    {
+                        hot = Some((Reverse(event_at), refreshed_at, username, &repository.id, repository));
+                    }
+                }
+            } else if repository_refresh_due(repository, now, config.cold_interval_secs) {
+                let key = (refreshed_at, username.as_str(), repository.id.as_str());
+                if cold
+                    .as_ref()
+                    .is_none_or(|(current_refreshed, current_user, current_id, _)| {
+                        key < (*current_refreshed, *current_user, *current_id)
+                    })
+                {
+                    cold = Some((refreshed_at, username, &repository.id, repository));
+                }
+            }
+        }
+    }
+    hot.map(|(_, _, username, _, repository)| RepositoryRefreshTarget {
+        username: username.to_owned(),
+        repository_id: repository.id.clone(),
+    })
+    .or_else(|| {
+        cold.map(|(_, username, _, repository)| RepositoryRefreshTarget {
+            username: username.to_owned(),
+            repository_id: repository.id.clone(),
+        })
+    })
+}
+
+fn refresh_next_repository_background(state: &AppState, config: &RepositoryRefreshConfig) {
+    let candidates = {
+        let data = state.lock_data();
+        data.usernames()
+            .into_iter()
+            .filter_map(|username| {
+                let user = data.user(&username)?;
+                Some((username, user.repositories.clone()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let Some(target) = next_repository_refresh(&candidates, now_unix(), config) else {
+        return;
+    };
+    let actor = AuditActor::automation();
+    if let Err(error) = refresh_counts(state, &target.username, &target.repository_id, &actor) {
+        log::error!(
+            "source-stove: background refresh failed for {}: {error}",
+            target.repository_id
+        );
+    }
+}
+
+/// Start the low-priority repository refresh worker.
+pub fn spawn_repository_refresh_worker(state: Arc<AppState>, config: RepositoryRefreshConfig) {
+    if config.interval.is_zero() {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("source-stove-repo-refresh".to_owned())
+        .spawn(move || {
+            loop {
+                refresh_next_repository_background(&state, &config);
+                std::thread::sleep(config.interval);
+            }
+        });
+    if let Err(error) = spawned {
+        log::error!("source-stove: could not start repository refresh worker: {error}");
+    }
 }
 
 /// Dispatch one recognised email event through the routing table.

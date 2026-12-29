@@ -5,10 +5,11 @@
 //! All provider outbound HTTP goes through [`OutboundHttp`], which records an
 //! audit entry for every request.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use reqwest::Version;
 use reqwest::blocking::Client;
@@ -24,6 +25,8 @@ use crate::util::now_unix;
 
 const MAX_ERROR_DETAIL_CHARS: usize = 500;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const INLINE_RATE_LIMIT_WAIT_SECS: u64 = 2;
+const DEFAULT_RATE_LIMIT_WAIT_SECS: u64 = 60;
 
 /// User-Agent sent to every provider API.
 pub const USER_AGENT: &str = concat!(
@@ -195,11 +198,131 @@ fn sanitize_error_detail(parts: &[String]) -> Option<String> {
     }
 }
 
+#[derive(Default)]
+struct RateLimitBucket {
+    limit: Option<u64>,
+    remaining: Option<u64>,
+    reset_at: Option<u64>,
+    blocked_until: Option<u64>,
+}
+
+fn is_auth_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "authorization" || lower == "cookie" || lower.contains("token")
+}
+
+fn rate_limit_key(provider: &str, url: &Url, headers: &[(&str, &str)]) -> String {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (name, value) in headers {
+        if is_auth_header(name) {
+            name.to_ascii_lowercase().hash(&mut hasher);
+            value.hash(&mut hasher);
+        }
+    }
+    let credential = hasher.finish();
+    let host = url.host_str().unwrap_or_default();
+    let port = url.port_or_known_default().unwrap_or(443);
+    let resource = if provider == "github" {
+        let path = url.path();
+        if path.contains("/search/") || path.ends_with("/search") {
+            "search"
+        } else if path.contains("graphql") {
+            "graphql"
+        } else {
+            "core"
+        }
+    } else {
+        "default"
+    };
+    format!("{provider}|{host}:{port}|{resource}|{credential:016x}")
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, names: &[&str]) -> Option<&'a str> {
+    names
+        .iter()
+        .find_map(|name| headers.get(*name).and_then(|value| value.to_str().ok()))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn header_u64(headers: &HeaderMap, names: &[&str]) -> Option<u64> {
+    header_text(headers, names).and_then(|value| value.parse::<u64>().ok())
+}
+
+fn parse_reset_at(raw: &str, now: u64) -> Option<u64> {
+    let value = raw.parse::<u64>().ok()?;
+    if value > 1_000_000_000 {
+        Some(value)
+    } else {
+        Some(now.saturating_add(value))
+    }
+}
+
+fn parse_retry_after(raw: &str, now: u64) -> Option<u64> {
+    if let Ok(seconds) = raw.parse::<u64>() {
+        return Some(now.saturating_add(seconds));
+    }
+    let time = httpdate::parse_http_date(raw).ok()?;
+    let elapsed = time.duration_since(UNIX_EPOCH).ok()?;
+    Some(elapsed.as_secs())
+}
+
+fn is_rate_limited_response(status: u16, headers: &HeaderMap, body: &str) -> bool {
+    if status == 429 {
+        return true;
+    }
+    if status != 403 {
+        return false;
+    }
+    if header_text(headers, &["retry-after"]).is_some() {
+        return true;
+    }
+    if header_u64(headers, &["x-ratelimit-remaining", "ratelimit-remaining"]) == Some(0) {
+        return true;
+    }
+    let lower = body.to_ascii_lowercase();
+    lower.contains("rate limit") || lower.contains("ratelimit") || lower.contains("too many requests")
+}
+
+fn format_unix_utc(timestamp: u64) -> Option<String> {
+    let time = UNIX_EPOCH.checked_add(Duration::from_secs(timestamp))?;
+    Some(httpdate::fmt_http_date(time))
+}
+
+fn rate_limit_message(context: &str, status: Option<u16>, detail: Option<&str>, retry_at: u64) -> String {
+    let now = now_unix();
+    let wait = retry_at.saturating_sub(now);
+    let when = format_unix_utc(retry_at).unwrap_or_else(|| format!("unix {retry_at}"));
+    let prefix = status.map_or_else(
+        || format!("{context}: rate limit exceeded; retry in {wait}s at {when}"),
+        |status| format!("{context}: rate limit exceeded (HTTP {status}); retry in {wait}s at {when}"),
+    );
+    match detail {
+        Some(detail) if !detail.trim().is_empty() => format!("{prefix}: {detail}"),
+        _ => prefix,
+    }
+}
+
+/// Last observed provider quota for one HTTP response, forwarded to persistence.
+#[derive(Debug, Clone)]
+pub struct QuotaUpdate {
+    pub provider: &'static str,
+    pub host: String,
+    pub credential_values: Vec<String>,
+    pub remaining: u64,
+    pub observed_at: u64,
+}
+
+/// Callback invoked whenever a provider response includes quota information.
+pub type QuotaSink = Arc<dyn Fn(QuotaUpdate) + Send + Sync>;
+
 /// The single class used for provider outbound HTTP traffic.
 #[derive(Clone)]
 pub struct OutboundHttp {
     client: Client,
     http3_hosts: Arc<Mutex<HashSet<String>>>,
+    rate_limits: Arc<Mutex<HashMap<String, RateLimitBucket>>>,
+    quota_sink: Option<QuotaSink>,
     provider: &'static str,
     audit: Arc<AuditLog>,
 }
@@ -207,10 +330,12 @@ pub struct OutboundHttp {
 impl OutboundHttp {
     /// Build the shared HTTP client for one provider layer.
     #[must_use]
-    pub fn new(provider: &'static str, audit: Arc<AuditLog>) -> Self {
+    pub fn new(provider: &'static str, audit: Arc<AuditLog>, quota_sink: Option<QuotaSink>) -> Self {
         Self {
             client: new_client(),
             http3_hosts: Arc::new(Mutex::new(HashSet::new())),
+            rate_limits: Arc::new(Mutex::new(HashMap::new())),
+            quota_sink,
             provider,
             audit,
         }
@@ -251,10 +376,7 @@ impl OutboundHttp {
         let route = format!("GET {}", url.path());
         if raw.status >= 400 {
             let body = String::from_utf8_lossy(&raw.body);
-            let message = provider_error_detail(self.provider, &body).map_or_else(
-                || format!("{context}: upstream returned HTTP {}", raw.status),
-                |detail| format!("{context}: upstream returned HTTP {}: {detail}", raw.status),
-            );
+            let message = self.response_error(url, headers, context, raw.status, &raw.headers, &body);
             self.record(actor, route, Some(raw.status), "error", Some(message.clone()));
             return Err(ProviderError(message));
         }
@@ -360,6 +482,175 @@ impl OutboundHttp {
         .ok_or_else(|| ProviderError(format!("{context}: unexpected empty response")))
     }
 
+    fn acquire_rate_limit(&self, url: &Url, headers: &[(&str, &str)]) -> Result<Option<Duration>, u64> {
+        let key = rate_limit_key(self.provider, url, headers);
+        let now = now_unix();
+        let mut limits = self
+            .rate_limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bucket = limits.entry(key).or_default();
+        if bucket.blocked_until.is_some_and(|until| until <= now) {
+            bucket.blocked_until = None;
+        }
+        if bucket.reset_at.is_some_and(|reset| reset <= now) {
+            bucket.remaining = None;
+            bucket.reset_at = None;
+        }
+        if let Some(retry_at) = bucket.blocked_until.filter(|until| *until > now) {
+            let wait = retry_at - now;
+            if wait <= INLINE_RATE_LIMIT_WAIT_SECS {
+                return Ok(Some(Duration::from_secs(wait)));
+            }
+            return Err(retry_at);
+        }
+        match bucket.remaining {
+            Some(0) => {
+                if let Some(retry_at) = bucket.reset_at.filter(|reset| *reset > now) {
+                    let wait = retry_at - now;
+                    if wait <= INLINE_RATE_LIMIT_WAIT_SECS {
+                        return Ok(Some(Duration::from_secs(wait)));
+                    }
+                    return Err(retry_at);
+                }
+                bucket.remaining = None;
+            }
+            Some(remaining) => {
+                let next = remaining - 1;
+                bucket.remaining = Some(next);
+                if next == 0
+                    && let Some(reset) = bucket.reset_at.filter(|reset| *reset > now)
+                {
+                    bucket.blocked_until = Some(bucket.blocked_until.map_or(reset, |existing| existing.max(reset)));
+                }
+            }
+            None => {}
+        }
+        drop(limits);
+        Ok(None)
+    }
+
+    fn update_rate_limit(
+        &self,
+        url: &Url,
+        request_headers: &[(&str, &str)],
+        status: u16,
+        response_headers: &HeaderMap,
+        body: &[u8],
+    ) {
+        let key = rate_limit_key(self.provider, url, request_headers);
+        let now = now_unix();
+        let limit = header_u64(response_headers, &["x-ratelimit-limit", "ratelimit-limit"]);
+        let remaining = header_u64(response_headers, &["x-ratelimit-remaining", "ratelimit-remaining"]);
+        let reset_at = header_text(response_headers, &["x-ratelimit-reset", "ratelimit-reset"])
+            .and_then(|raw| parse_reset_at(raw, now));
+        let retry_at = header_text(response_headers, &["retry-after"]).and_then(|raw| parse_retry_after(raw, now));
+        let body_text = String::from_utf8_lossy(body);
+        let rate_limited = is_rate_limited_response(status, response_headers, &body_text);
+        let mut limits = self
+            .rate_limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bucket = limits.entry(key).or_default();
+        if let Some(limit) = limit {
+            bucket.limit = Some(limit);
+        }
+        if let Some(reset_at) = reset_at {
+            bucket.reset_at = Some(reset_at);
+        }
+        if let Some(remaining) = remaining {
+            bucket.remaining = Some(remaining);
+            if remaining == 0 {
+                if let Some(reset_at) = reset_at.or(bucket.reset_at).filter(|reset| *reset > now) {
+                    bucket.blocked_until =
+                        Some(bucket.blocked_until.map_or(reset_at, |existing| existing.max(reset_at)));
+                }
+            } else {
+                bucket.blocked_until = None;
+            }
+        }
+        if rate_limited {
+            let retry_at = retry_at
+                .or_else(|| {
+                    if remaining == Some(0) {
+                        reset_at.or(bucket.reset_at).filter(|reset| *reset > now)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| now.saturating_add(DEFAULT_RATE_LIMIT_WAIT_SECS));
+            bucket.blocked_until = Some(bucket.blocked_until.map_or(retry_at, |existing| existing.max(retry_at)));
+            bucket.remaining = Some(0);
+            if bucket.reset_at.is_none_or(|reset| reset < retry_at) {
+                bucket.reset_at = Some(retry_at);
+            }
+        }
+        let observed_remaining = remaining.or_else(|| rate_limited.then_some(0));
+        drop(limits);
+        if let Some(remaining) = observed_remaining
+            && let Some(sink) = &self.quota_sink
+        {
+            let credential_values = request_headers
+                .iter()
+                .filter(|(name, _)| is_auth_header(name))
+                .map(|(_, value)| (*value).to_owned())
+                .collect();
+            sink(QuotaUpdate {
+                provider: self.provider,
+                host: url.host_str().unwrap_or_default().to_owned(),
+                credential_values,
+                remaining,
+                observed_at: now,
+            });
+        }
+    }
+
+    fn rate_limit_retry_at(&self, url: &Url, request_headers: &[(&str, &str)]) -> Option<u64> {
+        let key = rate_limit_key(self.provider, url, request_headers);
+        let limits = self
+            .rate_limits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        limits
+            .get(&key)
+            .and_then(|bucket| bucket.blocked_until.or(bucket.reset_at))
+    }
+
+    pub(crate) fn rate_limit_error(
+        &self,
+        url: &Url,
+        request_headers: &[(&str, &str)],
+        context: &str,
+        detail: &str,
+    ) -> String {
+        let retry_at = self
+            .rate_limit_retry_at(url, request_headers)
+            .unwrap_or_else(|| now_unix().saturating_add(DEFAULT_RATE_LIMIT_WAIT_SECS));
+        rate_limit_message(context, None, Some(detail), retry_at)
+    }
+
+    fn response_error(
+        &self,
+        url: &Url,
+        request_headers: &[(&str, &str)],
+        context: &str,
+        status: u16,
+        response_headers: &HeaderMap,
+        body: &str,
+    ) -> String {
+        let detail = provider_error_detail(self.provider, body);
+        if is_rate_limited_response(status, response_headers, body) {
+            let retry_at = self
+                .rate_limit_retry_at(url, request_headers)
+                .unwrap_or_else(|| now_unix().saturating_add(DEFAULT_RATE_LIMIT_WAIT_SECS));
+            return rate_limit_message(context, Some(status), detail.as_deref(), retry_at);
+        }
+        detail.map_or_else(
+            || format!("{context}: upstream returned HTTP {status}"),
+            |detail| format!("{context}: upstream returned HTTP {status}: {detail}"),
+        )
+    }
+
     fn record(&self, actor: &AuditActor, route: String, status: Option<u16>, outcome: &str, error: Option<String>) {
         self.audit.record(AuditEntry {
             id: uuid::Uuid::new_v4().to_string(),
@@ -396,6 +687,11 @@ impl OutboundHttp {
                 return Err(ProviderError(message));
             }
         };
+        if status >= 400 && is_rate_limited_response(status, &raw.headers, &body) {
+            let message = self.response_error(url, headers, context, status, &raw.headers, &body);
+            self.record(actor, route, Some(status), "error", Some(message.clone()));
+            return Err(ProviderError(message));
+        }
         if optional_statuses.contains(&status) {
             self.record(actor, route, Some(status), "ok", None);
             return Ok(None);
@@ -409,10 +705,7 @@ impl OutboundHttp {
             }));
         }
         if status >= 400 {
-            let message = provider_error_detail(self.provider, &body).map_or_else(
-                || format!("{context}: upstream returned HTTP {status}"),
-                |detail| format!("{context}: upstream returned HTTP {status}: {detail}"),
-            );
+            let message = self.response_error(url, headers, context, status, &raw.headers, &body);
             self.record(actor, route, Some(status), "error", Some(message.clone()));
             return Err(ProviderError(message));
         }
@@ -486,6 +779,27 @@ impl OutboundHttp {
                 return Err(ProviderError(message));
             }
         };
+        let mut rate_wait_attempts = 0_u8;
+        loop {
+            match self.acquire_rate_limit(url, headers) {
+                Ok(None) => break,
+                Ok(Some(wait)) => {
+                    if rate_wait_attempts >= 2 {
+                        let retry_at = now_unix().saturating_add(wait.as_secs().max(1));
+                        let message = rate_limit_message(context, None, None, retry_at);
+                        self.record(actor, route, None, "error", Some(message.clone()));
+                        return Err(ProviderError(message));
+                    }
+                    std::thread::sleep(wait);
+                    rate_wait_attempts += 1;
+                }
+                Err(retry_at) => {
+                    let message = rate_limit_message(context, None, None, retry_at);
+                    self.record(actor, route, None, "error", Some(message.clone()));
+                    return Err(ProviderError(message));
+                }
+            }
+        }
         let host_key = http3_host_key(url);
         let http3_known = host_key.as_ref().is_some_and(|key| {
             self.http3_hosts
@@ -523,7 +837,7 @@ impl OutboundHttp {
         };
         self.remember_http3_host(url, &response);
         let status = response.status().as_u16();
-        let headers = response.headers().clone();
+        let response_headers = response.headers().clone();
         let body = match read_limited_body(response, context) {
             Ok(body) => body,
             Err(message) => {
@@ -531,7 +845,12 @@ impl OutboundHttp {
                 return Err(ProviderError(message));
             }
         };
-        Ok(RawHttpResponse { status, headers, body })
+        self.update_rate_limit(url, headers, status, &response_headers, &body);
+        Ok(RawHttpResponse {
+            status,
+            headers: response_headers,
+            body,
+        })
     }
 }
 
@@ -568,7 +887,7 @@ pub fn api_base(base: &Url, suffix: &str) -> Url {
 
 #[cfg(test)]
 mod tests {
-    use super::provider_error_detail;
+    use super::*;
 
     #[test]
     fn extracts_github_rest_error_message() {
@@ -627,5 +946,57 @@ mod tests {
         assert!(!detail.contains('\n'));
         assert!(detail.ends_with("..."));
         assert!(detail.chars().count() <= 503);
+    }
+    #[test]
+    fn parses_rate_limit_headers_and_retry_after() {
+        let now = 1_700_000_000_u64;
+        assert_eq!(parse_reset_at("1700000060", now), Some(1_700_000_060));
+        assert_eq!(parse_reset_at("60", now), Some(now + 60));
+        assert_eq!(parse_retry_after("12", now), Some(now + 12));
+        let date = httpdate::fmt_http_date(UNIX_EPOCH + Duration::from_secs(now + 30));
+        assert_eq!(parse_retry_after(&date, now), Some(now + 30));
+    }
+
+    #[test]
+    fn detects_rate_limit_responses() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ratelimit-remaining", reqwest::header::HeaderValue::from_static("0"));
+        assert!(is_rate_limited_response(403, &headers, ""));
+        let empty = HeaderMap::new();
+        assert!(!is_rate_limited_response(403, &empty, "Forbidden"));
+        assert!(is_rate_limited_response(
+            403,
+            &empty,
+            "API rate limit exceeded for user ID 1"
+        ));
+        assert!(is_rate_limited_response(429, &empty, ""));
+    }
+
+    #[test]
+    fn rate_limit_keys_isolate_resources_and_credentials() {
+        let url = Url::parse("https://api.example.test/search/issues").unwrap();
+        let search = rate_limit_key("github", &url, &[("Authorization", "Bearer a")]);
+        let core = rate_limit_key(
+            "github",
+            &Url::parse("https://api.example.test/user").unwrap(),
+            &[("Authorization", "Bearer a")],
+        );
+        assert_ne!(search, core);
+        let other = rate_limit_key("github", &url, &[("Authorization", "Bearer b")]);
+        assert_ne!(search, other);
+    }
+
+    #[test]
+    fn formats_rate_limit_message_with_retry_time() {
+        let retry_at = now_unix() + 65;
+        let message = rate_limit_message(
+            "GitHub search issues",
+            Some(403),
+            Some("API rate limit exceeded"),
+            retry_at,
+        );
+        assert!(message.starts_with("GitHub search issues: rate limit exceeded (HTTP 403)"));
+        assert!(message.contains("retry in "));
+        assert!(message.ends_with("API rate limit exceeded"));
     }
 }

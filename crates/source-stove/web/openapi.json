@@ -1291,6 +1291,22 @@
           "provider_name": {
             "type": "string"
           },
+          "quota_remaining": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quota_remaining_at": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "repository_count": {
             "format": "uint",
             "minimum": 0.0,
@@ -6291,6 +6307,22 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "quota_remaining": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "quota_remaining_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
                     "repository_count": {
                       "format": "uint",
                       "minimum": 0.0,
@@ -6452,6 +6484,22 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "quota_remaining": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "quota_remaining_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
                     "repository_count": {
                       "format": "uint",
                       "minimum": 0.0,
@@ -6546,6 +6594,22 @@
                     },
                     "provider_name": {
                       "type": "string"
+                    },
+                    "quota_remaining": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "quota_remaining_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     },
                     "repository_count": {
                       "format": "uint",
@@ -6661,6 +6725,22 @@
                     "provider_name": {
                       "type": "string"
                     },
+                    "quota_remaining": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "quota_remaining_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
                     "repository_count": {
                       "format": "uint",
                       "minimum": 0.0,
@@ -6755,6 +6835,22 @@
                     },
                     "provider_name": {
                       "type": "string"
+                    },
+                    "quota_remaining": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "quota_remaining_at": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     },
                     "repository_count": {
                       "format": "uint",

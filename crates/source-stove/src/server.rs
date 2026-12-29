@@ -31,7 +31,7 @@ use crate::workers::{
 pub struct AppState {
     pub state_dir: PathBuf,
     pub users_path: PathBuf,
-    pub data: Mutex<DataStore>,
+    pub data: Arc<Mutex<DataStore>>,
     pub sessions: SessionKey,
     pub providers: Arc<ProviderRegistry>,
     pub events: Arc<EventRouter>,
@@ -58,17 +58,34 @@ impl AppState {
         let users_path = state_dir.join("users.json");
         let data_path = state_dir.join("data.json");
         let session_key_path = state_dir.join("session.key");
-        let data = DataStore::load(&data_path)?;
+        let data = Arc::new(Mutex::new(DataStore::load(&data_path)?));
         let sessions = SessionKey::load_or_create(&session_key_path)?;
         let audit = Arc::new(AuditLog::load(&state_dir.join("audit.json"))?);
         let worker_socket = config::resolve_worker_socket(&state_dir);
         let (workers, workflow_completion_rx, workflow_progress_rx) = WorkerPool::new_with_progress();
+        let quota_data = Arc::clone(&data);
+        let quota_sink: crate::providers::QuotaSink = Arc::new(move |update| {
+            let mut data = quota_data.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if data.record_source_quota(
+                update.provider,
+                &update.host,
+                &update.credential_values,
+                update.remaining,
+                update.observed_at,
+            ) && let Err(error) = data.save()
+            {
+                log::warn!("source-stove: could not save source quota: {error}");
+            }
+        });
         Ok(Self {
             state_dir,
             users_path,
-            data: Mutex::new(data),
+            data,
             sessions,
-            providers: Arc::new(ProviderRegistry::builtin(Arc::clone(&audit))),
+            providers: Arc::new(ProviderRegistry::builtin_with_quota(
+                Arc::clone(&audit),
+                Some(quota_sink),
+            )),
             events: Arc::new(EventRouter::default_routes()),
             audit,
             realtime: RealtimeHub::default(),
@@ -246,6 +263,7 @@ pub fn start_workflow_runtime(state: &Arc<AppState>) -> Result<(), String> {
 pub async fn serve(state: Arc<AppState>, bind: SocketAddr) -> Result<(), String> {
     start_workflow_runtime(&state)?;
     crate::service::spawn_imap_worker(Arc::clone(&state), config::imap_poll_interval());
+    crate::service::spawn_repository_refresh_worker(Arc::clone(&state), config::repository_refresh_config());
     build_rocket(state, bind)
         .launch()
         .await

@@ -29,6 +29,7 @@ gix = { version = "0.73", default-features = false, features = [
     "worktree-mutation",
 ] }
 hmac = "0.12"
+httpdate = "1"
 # The IMAP connector only needs headers; full message bodies are never fetched.
 imap = { version = "3.0.0-alpha.15", default-features = false, features = ["rustls-tls"] }
 log = "0.4"

@@ -74,6 +74,12 @@ pub struct Source {
     pub last_error: Option<String>,
     #[serde(default)]
     pub token_scopes: TokenScopeInfo,
+    /// Last provider quota remaining observed on a response.
+    #[serde(default)]
+    pub quota_remaining: Option<u64>,
+    /// Unix timestamp when `quota_remaining` was observed.
+    #[serde(default)]
+    pub quota_remaining_at: Option<u64>,
 }
 
 /// Counts shown on an enabled repository card.
@@ -118,6 +124,9 @@ pub struct Repository {
     /// False when the provider reported Actions/workflows disabled.
     #[serde(default)]
     pub has_actions: Option<bool>,
+    /// Open issues plus open pull requests reported by the provider.
+    #[serde(default)]
+    pub open_issues_count: Option<u64>,
     /// False when the latest sync no longer returned this repository.
     #[serde(default = "default_true")]
     pub available: bool,
@@ -928,6 +937,37 @@ impl DataStore {
     pub fn usernames(&self) -> Vec<String> {
         self.data.users.keys().cloned().collect()
     }
+
+    /// Record the last observed provider quota on matching stored sources.
+    ///
+    /// Returns whether any source changed.
+    pub fn record_source_quota(
+        &mut self,
+        provider: &str,
+        host: &str,
+        credential_values: &[String],
+        remaining: u64,
+        observed_at: u64,
+    ) -> bool {
+        let mut changed = false;
+        for user in self.data.users.values_mut() {
+            for source in &mut user.sources {
+                if source.provider != provider
+                    || source.token.is_empty()
+                    || !credential_values.iter().any(|value| value.contains(&source.token))
+                    || !source_host_matches(source, host)
+                {
+                    continue;
+                }
+                if source.quota_remaining != Some(remaining) || source.quota_remaining_at != Some(observed_at) {
+                    source.quota_remaining = Some(remaining);
+                    source.quota_remaining_at = Some(observed_at);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
 }
 
 /// Public source shape; never includes the API token.
@@ -944,6 +984,8 @@ pub struct SourceView {
     pub last_sync_at: Option<u64>,
     pub last_error: Option<String>,
     pub token_scopes: TokenScopeInfo,
+    pub quota_remaining: Option<u64>,
+    pub quota_remaining_at: Option<u64>,
     pub repository_count: usize,
 }
 
@@ -963,6 +1005,8 @@ impl SourceView {
             last_sync_at: source.last_sync_at,
             last_error: source.last_error.clone(),
             token_scopes: source.token_scopes.clone(),
+            quota_remaining: source.quota_remaining,
+            quota_remaining_at: source.quota_remaining_at,
             repository_count,
         }
     }
@@ -993,6 +1037,18 @@ pub struct RepositoryView {
     pub project_id: Option<String>,
     pub counts: RepoCounts,
     pub last_event_at: Option<u64>,
+}
+
+fn source_host_matches(source: &Source, host: &str) -> bool {
+    let Ok(url) = url::Url::parse(&source.base_url) else {
+        return false;
+    };
+    if url.host_str() == Some(host) {
+        return true;
+    }
+    source.provider == "github"
+        && host == "api.github.com"
+        && matches!(url.host_str(), Some("github.com" | "www.github.com" | "api.github.com"))
 }
 
 fn default_pull_requests_url(provider: &str, web_url: &str) -> String {

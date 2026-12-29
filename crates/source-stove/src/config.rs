@@ -61,6 +61,42 @@ pub fn imap_poll_interval() -> Duration {
     Duration::from_secs(seconds)
 }
 
+/// Default background repository refresh tick interval in seconds.
+pub const DEFAULT_REPO_REFRESH_SECS: u64 = 60;
+/// Default window during which a repository with recent events counts as hot.
+pub const DEFAULT_REPO_HOT_WINDOW_SECS: u64 = 24 * 60 * 60;
+/// Default minimum interval between background refreshes of a hot repository.
+pub const DEFAULT_REPO_HOT_INTERVAL_SECS: u64 = 5 * 60;
+/// Default minimum interval between background refreshes of a cold repository.
+pub const DEFAULT_REPO_COLD_INTERVAL_SECS: u64 = 30 * 60;
+
+/// Background repository refresh cadence and hot/cold priority windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepositoryRefreshConfig {
+    pub interval: Duration,
+    pub hot_window_secs: u64,
+    pub hot_interval_secs: u64,
+    pub cold_interval_secs: u64,
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(default)
+}
+
+/// Repository refresh worker configuration from `SOURCE_STOVE_REPO_*` env vars.
+#[must_use]
+pub fn repository_refresh_config() -> RepositoryRefreshConfig {
+    RepositoryRefreshConfig {
+        interval: Duration::from_secs(env_u64("SOURCE_STOVE_REPO_REFRESH_SECS", DEFAULT_REPO_REFRESH_SECS)),
+        hot_window_secs: env_u64("SOURCE_STOVE_REPO_HOT_WINDOW_SECS", DEFAULT_REPO_HOT_WINDOW_SECS),
+        hot_interval_secs: env_u64("SOURCE_STOVE_REPO_HOT_INTERVAL_SECS", DEFAULT_REPO_HOT_INTERVAL_SECS),
+        cold_interval_secs: env_u64("SOURCE_STOVE_REPO_COLD_INTERVAL_SECS", DEFAULT_REPO_COLD_INTERVAL_SECS),
+    }
+}
+
 /// Worker-host settings persisted outside per-user data.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkerSettingsFile {

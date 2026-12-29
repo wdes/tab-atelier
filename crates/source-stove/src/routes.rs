@@ -655,6 +655,8 @@ pub async fn create_source(body: Json<CreateSource>, user: AuthUser, state: Held
         last_sync_at: None,
         last_error: None,
         token_scopes: crate::data::TokenScopeInfo::default(),
+        quota_remaining: None,
+        quota_remaining_at: None,
     };
     if source.label.is_empty() {
         return api_error(400, "source label is required");

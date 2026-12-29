@@ -316,6 +316,10 @@ onMounted(load)
               Last sync: {{ formatDateTime(source.last_sync_at) }} | API key enrolled:
               {{ source.token_set ? 'yes' : 'no' }}
             </div>
+            <div v-if="source.quota_remaining !== null" class="small text-muted mb-2">
+              Quota left: {{ source.quota_remaining }} (at
+              {{ formatDateTime(source.quota_remaining_at) }})
+            </div>
             <div class="d-flex flex-wrap align-items-center gap-1 mb-2">
               <span class="small text-muted me-1">Token scopes:</span>
               <template v-if="source.token_scopes.checked_at">

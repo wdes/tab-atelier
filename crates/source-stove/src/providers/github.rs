@@ -25,9 +25,9 @@ pub struct GitHubProvider {
 }
 
 impl GitHubProvider {
-    pub fn new(audit: Arc<AuditLog>) -> Self {
+    pub fn new(audit: Arc<AuditLog>, quota_sink: Option<http::QuotaSink>) -> Self {
         Self {
-            http: OutboundHttp::new("github", audit),
+            http: OutboundHttp::new("github", audit, quota_sink),
         }
     }
 
@@ -100,30 +100,36 @@ impl GitHubProvider {
             .collect())
     }
 
-    fn search_count(
+    fn paged_open_count(
         &self,
         source: &Source,
-        repo_path: &str,
+        repository: &Repository,
         kind: &str,
+        context: &str,
         actor: &AuditActor,
     ) -> Result<u64, ProviderError> {
         let api = Self::api_base(source)?;
-        let mut url = with_segments(&api, &["search", "issues"])?;
-        let query = format!("repo:{repo_path} is:{kind} is:open");
-        url.query_pairs_mut()
-            .append_pair("q", &query)
-            .append_pair("per_page", "1");
         let headers = Self::headers(source);
         let borrowed = headers
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect::<Vec<_>>();
-        let response = self.http.get(&url, &borrowed, actor, "GitHub search issues")?;
-        let value: Value = response.json("GitHub search issues")?;
-        value
-            .get("total_count")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| ProviderError("GitHub search issues: missing total_count".to_owned()))
+        let mut url = Self::repo_api_url(&api, repository, &[kind])?;
+        url.query_pairs_mut()
+            .append_pair("state", "open")
+            .append_pair("per_page", "1");
+        let Some(response) = self.http.get_optional(&url, &borrowed, actor, context, &[410])? else {
+            return Ok(0);
+        };
+        if let Some(page) = response
+            .header("link")
+            .map(link_header)
+            .and_then(|header| header.last_page)
+        {
+            return Ok(page);
+        }
+        let items = json_array(&response.body, context)?;
+        Ok(u64::try_from(items.len()).map_or(u64::MAX, |len| len))
     }
 }
 
@@ -240,7 +246,9 @@ impl GitHubProvider {
             };
             let page_items = json_array(&response.body, context)?;
             let count = page_items.len();
-            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            let has_next = response
+                .header("link")
+                .map_or(count == 100, |link| link_header(link).has_next);
             items.extend(page_items);
             if !has_next || count == 0 || page >= 30 {
                 break;
@@ -415,18 +423,7 @@ impl GitHubProvider {
         let Some((owner, name)) = repository.path.split_once('/') else {
             return BTreeMap::new();
         };
-        let Ok(base) = parse_base(&source.base_url, "GitHub") else {
-            return BTreeMap::new();
-        };
-        let graphql_url = if matches!(
-            base.host_str(),
-            Some("api.github.com" | "github.com" | "www.github.com")
-        ) {
-            Url::parse("https://api.github.com/graphql")
-        } else {
-            Ok(http::api_base(&base, "/api/graphql"))
-        };
-        let Ok(url) = graphql_url else {
+        let Ok(url) = Self::graphql_url(source) else {
             return BTreeMap::new();
         };
         let headers = Self::headers(source);
@@ -522,6 +519,90 @@ fn parse_github_comment(item: &Value, kind: &str, state: Option<String>) -> Opti
     })
 }
 
+impl GitHubProvider {
+    fn graphql_url(source: &Source) -> Result<Url, ProviderError> {
+        let base = parse_base(&source.base_url, "GitHub")?;
+        if matches!(
+            base.host_str(),
+            Some("api.github.com" | "github.com" | "www.github.com")
+        ) {
+            Url::parse("https://api.github.com/graphql")
+                .map_err(|error| ProviderError(format!("invalid GitHub GraphQL URL: {error}")))
+        } else {
+            Ok(http::api_base(&base, "/api/graphql"))
+        }
+    }
+
+    fn fetch_graphql_counts(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<Option<ProviderCounts>, ProviderError> {
+        let Some((owner, name)) = repository.path.split_once('/') else {
+            return Ok(None);
+        };
+        let url = Self::graphql_url(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(header, value)| (*header, value.as_str()))
+            .collect::<Vec<_>>();
+        let payload = serde_json::json!({
+            "query": "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN) { totalCount } pullRequests(states: OPEN) { totalCount } } }",
+            "variables": {"owner": owner, "name": name},
+        });
+        let response = self.http.post_json_accepted(
+            &url,
+            &borrowed,
+            &payload,
+            actor,
+            "GitHub repository counts",
+            &[404, 410, 422],
+        )?;
+        if matches!(response.status, 404 | 410 | 422) {
+            return Ok(None);
+        }
+        let value: Value = response.json("GitHub repository counts")?;
+        let issues = value
+            .pointer("/data/repository/issues/totalCount")
+            .and_then(Value::as_u64);
+        let open_prs = value
+            .pointer("/data/repository/pullRequests/totalCount")
+            .and_then(Value::as_u64);
+        if let (Some(issues), Some(open_prs)) = (issues, open_prs) {
+            return Ok(Some(ProviderCounts { issues, open_prs }));
+        }
+        if let Some(message) = value.pointer("/errors/0/message").and_then(Value::as_str)
+            && message.to_ascii_lowercase().contains("rate limit")
+        {
+            return Err(ProviderError(self.http.rate_limit_error(
+                &url,
+                &borrowed,
+                "GitHub repository counts",
+                message,
+            )));
+        }
+        Ok(None)
+    }
+
+    fn fetch_counts_rest(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+    ) -> Result<ProviderCounts, ProviderError> {
+        let open_prs = self.paged_open_count(source, repository, "pulls", "GitHub open pull requests", actor)?;
+        let issues = if repository.has_issues == Some(false) {
+            0
+        } else {
+            let open_items = self.paged_open_count(source, repository, "issues", "GitHub open issues", actor)?;
+            open_items.saturating_sub(open_prs)
+        };
+        Ok(ProviderCounts { issues, open_prs })
+    }
+}
+
 impl Provider for GitHubProvider {
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
@@ -533,6 +614,7 @@ impl Provider for GitHubProvider {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn list_repositories(&self, source: &Source, actor: &AuditActor) -> Result<Vec<RemoteRepository>, ProviderError> {
         let api = Self::api_base(source)?;
         let headers = Self::headers(source);
@@ -559,7 +641,9 @@ impl Provider for GitHubProvider {
                     repositories.push(repository);
                 }
             }
-            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            let has_next = response
+                .header("link")
+                .map_or(count == 100, |link| link_header(link).has_next);
             if !has_next || count == 0 || page >= 1000 {
                 break;
             }
@@ -588,7 +672,9 @@ impl Provider for GitHubProvider {
                     organizations.push(login);
                 }
             }
-            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            let has_next = response
+                .header("link")
+                .map_or(count == 100, |link| link_header(link).has_next);
             if !has_next || count == 0 || page >= 100 {
                 break;
             }
@@ -623,7 +709,9 @@ impl Provider for GitHubProvider {
                         repositories.push(repository);
                     }
                 }
-                let has_next = response.header("link").map_or(count == 100, parse_link_next);
+                let has_next = response
+                    .header("link")
+                    .map_or(count == 100, |link| link_header(link).has_next);
                 if !has_next || count == 0 || page >= 1000 {
                     break;
                 }
@@ -639,9 +727,13 @@ impl Provider for GitHubProvider {
         repository: &Repository,
         actor: &AuditActor,
     ) -> Result<ProviderCounts, ProviderError> {
-        let issues = self.search_count(source, &repository.path, "issue", actor)?;
-        let open_prs = self.search_count(source, &repository.path, "pr", actor)?;
-        Ok(ProviderCounts { issues, open_prs })
+        if repository.open_issues_count == Some(0) {
+            return Ok(ProviderCounts { issues: 0, open_prs: 0 });
+        }
+        if let Some(counts) = self.fetch_graphql_counts(source, repository, actor)? {
+            return Ok(counts);
+        }
+        self.fetch_counts_rest(source, repository, actor)
     }
 
     fn api_base_url(&self, source: &Source) -> Result<String, ProviderError> {
@@ -747,7 +839,9 @@ impl Provider for GitHubProvider {
                     created_at: string_field(item, "created_at"),
                 });
             }
-            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            let has_next = response
+                .header("link")
+                .map_or(count == 100, |link| link_header(link).has_next);
             if !has_next || count == 0 || page >= 100 {
                 break;
             }
@@ -814,7 +908,9 @@ impl Provider for GitHubProvider {
                     all_files_reviewed: false,
                 });
             }
-            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            let has_next = response
+                .header("link")
+                .map_or(count == 100, |link| link_header(link).has_next);
             if !has_next || count == 0 || page >= 100 {
                 break;
             }
@@ -909,7 +1005,9 @@ impl Provider for GitHubProvider {
                     state_token.as_deref(),
                 ));
             }
-            let has_next = response.header("link").map_or(count == 100, parse_link_next);
+            let has_next = response
+                .header("link")
+                .map_or(count == 100, |link| link_header(link).has_next);
             if !has_next || count == 0 || page >= 30 {
                 break;
             }
@@ -1489,14 +1587,44 @@ fn parse_github_repo(item: &Value, source: &Source) -> Result<RemoteRepository, 
         pull_requests_url,
         default_branch: optional_str(item, "default_branch"),
         archived: item.get("archived").and_then(Value::as_bool).unwrap_or(false),
-        has_issues: None,
+        has_issues: item.get("has_issues").and_then(Value::as_bool),
         has_pull_requests: None,
         has_actions: None,
+        open_issues_count: item.get("open_issues_count").and_then(Value::as_u64),
     })
 }
 
-fn parse_link_next(link: &str) -> bool {
-    link.split(',').any(|part| part.contains("rel=\"next\""))
+#[derive(Default)]
+struct LinkHeader {
+    has_next: bool,
+    last_page: Option<u64>,
+}
+
+fn link_header(link: &str) -> LinkHeader {
+    let mut header = LinkHeader::default();
+    for part in link.split(',') {
+        let mut segments = part.split(';');
+        let Some(target) = segments.next() else {
+            continue;
+        };
+        let target = target.trim().trim_start_matches('<').trim_end_matches('>');
+        let relationships = segments
+            .filter_map(|segment| segment.trim().strip_prefix("rel="))
+            .map(|value| value.trim_matches('"'));
+        for relationship in relationships {
+            for rel in relationship.split_whitespace() {
+                if rel == "next" {
+                    header.has_next = true;
+                } else if rel == "last" {
+                    header.last_page = Url::parse(target).ok().and_then(|url| {
+                        url.query_pairs()
+                            .find_map(|(key, value)| (key == "page").then(|| value.parse::<u64>().ok()).flatten())
+                    });
+                }
+            }
+        }
+    }
+    header
 }
 
 /// Parse `List-ID: org/repo <repo.org.github.com>`.

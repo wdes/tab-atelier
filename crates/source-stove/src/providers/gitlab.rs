@@ -25,9 +25,9 @@ pub struct GitLabProvider {
 }
 
 impl GitLabProvider {
-    pub fn new(audit: Arc<AuditLog>) -> Self {
+    pub fn new(audit: Arc<AuditLog>, quota_sink: Option<http::QuotaSink>) -> Self {
         Self {
-            http: OutboundHttp::new("gitlab", audit),
+            http: OutboundHttp::new("gitlab", audit, quota_sink),
         }
     }
 
@@ -1244,6 +1244,7 @@ fn parse_gitlab_project(item: &Value, source: &Source) -> Result<RemoteRepositor
                 .and_then(Value::as_str)
                 .map(|value| value != "disabled")
         }),
+        open_issues_count: None,
     })
 }
 

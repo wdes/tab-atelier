@@ -1475,6 +1475,10 @@ export interface components {
             last_sync_at?: number | null;
             provider: string;
             provider_name: string;
+            /** Format: uint64 */
+            quota_remaining?: number | null;
+            /** Format: uint64 */
+            quota_remaining_at?: number | null;
             /** Format: uint */
             repository_count: number;
             token_scopes: components["schemas"]["TokenScopeInfo"];
@@ -3738,6 +3742,10 @@ export interface operations {
                         last_sync_at?: number | null;
                         provider: string;
                         provider_name: string;
+                        /** Format: uint64 */
+                        quota_remaining?: number | null;
+                        /** Format: uint64 */
+                        quota_remaining_at?: number | null;
                         /** Format: uint */
                         repository_count: number;
                         token_scopes: components["schemas"]["TokenScopeInfo"];
@@ -3809,6 +3817,10 @@ export interface operations {
                         last_sync_at?: number | null;
                         provider: string;
                         provider_name: string;
+                        /** Format: uint64 */
+                        quota_remaining?: number | null;
+                        /** Format: uint64 */
+                        quota_remaining_at?: number | null;
                         /** Format: uint */
                         repository_count: number;
                         token_scopes: components["schemas"]["TokenScopeInfo"];
@@ -3848,6 +3860,10 @@ export interface operations {
                         last_sync_at?: number | null;
                         provider: string;
                         provider_name: string;
+                        /** Format: uint64 */
+                        quota_remaining?: number | null;
+                        /** Format: uint64 */
+                        quota_remaining_at?: number | null;
                         /** Format: uint */
                         repository_count: number;
                         token_scopes: components["schemas"]["TokenScopeInfo"];
@@ -3894,6 +3910,10 @@ export interface operations {
                         last_sync_at?: number | null;
                         provider: string;
                         provider_name: string;
+                        /** Format: uint64 */
+                        quota_remaining?: number | null;
+                        /** Format: uint64 */
+                        quota_remaining_at?: number | null;
                         /** Format: uint */
                         repository_count: number;
                         token_scopes: components["schemas"]["TokenScopeInfo"];
@@ -3933,6 +3953,10 @@ export interface operations {
                         last_sync_at?: number | null;
                         provider: string;
                         provider_name: string;
+                        /** Format: uint64 */
+                        quota_remaining?: number | null;
+                        /** Format: uint64 */
+                        quota_remaining_at?: number | null;
                         /** Format: uint */
                         repository_count: number;
                         token_scopes: components["schemas"]["TokenScopeInfo"];

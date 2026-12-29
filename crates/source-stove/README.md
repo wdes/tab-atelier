@@ -114,6 +114,15 @@ approvals are listed on the **Approvals** page.
   `/usr/share/source-stove/web` if present, otherwise the crate's `assets/`.
 - `SOURCE_STOVE_IMAP_POLL_SECS`: background IMAP poll interval in seconds
   (default 30, `0` disables the worker).
+- `SOURCE_STOVE_REPO_REFRESH_SECS`: background repository refresh tick in
+  seconds (default 60, `0` disables the worker).
+- `SOURCE_STOVE_REPO_HOT_WINDOW_SECS`: how long a repository stays hot after
+  its latest stored event (default 86400).
+- `SOURCE_STOVE_REPO_HOT_INTERVAL_SECS`: minimum refresh interval for hot
+  repositories (default 300).
+- `SOURCE_STOVE_REPO_COLD_INTERVAL_SECS`: minimum refresh interval for cold
+  repositories; cold repositories are round-robined only when no hot
+  repository is due (default 1800).
 
 ## Workflows
 
