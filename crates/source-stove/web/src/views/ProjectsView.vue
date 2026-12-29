@@ -20,8 +20,10 @@ const editingId = ref<string | null>(null)
 const renameDraft = ref('')
 const assignDraft = reactive<Record<string, string>>({})
 
-async function load(): Promise<void> {
-  loading.value = true
+async function load(showLoading = true): Promise<void> {
+  if (showLoading) {
+    loading.value = true
+  }
   error.value = ''
   try {
     const [projectList, repositoryList] = await Promise.all([
@@ -33,7 +35,9 @@ async function load(): Promise<void> {
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
   } finally {
-    loading.value = false
+    if (showLoading) {
+      loading.value = false
+    }
   }
 }
 
@@ -50,7 +54,7 @@ async function createProject(): Promise<void> {
   try {
     await api.createProject(newName.value.trim())
     newName.value = ''
-    await load()
+    await load(false)
     notifyProjectsChanged()
   } catch (caught) {
     createError.value = errorMessage(caught instanceof Error ? caught : String(caught))
@@ -73,7 +77,7 @@ async function saveRename(project: ProjectView): Promise<void> {
   try {
     await api.renameProject(project.id, renameDraft.value.trim())
     editingId.value = null
-    await load()
+    await load(false)
     notifyProjectsChanged()
   } catch (caught) {
     projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
@@ -90,7 +94,7 @@ async function deleteProject(project: ProjectView): Promise<void> {
   busyId.value = project.id
   try {
     await api.deleteProject(project.id)
-    await load()
+    await load(false)
     notifyProjectsChanged()
   } catch (caught) {
     projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
@@ -108,11 +112,33 @@ async function assign(project: ProjectView): Promise<void> {
   }
   busyId.value = project.id
   try {
-    await api.assignRepository(project.id, repositoryId)
+    if (repositoryId.startsWith(ORG_OPTION_PREFIX)) {
+      const organization = repositoryId.slice(ORG_OPTION_PREFIX.length)
+      const targets = repositories.value.filter(
+        (repository) =>
+          repository.project_id !== project.id &&
+          !repository.archived &&
+          !repository.dismissed &&
+          organizationOf(repository) === organization,
+      )
+      if (targets.length === 0) {
+        projectError.value = {
+          id: project.id,
+          message: `No assignable repositories found for $${organization}`,
+        }
+        return
+      }
+      for (const repository of targets) {
+        await api.assignRepository(project.id, repository.id)
+      }
+    } else {
+      await api.assignRepository(project.id, repositoryId)
+    }
     assignDraft[project.id] = ''
-    await load()
+    await load(false)
   } catch (caught) {
     projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
+    await load(false)
   } finally {
     busyId.value = ''
   }
@@ -123,7 +149,7 @@ async function unassign(project: ProjectView, repository: RepositoryView): Promi
   busyId.value = repository.id
   try {
     await api.unassignRepository(project.id, repository.id)
-    await load()
+    await load(false)
   } catch (caught) {
     projectError.value = { id: project.id, message: errorMessage(caught instanceof Error ? caught : String(caught)) }
   } finally {
@@ -135,13 +161,33 @@ function assigned(project: ProjectView): RepositoryView[] {
   return repositories.value.filter((repository) => repository.project_id === project.id)
 }
 
+const ORG_OPTION_PREFIX = '__stove_org__:'
+
+function organizationOf(repository: RepositoryView): string {
+  const slash = repository.path.indexOf('/')
+  return slash > 0 ? repository.path.slice(0, slash) : ''
+}
+
 function repositoryOptions(project: ProjectView): { value: string; label: string }[] {
-  return repositories.value
-    .filter((repository) => repository.project_id !== project.id)
-    .map((repository) => ({
+  const unassigned = repositories.value.filter((repository) => repository.project_id !== project.id)
+  const organizations = [
+    ...new Set(
+      unassigned
+        .filter((repository) => !repository.archived && !repository.dismissed)
+        .map(organizationOf)
+        .filter((organization) => organization !== ''),
+    ),
+  ].sort((left, right) => left.localeCompare(right))
+  return [
+    ...organizations.map((organization) => ({
+      value: `${ORG_OPTION_PREFIX}${organization}`,
+      label: `$${organization} (all repositories)`,
+    })),
+    ...unassigned.map((repository) => ({
       value: repository.id,
       label: `${repository.path} (${repository.provider_name})`,
-    }))
+    })),
+  ]
 }
 
 onMounted(load)
