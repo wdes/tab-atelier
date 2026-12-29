@@ -864,3 +864,161 @@ async fn remotes_are_managed_server_side() {
     let after = body_string(send(Method::GET, addr, "/kiosk/remotes", &[auth], vec![]));
     assert!(!after.contains("build-box"), "the server is gone: {after}");
 }
+
+/// A stub daemon on an ephemeral port answers the share mint the kiosk asks
+/// before it redirects the browser — so the redirect can be asserted without a
+/// real remote, and the kiosk really calls `url` (the stub).
+fn stub_remote() -> u16 {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("stub bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"rw_path":"/tabs/by-id/t1/view?token=share-token"}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    port
+}
+
+/// GET that does not follow the redirect — the viewer link is a 302 to another host.
+fn send_unfollowed(addr: SocketAddr, path: &str, headers: &[(&str, &str)]) -> Response<ureq::Body> {
+    let no_follow = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .new_agent();
+    let mut builder = Request::builder()
+        .method(Method::GET)
+        .uri(format!("http://{addr}{path}"));
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    no_follow
+        .run(builder.body(Vec::new()).expect("build request"))
+        .expect("kiosk answered")
+}
+
+/// A remote can carry a browser-facing base URL, told apart from the address
+/// the Kiosk calls: the browser is sent to `public_url`, the Kiosk keeps
+/// calling `url`. The server's tab link is a 302 to the remote's terminal
+/// viewer; when the operator reaches that remote through a tunnel, that 302
+/// must point at the tunnel, not at the loopback address the Kiosk uses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_remote_sends_the_browser_to_its_public_url() {
+    let dir = scratch_dir("public-url");
+    let addr = spawn_kiosk_with(test_config(&dir, Some("t"))).await;
+    let auth = ("authorization", "Bearer t");
+    let port = stub_remote();
+
+    // Add a remote with a public URL, pointing its API at the stub.
+    let added_body = send(
+        Method::POST,
+        addr,
+        "/kiosk/remotes",
+        &[auth],
+        format!(
+            r#"{{"label":"home2","url":"http://127.0.0.1:{port}","token":"s","public_url":"https://box.example/"}}"#
+        )
+        .into_bytes(),
+    );
+    assert_eq!(added_body.status(), 201, "{}", body_string(added_body));
+    let json: serde_json::Value = serde_json::from_str(&body_string(added_body)).expect("json");
+    let id = json["remote"]["id"].as_str().expect("id").to_string();
+    assert_eq!(
+        json["remote"]["public_url"], "https://box.example",
+        "the trailing slash is trimmed"
+    );
+
+    // The viewer redirect goes to the public URL, and mints through the api URL.
+    let view = send_unfollowed(addr, &format!("/kiosk/remotes/{id}/tabs/t1/view"), &[auth]);
+    assert_eq!(view.status(), 302, "the viewer link is a redirect");
+    let location = view
+        .headers()
+        .get("location")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(
+        location, "https://box.example/tabs/by-id/t1/view?token=share-token",
+        "the browser is sent to the public URL, not to the api url"
+    );
+
+    // Clearing it sends the browser back to the API url (the stub).
+    let cleared = send(
+        Method::POST,
+        addr,
+        &format!("/kiosk/remotes/{id}/public-url"),
+        &[auth],
+        br#"{"public_url":""}"#.to_vec(),
+    );
+    assert_eq!(cleared.status(), 200, "{}", body_string(cleared));
+    let view = send_unfollowed(addr, &format!("/kiosk/remotes/{id}/tabs/t1/view"), &[auth]);
+    let location = view
+        .headers()
+        .get("location")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(
+        location,
+        format!("http://127.0.0.1:{port}/tabs/by-id/t1/view?token=share-token"),
+        "no public URL: the browser goes to the api url"
+    );
+}
+
+/// The browser-facing URL is validated: http(s) or empty, at add time and on
+/// the edit route; an unknown remote is a 404.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_remote_public_url_is_validated() {
+    let dir = scratch_dir("public-url-check");
+    let addr = spawn_kiosk_with(test_config(&dir, Some("t"))).await;
+    let auth = ("authorization", "Bearer t");
+
+    let bad_add = send(
+        Method::POST,
+        addr,
+        "/kiosk/remotes",
+        &[auth],
+        br#"{"label":"bad","url":"http://127.0.0.1:1","token":"s","public_url":"box.example"}"#.to_vec(),
+    );
+    assert_eq!(bad_add.status(), 400, "a bare host is not a browser URL");
+
+    let added = send(
+        Method::POST,
+        addr,
+        "/kiosk/remotes",
+        &[auth],
+        br#"{"label":"ok","url":"http://127.0.0.1:1","token":"s"}"#.to_vec(),
+    );
+    assert_eq!(added.status(), 201, "{}", body_string(added));
+    let json: serde_json::Value = serde_json::from_str(&body_string(added)).expect("json");
+    let id = json["remote"]["id"].as_str().expect("id").to_string();
+    assert!(json["remote"].get("public_url").is_none(), "absent when not set");
+
+    let bad_set = send(
+        Method::POST,
+        addr,
+        &format!("/kiosk/remotes/{id}/public-url"),
+        &[auth],
+        br#"{"public_url":"ftp://box.example"}"#.to_vec(),
+    );
+    assert_eq!(bad_set.status(), 400);
+
+    let unknown = send(
+        Method::POST,
+        addr,
+        "/kiosk/remotes/nope/public-url",
+        &[auth],
+        br#"{"public_url":"https://x.example"}"#.to_vec(),
+    );
+    assert_eq!(unknown.status(), 404);
+}

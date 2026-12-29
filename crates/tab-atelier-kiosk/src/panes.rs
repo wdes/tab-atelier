@@ -449,9 +449,22 @@ impl Panes {
 
     /// `POST /kiosk/remotes` — add a server. The token is stored on the Kiosk
     /// and never echoed back.
-    pub fn remote_add(&self, label: &str, url: &str, token: &str) -> Answer<RemoteAdded> {
-        match self.remotes.add(label, url, token) {
+    pub fn remote_add(&self, label: &str, url: &str, token: &str, public_url: &str) -> Answer<RemoteAdded> {
+        match self.remotes.add(label, url, token, public_url) {
             Ok(remote) => Ok(Doc::created(RemoteAdded {
+                remote: crate::remotes::RemoteView::from(&remote),
+            })),
+            Err(RemoteError::Invalid(why)) => Err(Doc::problem(400, &why)),
+            Err(error) => Err(remote_problem(&error)),
+        }
+    }
+
+    /// `POST /kiosk/remotes/<id>/public-url` — the browser-facing base URL:
+    /// where a browser is sent for this remote (a tunnel), told apart from
+    /// `url`, which is what the Kiosk itself calls.
+    pub fn remote_set_public_url(&self, id: &str, public_url: &str) -> Answer<RemoteAdded> {
+        match self.remotes.set_public_url(id, public_url) {
+            Ok(remote) => Ok(Doc::ok(RemoteAdded {
                 remote: crate::remotes::RemoteView::from(&remote),
             })),
             Err(RemoteError::Invalid(why)) => Err(Doc::problem(400, &why)),

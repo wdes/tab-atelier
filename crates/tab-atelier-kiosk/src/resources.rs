@@ -207,7 +207,7 @@ pub struct Remotes {
     pub remotes: Vec<RemoteView>,
 }
 
-/// A remote, freshly added.
+/// A remote as returned when it was just added or updated.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RemoteAdded {
     /// The remote, its token never included.
@@ -323,10 +323,22 @@ pub struct AskRequest {
 pub struct AddRemoteRequest {
     /// The remote's label.
     pub label: String,
-    /// The remote's base URL.
+    /// The remote's base URL — the address the Kiosk calls.
     pub url: String,
     /// The remote's token.
     pub token: String,
+    /// Optional browser-facing base URL (a tunnel), sent to browsers instead of
+    /// `url` when they open a tab's viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
+}
+
+/// `POST /kiosk/remotes/<id>/public-url` — set (or clear) a remote's
+/// browser-facing base URL.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetPublicUrlRequest {
+    /// The browser-facing base URL; empty clears it.
+    pub public_url: String,
 }
 
 // Each write body parses into its struct shape and leaves the cross-field
@@ -358,4 +370,5 @@ validated_through_parse!(
     NewIntentRequest,
     AskRequest,
     AddRemoteRequest,
+    SetPublicUrlRequest,
 );
