@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import BackButton from '../components/BackButton.vue'
 import MdIcon from '../components/MdIcon.vue'
 import { formatDateTime } from '../datetime'
+import { onActionsUpdate, type ActionsUpdate } from '../realtime'
 import { navigate, pullRequestPath } from '../router'
 import type { ActionJob, ActionRun, RepositoryView } from '../types'
 
@@ -25,6 +26,10 @@ const loading = ref(true)
 const loadingMore = ref(false)
 const error = ref('')
 const hasMore = ref(false)
+const nowSec = ref(Math.floor(Date.now() / 1000))
+const lastUpdatedAt = ref(Math.floor(Date.now() / 1000))
+let stopActionsUpdates: (() => void) | null = null
+let clockTimer: number | null = null
 const jobQueue: ActionRun[] = []
 let activeJobs = 0
 
@@ -39,8 +44,9 @@ function statusTone(status: string): string {
     case 'queued':
       return 'queued'
     case 'cancelled':
-    case 'skipped':
       return 'muted'
+    case 'skipped':
+      return 'skipped'
     default:
       return 'queued'
   }
@@ -90,6 +96,43 @@ function formatActionTime(value: string | null | undefined): string {
   }
   const parsed = Date.parse(value)
   return Number.isNaN(parsed) ? value : formatDateTime(Math.floor(parsed / 1000))
+}
+
+function relativeSeconds(at: number): string {
+  const seconds = Math.max(0, nowSec.value - at)
+  if (seconds < 1) {
+    return 'just now'
+  }
+  if (seconds === 1) {
+    return '1 second ago'
+  }
+  return `${seconds} seconds ago`
+}
+
+const lastUpdatedLabel = computed(() => `Last updated ${relativeSeconds(lastUpdatedAt.value)}`)
+const activeWatching = computed(() =>
+  runs.value.some((run) => !['success', 'failure', 'cancelled', 'skipped'].includes(run.status)),
+)
+
+function applyActionsUpdate(update: ActionsUpdate): void {
+  lastUpdatedAt.value = update.at
+  nowSec.value = Math.floor(Date.now() / 1000)
+  const incoming = new Map(update.runs.map((run) => [run.id, run]))
+  const merged = runs.value.map((run) => incoming.get(run.id) ?? run)
+  const known = new Set(merged.map((run) => run.id))
+  for (const run of update.runs) {
+    if (!known.has(run.id)) {
+      merged.push(run)
+    }
+  }
+  runs.value = merged
+  if (Object.keys(update.jobs).length > 0) {
+    jobsByRun.value = { ...jobsByRun.value, ...update.jobs }
+  }
+  for (const run of update.runs) {
+    jobsLoading.value = { ...jobsLoading.value, [run.id]: false }
+    jobsError.value = { ...jobsError.value, [run.id]: '' }
+  }
 }
 
 function openPr(run: ActionRun): void {
@@ -158,6 +201,8 @@ async function loadRuns(reset: boolean): Promise<void> {
       runs.value = [...runs.value, ...page.runs.filter((run) => !known.has(run.id))]
     }
     hasMore.value = page.has_more
+    lastUpdatedAt.value = Math.floor(Date.now() / 1000)
+    nowSec.value = lastUpdatedAt.value
     queueRunJobs(page.runs)
   } catch (caught) {
     error.value = errorMessage(caught instanceof Error ? caught : String(caught))
@@ -168,6 +213,14 @@ async function loadRuns(reset: boolean): Promise<void> {
 }
 
 onMounted(async () => {
+  stopActionsUpdates = onActionsUpdate((update) => {
+    if (update.repositoryId === props.repositoryId) {
+      applyActionsUpdate(update)
+    }
+  })
+  clockTimer = window.setInterval(() => {
+    nowSec.value = Math.floor(Date.now() / 1000)
+  }, 1000)
   try {
     const repositories = await api.repositories()
     repository.value = repositories.find((item) => item.id === props.repositoryId) ?? null
@@ -175,6 +228,15 @@ onMounted(async () => {
     repository.value = null
   }
   await loadRuns(true)
+})
+
+onBeforeUnmount(() => {
+  stopActionsUpdates?.()
+  stopActionsUpdates = null
+  if (clockTimer !== null) {
+    window.clearInterval(clockTimer)
+    clockTimer = null
+  }
 })
 </script>
 
@@ -195,9 +257,16 @@ onMounted(async () => {
           </div>
         </div>
       </div>
-      <button class="btn btn-outline-secondary" :disabled="loading" @click="loadRuns(true)">
-        <MdIcon name="refresh" :size="16" class="me-1" />Refresh
-      </button>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span v-if="activeWatching" class="badge text-bg-primary d-inline-flex align-items-center">
+          <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+          watching
+        </span>
+        <span class="small text-muted">{{ lastUpdatedLabel }}</span>
+        <button class="btn btn-outline-secondary" :disabled="loading" @click="loadRuns(true)">
+          <MdIcon name="refresh" :size="16" class="me-1" />Refresh
+        </button>
+      </div>
     </div>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>

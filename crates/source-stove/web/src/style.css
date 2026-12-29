@@ -1631,8 +1631,21 @@ table.table {
 
 .action-row.tone-muted,
 .action-stage.tone-muted,
-.action-pip.tone-muted {
+.action-pip.tone-muted,
+.action-row.tone-skipped,
+.action-stage.tone-skipped,
+.action-pip.tone-skipped {
   --action-tone: var(--bs-secondary-color);
+}
+
+.action-row.tone-skipped {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent,
+    transparent 7px,
+    var(--bs-tertiary-bg) 7px,
+    var(--bs-tertiary-bg) 14px
+  );
 }
 
 .action-row.tone-success,

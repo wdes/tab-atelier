@@ -1730,6 +1730,114 @@ pub(crate) fn list_action_runs(
         .map_err(|error| (502, error.to_string()))
 }
 
+fn action_status_is_unfinished(status: &str) -> bool {
+    !matches!(status, "success" | "failure" | "cancelled" | "skipped")
+}
+
+/// Start a background watcher for unfinished workflow runs on one repository.
+pub(crate) fn ensure_action_watcher(state: &Arc<AppState>, username: &str, repository_id: &str) {
+    let key = format!("{username}\0{repository_id}");
+    {
+        let mut watchers = state
+            .action_watchers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !watchers.insert(key.clone()) {
+            return;
+        }
+    }
+    let state_for_thread = Arc::clone(state);
+    let key_for_thread = key.clone();
+    let username_for_thread = username.to_owned();
+    let repository_for_thread = repository_id.to_owned();
+    if let Err(error) = std::thread::Builder::new()
+        .name("source-stove-actions-watch".to_owned())
+        .spawn(move || {
+            watch_action_runs(&state_for_thread, &username_for_thread, &repository_for_thread);
+            let mut watchers = state_for_thread
+                .action_watchers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            watchers.remove(&key_for_thread);
+        })
+    {
+        log::error!("source-stove: could not start action watcher: {error}");
+        let mut watchers = state
+            .action_watchers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        watchers.remove(&key);
+    }
+}
+
+fn watch_action_runs(state: &AppState, username: &str, repository_id: &str) {
+    let actor = AuditActor::user(username);
+    let mut watched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut failures = 0_u32;
+    loop {
+        std::thread::sleep(Duration::from_secs(5));
+        let Ok((repository, source, _)) = repository_listing_context(state, username, repository_id) else {
+            break;
+        };
+        let Some(provider) = state.providers.get(&source.provider) else {
+            break;
+        };
+        let page = match provider.fetch_action_runs(&source, &repository, &actor, 0, 100) {
+            Ok(page) => {
+                failures = 0;
+                page
+            }
+            Err(error) => {
+                failures = failures.saturating_add(1);
+                log::warn!("source-stove: action watcher fetch failed: {error}");
+                if failures >= 5 {
+                    break;
+                }
+                continue;
+            }
+        };
+        let unfinished: std::collections::BTreeSet<String> = page
+            .runs
+            .iter()
+            .filter(|run| action_status_is_unfinished(&run.status))
+            .map(|run| run.id.clone())
+            .collect();
+        if watched.is_empty() {
+            watched.clone_from(&unfinished);
+        } else {
+            watched.retain(|id| page.runs.iter().any(|run| &run.id == id));
+        }
+        if watched.is_empty() {
+            break;
+        }
+        let mut runs = Vec::new();
+        let mut jobs = std::collections::BTreeMap::new();
+        for run in page.runs.iter().filter(|run| watched.contains(&run.id)) {
+            runs.push(run.clone());
+            if let Ok(run_jobs) = provider.fetch_action_jobs(&source, &repository, &run.id, &actor) {
+                jobs.insert(run.id.clone(), run_jobs);
+            }
+        }
+        state.realtime.publish(
+            username,
+            &RealtimeMessage::ActionsUpdate {
+                at: now_unix(),
+                repository_id: repository_id.to_owned(),
+                runs: runs.clone(),
+                jobs,
+            },
+        );
+        watched = runs
+            .iter()
+            .filter(|run| action_status_is_unfinished(&run.status))
+            .map(|run| run.id.clone())
+            .collect();
+        if watched.is_empty() {
+            break;
+        }
+    }
+}
+
 /// List jobs/steps of one CI workflow run/pipeline.
 ///
 /// # Errors

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { ref } from 'vue'
+import type { ActionJob, ActionRun } from './types'
 
 export type RealtimeStatus = 'disconnected' | 'connecting' | 'connected'
 export type RealtimeDirection = 'incoming' | 'system'
@@ -10,6 +11,13 @@ export interface RealtimeLogEntry {
   direction: RealtimeDirection
   kind: string
   text: string
+}
+
+export interface ActionsUpdate {
+  at: number
+  repositoryId: string
+  runs: ActionRun[]
+  jobs: Record<string, ActionJob[]>
 }
 
 export interface RealtimeUpdate {
@@ -37,9 +45,12 @@ interface WireMessage {
   event_kind?: string
   number?: number | null
   event_type?: string | null
+  runs?: ActionRun[]
+  jobs?: Record<string, ActionJob[]>
 }
 
 type RealtimeListener = (update: RealtimeUpdate) => void
+type ActionsListener = (update: ActionsUpdate) => void
 
 const MAX_ENTRIES = 1000
 
@@ -47,6 +58,7 @@ export const realtimeEntries = ref<RealtimeLogEntry[]>([])
 export const realtimeStatus = ref<RealtimeStatus>('disconnected')
 
 const listeners = new Set<RealtimeListener>()
+const actionsListeners = new Set<ActionsListener>()
 let socket: WebSocket | null = null
 let activeUsername: string | null = null
 let reconnectTimer: number | null = null
@@ -57,6 +69,13 @@ export function onRealtimeUpdate(listener: RealtimeListener): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
+  }
+}
+
+export function onActionsUpdate(listener: ActionsListener): () => void {
+  actionsListeners.add(listener)
+  return () => {
+    actionsListeners.delete(listener)
   }
 }
 
@@ -126,11 +145,35 @@ function toRealtimeUpdate(message: WireMessage): RealtimeUpdate | null {
   }
 }
 
+function toActionsUpdate(message: WireMessage): ActionsUpdate | null {
+  if (
+    message.type !== 'actions_update' ||
+    typeof message.repository_id !== 'string' ||
+    typeof message.at !== 'number' ||
+    !Array.isArray(message.runs)
+  ) {
+    return null
+  }
+  return {
+    at: message.at,
+    repositoryId: message.repository_id,
+    runs: message.runs,
+    jobs: message.jobs !== undefined && message.jobs !== null ? message.jobs : {},
+  }
+}
+
 function handleMessage(raw: string): void {
   const message = parseWireMessage(raw)
   const kind = message?.type ?? 'message'
   appendEntry('incoming', kind, prettyMessage(raw))
   if (!message) {
+    return
+  }
+  const actionsUpdate = toActionsUpdate(message)
+  if (actionsUpdate) {
+    for (const listener of [...actionsListeners]) {
+      listener(actionsUpdate)
+    }
     return
   }
   const update = toRealtimeUpdate(message)

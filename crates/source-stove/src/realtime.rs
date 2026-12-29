@@ -24,6 +24,17 @@ pub enum RealtimeMessage {
         /// Current Unix timestamp in seconds.
         at: u64,
     },
+    /// Watched workflow runs/pipelines changed state.
+    ActionsUpdate {
+        /// Current Unix timestamp in seconds.
+        at: u64,
+        /// Internal repository identifier.
+        repository_id: String,
+        /// Updated workflow runs.
+        runs: Vec<crate::providers::ActionRun>,
+        /// Jobs for the updated runs, keyed by run id.
+        jobs: std::collections::BTreeMap<String, Vec<crate::providers::ActionJob>>,
+    },
     /// A provider notification email produced a repository update.
     EmailEvent {
         /// Unique event identifier.

@@ -1341,6 +1341,9 @@ pub async fn repository_action_runs(
     let repository_id = id.to_owned();
     let offset = offset.unwrap_or(0);
     let limit = limit.unwrap_or(10);
+    let watcher_state = Arc::clone(&task_state);
+    let watcher_user = username.clone();
+    let watcher_repository = repository_id.clone();
     match blocking(move || {
         service::list_action_runs(
             &task_state,
@@ -1353,7 +1356,16 @@ pub async fn repository_action_runs(
     })
     .await
     {
-        Ok(Ok(response)) => reply(200, &response),
+        Ok(Ok(response)) => {
+            if response
+                .runs
+                .iter()
+                .any(|run| !matches!(run.status.as_str(), "success" | "failure" | "cancelled" | "skipped"))
+            {
+                service::ensure_action_watcher(&watcher_state, &watcher_user, &watcher_repository);
+            }
+            reply(200, &response)
+        }
         Ok(Err((status, message))) => api_error(status, &message),
         Err(error) => api_error(500, &error),
     }
