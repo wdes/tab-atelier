@@ -3,7 +3,7 @@
 //! GitHub provider layer, including GitHub Enterprise hosts.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use url::Url;
@@ -22,12 +22,86 @@ use crate::data::{Repository, Source, TokenScopeInfo};
 
 pub struct GitHubProvider {
     http: OutboundHttp,
+    actor_names: Arc<Mutex<HashMap<String, Option<String>>>>,
 }
 
 impl GitHubProvider {
     pub fn new(audit: Arc<AuditLog>, quota_sink: Option<http::QuotaSink>) -> Self {
         Self {
             http: OutboundHttp::new("github", audit, quota_sink),
+            actor_names: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn fetch_actor_name(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        login: &str,
+        actor: &AuditActor,
+    ) -> Result<Option<String>, ()> {
+        let url = with_segments(api, &["users", login]).map_err(|_| ())?;
+        let response = self
+            .http
+            .get_optional(&url, headers, actor, "GitHub user profile", &[403, 404])
+            .map_err(|_| ())?;
+        let Some(response) = response else {
+            return Ok(None);
+        };
+        let value = response.json::<Value>("GitHub user profile").map_err(|_| ())?;
+        Ok(value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned))
+    }
+
+    fn enrich_action_actors(
+        &self,
+        api: &Url,
+        headers: &[(&str, &str)],
+        runs: &mut [super::ActionRun],
+        actor: &AuditActor,
+    ) {
+        let mut logins = Vec::new();
+        for run in runs.iter() {
+            if let Some(person) = &run.actor
+                && person.name == person.username
+                && !person.username.is_empty()
+                && !logins.contains(&person.username)
+            {
+                logins.push(person.username.clone());
+            }
+        }
+        let mut resolved: HashMap<String, Option<String>> = HashMap::new();
+        for login in logins {
+            let cached = self
+                .actor_names
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&login)
+                .cloned();
+            let value = if let Some(value) = cached {
+                value
+            } else {
+                let Ok(value) = self.fetch_actor_name(api, headers, &login, actor) else {
+                    continue;
+                };
+                self.actor_names
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(login.clone(), value.clone());
+                value
+            };
+            resolved.insert(login, value);
+        }
+        for run in runs.iter_mut() {
+            if let Some(person) = &mut run.actor
+                && let Some(Some(name)) = resolved.get(&person.username)
+            {
+                person.name.clone_from(name);
+            }
         }
     }
 
@@ -1155,12 +1229,10 @@ impl Provider for GitHubProvider {
             .collect::<Vec<_>>();
         let start = offset.min(all.len());
         let end = offset.saturating_add(limit).min(all.len());
+        let mut runs = all[start..end].to_vec();
+        self.enrich_action_actors(&api, &borrowed, &mut runs, actor);
         let has_more = total.map_or(all.len() > end, |total| total > end as u64);
-        Ok(super::ActionRunsPage {
-            runs: all[start..end].to_vec(),
-            total,
-            has_more,
-        })
+        Ok(super::ActionRunsPage { runs, total, has_more })
     }
 
     fn fetch_action_jobs(

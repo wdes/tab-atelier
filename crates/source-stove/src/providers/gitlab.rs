@@ -1301,7 +1301,9 @@ fn parse_gitlab_action_run(item: &Value) -> Option<super::ActionRun> {
         web_url: string_field(item, "web_url").unwrap_or_default(),
         created_at: optional_str(item, "created_at"),
         updated_at: optional_str(item, "updated_at"),
-        actor: None,
+        actor: item
+            .get("user")
+            .and_then(|user| parse_person(user, &["username", "login"], &["name", "username", "login"])),
         pull_request_number,
     })
 }

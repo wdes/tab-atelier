@@ -1426,9 +1426,13 @@ fn parse_gitea_action_run(item: &Value) -> super::ActionRun {
         web_url: string_field(item, "html_url").unwrap_or_default(),
         created_at: optional_str(item, "created_at"),
         updated_at: optional_str(item, "updated_at"),
-        actor: item
-            .get("actor")
-            .and_then(|user| parse_person(user, &["login", "username"], &["full_name", "login", "username"])),
+        actor: item.get("actor").and_then(|user| {
+            parse_person(
+                user,
+                &["login", "username"],
+                &["name", "full_name", "login", "username"],
+            )
+        }),
         pull_request_number,
     }
 }

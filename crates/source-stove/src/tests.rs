@@ -7433,3 +7433,78 @@ fn provider_quota_sink_observes_response_headers() {
             .any(|value| value.contains(&source.token))
     );
 }
+
+#[test]
+fn github_action_actor_display_name_is_resolved_and_cached() {
+    let mock = MockServer::start(|request| {
+        if request.path.starts_with("/api/v3/repos/acme/widget/actions/runs") {
+            MockResponse::json(json!({
+                "total_count": 1,
+                "workflow_runs": [{
+                    "id": 77,
+                    "run_number": 3,
+                    "name": "CI",
+                    "display_title": "Build widgets",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "html_url": "https://github.test/acme/widget/actions/runs/77",
+                    "actor": {
+                        "login": "octocat",
+                        "avatar_url": "https://avatars.github.test/u/1"
+                    }
+                }]
+            }))
+        } else if request.path == "/api/v3/users/octocat" {
+            MockResponse::json(json!({
+                "login": "octocat",
+                "name": "Mona Octocat",
+                "avatar_url": "https://avatars.github.test/u/1"
+            }))
+        } else {
+            MockResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: json!({"error":"not found"}).to_string(),
+            }
+        }
+    });
+    let registry = ProviderRegistry::builtin(Arc::new(AuditLog::memory()));
+    let source = source_for("github", &mock.base_url);
+    let actor = AuditActor::user("alice");
+    let provider = registry.get("github").unwrap();
+    let repo = Repository {
+        id: "source-github:201".to_owned(),
+        source_id: source.id.clone(),
+        provider: "github".to_owned(),
+        external_id: "201".to_owned(),
+        path: "acme/widget".to_owned(),
+        name: "widget".to_owned(),
+        description: None,
+        web_url: "https://github.test/acme/widget".to_owned(),
+        pull_requests_url: String::new(),
+        default_branch: Some("main".to_owned()),
+        archived: false,
+        available: true,
+        setup: true,
+        dismissed: false,
+        favorite: false,
+        project_id: None,
+        counts: RepoCounts::default(),
+        last_event_at: None,
+        has_issues: Some(true),
+        has_pull_requests: None,
+        has_actions: Some(true),
+        open_issues_count: None,
+    };
+    let page = provider.fetch_action_runs(&source, &repo, &actor, 0, 10).unwrap();
+    let person = page.runs[0].actor.as_ref().unwrap();
+    assert_eq!(person.username, "octocat");
+    assert_eq!(person.name, "Mona Octocat");
+    let _ = provider.fetch_action_runs(&source, &repo, &actor, 0, 10).unwrap();
+    let profile_requests = mock
+        .requests()
+        .iter()
+        .filter(|request| request.path == "/api/v3/users/octocat")
+        .count();
+    assert_eq!(profile_requests, 1);
+}
