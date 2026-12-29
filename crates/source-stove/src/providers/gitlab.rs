@@ -476,6 +476,9 @@ impl Provider for GitLabProvider {
                     number,
                     title: string_field(item, "title").unwrap_or_default(),
                     web_url: string_field(item, "web_url").unwrap_or_default(),
+                    author: item
+                        .get("author")
+                        .and_then(|author| parse_person(author, &["username"], &["name", "username"])),
                     labels: parse_labels(item.get("labels")),
                     milestone: parse_milestone(item.get("milestone")),
                     assignees,

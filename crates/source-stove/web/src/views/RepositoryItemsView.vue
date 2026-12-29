@@ -59,6 +59,15 @@ function itemSaving(field: ItemSaveField, number: number): boolean {
 function itemSaved(field: ItemSaveField, number: number): boolean {
   return itemSaveStates.value[itemSaveKey(field, number)] === 'saved'
 }
+
+function pullRequestLabel(pullRequest: PullRequestItem): string {
+  const heading = `#${pullRequest.number}`
+  if (!pullRequest.author) {
+    return heading
+  }
+  const displayName = pullRequest.author.name || pullRequest.author.username
+  return `${heading} by @${pullRequest.author.username} - ${displayName}`
+}
 const titleError = ref('')
 const prListContainer = ref<HTMLElement | null>(null)
 const assigneeErrors = ref<Record<number, boolean>>({})
@@ -680,7 +689,7 @@ function initials(person: Person): string {
                     >
                       <MdIcon name="openNew" :size="13" />
                     </a>
-                    <span class="text-muted small ms-2">#{{ pullRequest.number }}</span>
+                    <span class="text-muted small ms-2">{{ pullRequestLabel(pullRequest) }}</span>
                     <span v-if="pullRequest.viewed" class="small text-muted ms-1">viewed</span>
                     <span v-if="pullRequest.is_draft" class="badge text-bg-secondary ms-2">
                       <MdIcon name="draft" :size="12" class="me-1" />Draft

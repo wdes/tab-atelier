@@ -774,6 +774,17 @@
             "default": false,
             "type": "boolean"
           },
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "created_at": {
             "default": "",
             "type": "string"

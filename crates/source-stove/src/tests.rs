@@ -2304,6 +2304,7 @@ fn items_github_mock() -> MockServer {
                     "number": 20,
                     "title": "Regular PR",
                     "html_url": "https://github.test/acme/widget/pull/20",
+                    "user": {"login": "alice", "name": "Alice Example"},
                     "labels": [{"name": "enhancement", "color": "a2eeef"}],
                     "assignees": [{"login": "alice", "avatar_url": "https://avatars.test/alice.png"}],
                     "draft": false,
@@ -2406,6 +2407,8 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         vec![20, 21, 22]
     );
     assert_eq!(pull_requests[0].target_branch, "main");
+    assert_eq!(pull_requests[0].author.as_ref().unwrap().username, "alice");
+    assert_eq!(pull_requests[0].author.as_ref().unwrap().name, "Alice Example");
     assert!(!pull_requests[0].is_draft);
     assert_eq!(pull_requests[1].number, 21);
     assert!(pull_requests[1].is_draft);
@@ -2443,6 +2446,7 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
                     "iid": 40,
                     "title": "GL MR",
                     "web_url": "https://gitlab.test/team/app/-/merge_requests/40",
+                    "author": {"username": "gitlab-user", "name": "GitLab User"},
                     "labels": ["review"],
                     "assignees": [{"username": "gina", "name": "Gina", "avatar_url": "https://avatars.test/gina.png"}],
                     "draft": false,
@@ -2494,6 +2498,8 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         .unwrap();
     crate::providers::sort_pull_requests(&mut pull_requests);
     assert_eq!(pull_requests[0].number, 40);
+    assert_eq!(pull_requests[0].author.as_ref().unwrap().username, "gitlab-user");
+    assert_eq!(pull_requests[0].author.as_ref().unwrap().name, "GitLab User");
     let gitlab_approvals = registry
         .get("gitlab")
         .unwrap()
@@ -2521,6 +2527,7 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
                 "number": 60,
                 "title": "GT PR",
                 "html_url": "https://gitea.test/org/tool/pulls/60",
+                "user": {"login": "harry", "full_name": "Harry Gitea"},
                 "labels": [{"name": "review", "color": "2563eb"}],
                 "assignees": [{"login": "harry", "full_name": "Harry", "avatar_url": "https://avatars.test/harry.png"}],
                 "draft": false,
@@ -2559,6 +2566,8 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
         .list_pull_requests(&source, &repository, &crate::audit::AuditActor::user("alice"))
         .unwrap();
     assert_eq!(pull_requests[0].number, 60);
+    assert_eq!(pull_requests[0].author.as_ref().unwrap().username, "harry");
+    assert_eq!(pull_requests[0].author.as_ref().unwrap().name, "Harry Gitea");
     let gitea_approvals = registry
         .get("gitea")
         .unwrap()
@@ -6665,6 +6674,7 @@ fn pull_request_limit_keeps_newest_across_target_branches() {
         number,
         title: format!("PR {number}"),
         web_url: String::new(),
+        author: None,
         labels: Vec::new(),
         milestone: None,
         assignees: Vec::new(),

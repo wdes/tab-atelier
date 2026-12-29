@@ -1245,6 +1245,8 @@ export interface components {
             assignees: components["schemas"]["Person"][];
             /** @default false */
             assignees_known: boolean;
+            /** @default null */
+            author: components["schemas"]["Person"] | null;
             /** @default  */
             created_at: string;
             /**

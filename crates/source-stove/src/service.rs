@@ -34,7 +34,7 @@ use crate::util::now_unix;
 const LISTING_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 const LISTING_LIMIT: usize = 50;
 const ISSUE_LISTING_REVISION: u32 = 1;
-const PULL_REQUEST_LISTING_REVISION: u32 = 3;
+const PULL_REQUEST_LISTING_REVISION: u32 = 4;
 
 /// Build a source view from a user's stored state.
 #[must_use]

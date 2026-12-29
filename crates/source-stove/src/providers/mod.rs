@@ -96,6 +96,8 @@ pub struct PullRequestItem {
     pub title: String,
     pub web_url: String,
     #[serde(default)]
+    pub author: Option<Person>,
+    #[serde(default)]
     pub labels: Vec<LabelItem>,
     #[serde(default)]
     pub milestone: Option<MilestoneItem>,

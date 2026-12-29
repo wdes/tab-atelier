@@ -492,6 +492,13 @@ impl Provider for GiteaProvider {
                     number,
                     title: string_field(item, "title").unwrap_or_default(),
                     web_url: string_field(item, "html_url").unwrap_or_default(),
+                    author: item.get("user").and_then(|user| {
+                        parse_person(
+                            user,
+                            &["login", "username"],
+                            &["full_name", "name", "login", "username"],
+                        )
+                    }),
                     labels: parse_labels(item.get("labels")),
                     milestone: parse_milestone(item.get("milestone")),
                     assignees,
