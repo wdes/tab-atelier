@@ -18,7 +18,6 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -2059,7 +2058,7 @@ fn repository_clone_url(repository: &WorkflowJobRepository) -> String {
     url
 }
 
-fn git_auth_header(repository: &WorkflowJobRepository) -> Option<String> {
+fn git_credentials(repository: &WorkflowJobRepository) -> Option<(String, String)> {
     let token = repository.source.token.trim();
     if token.is_empty() {
         return None;
@@ -2083,8 +2082,68 @@ fn git_auth_header(repository: &WorkflowJobRepository) -> Option<String> {
             }
         }
     };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(format!("{username}:{token}"));
-    Some(format!("Authorization: Basic {encoded}"))
+    Some((username, token.to_owned()))
+}
+
+#[allow(clippy::result_large_err)]
+fn credentials_callback(
+    auth: Option<(String, String)>,
+) -> impl FnMut(gix::credentials::helper::Action) -> gix::credentials::protocol::Result + 'static {
+    move |action| match action {
+        gix::credentials::helper::Action::Get(context) => {
+            let Some((username, password)) = auth.clone() else {
+                return Ok(None);
+            };
+            Ok(Some(gix::credentials::protocol::Outcome {
+                identity: gix::sec::identity::Account {
+                    username,
+                    password,
+                    oauth_refresh_token: None,
+                },
+                next: context.into(),
+            }))
+        }
+        gix::credentials::helper::Action::Store(_) | gix::credentials::helper::Action::Erase(_) => Ok(None),
+    }
+}
+
+fn strip_checkout_credentials(directory: &Path) -> Result<(), String> {
+    let config_path = directory.join(".git").join("config");
+    let Ok(content) = fs::read_to_string(&config_path) else {
+        return Ok(());
+    };
+    let mut changed = false;
+    let mut output = String::with_capacity(content.len());
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("extraheader") && (lower.contains("authorization") || lower.contains("basic ")) {
+            changed = true;
+            continue;
+        }
+        let is_url = lower.starts_with("url =") || lower.starts_with("pushurl =");
+        if is_url
+            && let Some((key, value)) = line.split_once('=')
+            && let Ok(mut parsed) = url::Url::parse(value.trim())
+            && (parsed.username() != "" || parsed.password().is_some())
+        {
+            let _ = parsed.set_password(None);
+            let _ = parsed.set_username("");
+            output.push_str(key.trim_end());
+            output.push_str(" = ");
+            output.push_str(parsed.as_str());
+            output.push('\n');
+            changed = true;
+            continue;
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    if changed {
+        fs::write(&config_path, output)
+            .map_err(|error| format!("strip checkout credentials from {}: {error}", config_path.display()))?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -2108,9 +2167,10 @@ fn checkout_with_gix(
     ref_name: Option<&str>,
 ) -> Result<CheckoutSource, String> {
     if directory.join(".git").is_dir() {
-        match open_cached_checkout(repository, directory) {
+        match open_cached_checkout(directory) {
             Ok(mut repo) => {
                 update_cached_checkout(&mut repo, repository, clone_url, directory, ref_name)?;
+                strip_checkout_credentials(directory)?;
                 return Ok(CheckoutSource::Cached);
             }
             Err(error) => {
@@ -2129,13 +2189,10 @@ fn checkout_with_gix(
     Ok(CheckoutSource::Cloned)
 }
 
-fn open_cached_checkout(repository: &WorkflowJobRepository, directory: &Path) -> Result<gix::Repository, String> {
-    let mut options = gix::open::Options::default()
+fn open_cached_checkout(directory: &Path) -> Result<gix::Repository, String> {
+    let options = gix::open::Options::default()
         .permissions(gix::open::Permissions::all())
         .with(gix::sec::Trust::Full);
-    if let Some(header) = git_auth_header(repository) {
-        options = options.config_overrides([format!("http.extraHeader={header}")]);
-    }
     gix::open_opts(directory, options).map_err(|error| format!("open cached checkout: {error}"))
 }
 
@@ -2195,9 +2252,10 @@ fn update_cached_checkout(
         .with_fetch_tags(gix::remote::fetch::Tags::None)
         .with_refspecs(Some(refspec.as_str()), gix::remote::Direction::Fetch)
         .map_err(|error| format!("configure fetch refspec `{refspec}`: {error}"))?;
-    let connection = remote
+    let mut connection = remote
         .connect(gix::remote::Direction::Fetch)
         .map_err(|error| format!("connect remote for cached checkout: {error}"))?;
+    connection.set_credentials(credentials_callback(git_credentials(repository)));
     let prepare = connection
         .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
         .map_err(|error| format!("prepare fetch in cached checkout: {error}"))?;
@@ -2296,9 +2354,11 @@ fn clone_with_gix_inner(
     let mut prepare = gix::prepare_clone(url, directory).map_err(|error| format!("prepare clone: {error}"))?;
     let depth = std::num::NonZeroU32::try_from(1_u32).map_err(|error| error.to_string())?;
     prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(depth));
-    if let Some(header) = git_auth_header(repository) {
-        prepare = prepare.with_in_memory_config_overrides([format!("http.extraHeader={header}")]);
-    }
+    let auth = git_credentials(repository);
+    prepare = prepare.configure_connection(move |connection| {
+        connection.set_credentials(credentials_callback(auth.clone()));
+        Ok(())
+    });
     if let Some(ref_name) = ref_name {
         let source_ref = fetch_source_ref(ref_name);
         let refspec = format!("+{source_ref}:refs/remotes/origin/review-head");
@@ -2319,6 +2379,7 @@ fn clone_with_gix_inner(
     checkout
         .main_worktree(gix::progress::Discard, &gix::interrupt::IS_INTERRUPTED)
         .map_err(|error| format!("checkout failed: {error}"))?;
+    strip_checkout_credentials(directory)?;
     Ok(())
 }
 
@@ -3477,5 +3538,42 @@ mod review_meter_tests {
         assert_eq!(usage[0]["spent_micros"], 123_456);
         assert_eq!(usage[0]["max_micros"], 5_000_000);
         assert_eq!(amount_to_micros(f64::NAN), 0);
+    }
+}
+
+#[cfg(test)]
+mod git_credentials_tests {
+    use super::{credentials_callback, strip_checkout_credentials};
+    use crate::test_support::ScratchDir;
+
+    #[test]
+    fn credentials_callback_provides_basic_identity() {
+        let mut callback = credentials_callback(Some(("x-access-token".to_owned(), "secret-token".to_owned())));
+        let action = gix::credentials::helper::Action::get_for_url("https://example.test/acme/widget.git");
+        let outcome = callback(action)
+            .expect("credentials callback should succeed")
+            .expect("identity should be returned");
+        assert_eq!(outcome.identity.username, "x-access-token");
+        assert_eq!(outcome.identity.password, "secret-token");
+    }
+
+    #[test]
+    fn strip_checkout_credentials_cleans_git_config() {
+        let scratch = ScratchDir::new("strip-credentials");
+        let git_dir = scratch.path().join(".git");
+        std::fs::create_dir_all(&git_dir).unwrap();
+        let config = git_dir.join("config");
+        std::fs::write(
+            &config,
+            "[remote \"origin\"]\n\turl = https://user:secret-token@host/acme/widget.git\n\tpushurl = https://user:secret-token@host/acme/widget.git\n[http]\n\textraHeader = Authorization: Basic c2VjcmV0\n\tsslVerify = true\n",
+        )
+        .unwrap();
+        strip_checkout_credentials(scratch.path()).unwrap();
+        let cleaned = std::fs::read_to_string(&config).unwrap();
+        assert!(!cleaned.contains("secret-token"));
+        assert!(!cleaned.contains("Authorization"));
+        assert!(!cleaned.contains("Basic "));
+        assert!(cleaned.contains("url = https://host/acme/widget.git"));
+        assert!(cleaned.contains("sslVerify = true"));
     }
 }
