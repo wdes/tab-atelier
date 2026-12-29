@@ -2894,7 +2894,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /** @description Markdown render mode and changed line ranges */
+                /** @description Markdown render mode, rich diff sides and changed line ranges */
                 "application/json": {
                     /**
                      * Format: uint32
@@ -2902,8 +2902,16 @@ export interface operations {
                      */
                     context_lines?: number | null;
                     git_ref: string;
-                    /** @description `context` renders only the changed line ranges plus `context_lines`; `document` renders the full file. */
+                    /** @description `context` renders a structural diff between the before and after versions (when `old_*`/`new_*` are supplied) or the legacy changed line context; `document` renders the full file. */
                     mode: string;
+                    /** @default null */
+                    new_git_ref?: string | null;
+                    /** @default null */
+                    new_path?: string | null;
+                    /** @default null */
+                    old_git_ref?: string | null;
+                    /** @default null */
+                    old_path?: string | null;
                     path: string;
                     /** @default [] */
                     ranges?: components["schemas"]["PullRequestFileLineRange"][];

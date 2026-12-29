@@ -23,7 +23,6 @@ import type {
   LabelItem,
   PromptBudget,
   PullRequestDetailView,
-  PullRequestFileLineRange,
   PullRequestFileView,
   PullRequestThread,
   ReviewPrompt,
@@ -261,6 +260,13 @@ function isMarkdownFile(path: string): boolean {
   return extension === 'md' || extension === 'markdown'
 }
 
+function canRenderMarkdownDiff(file: PullRequestFileView): boolean {
+  return (
+    isMarkdownFile(file.path) &&
+    (file.old_path === null || file.old_path === undefined || isMarkdownFile(file.old_path))
+  )
+}
+
 function showTextModeToolbar(file: PullRequestFileView): boolean {
   return !isImageFile(file) && !file.binary
 }
@@ -303,28 +309,6 @@ function setFileMode(file: PullRequestFileView, mode: FileViewMode): void {
   }
 }
 
-function changedLineRanges(diff: string, useOld: boolean): PullRequestFileLineRange[] {
-  const ranges: PullRequestFileLineRange[] = []
-  const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
-  for (const line of diff.split('\n')) {
-    const match = hunkPattern.exec(line)
-    if (match === null) {
-      continue
-    }
-    const oldStart = Number(match[1])
-    const oldCount = match[2] === undefined ? 1 : Number(match[2])
-    const newStart = Number(match[3])
-    const newCount = match[4] === undefined ? 1 : Number(match[4])
-    const start = useOld ? oldStart : newStart
-    const count = useOld ? oldCount : newCount
-    if (start < 1) {
-      continue
-    }
-    ranges.push({ start, end: count > 0 ? start + count - 1 : start })
-  }
-  return ranges
-}
-
 async function loadFileView(file: PullRequestFileView, mode: FileViewMode): Promise<void> {
   if (mode === 'diff' || !detail.value) {
     return
@@ -335,8 +319,16 @@ async function loadFileView(file: PullRequestFileView, mode: FileViewMode): Prom
     return
   }
   const removed = file.status === 'removed' || file.status === 'deleted'
-  const gitRef = removed ? detail.value.base_sha : detail.value.head_sha
-  if (gitRef === '') {
+  const added = file.status === 'added'
+  const baseSha = detail.value.base_sha
+  const headSha = detail.value.head_sha
+  const gitRef = removed ? baseSha : headSha
+  const needsOld = mode === 'context' && !added
+  const needsNew = mode === 'context' && !removed
+  if (
+    (mode === 'context' && ((needsOld && baseSha === '') || (needsNew && headSha === ''))) ||
+    (mode !== 'context' && gitRef === '')
+  ) {
     setFileViewData(file, mode, {
       loading: false,
       error: 'No commit reference is available for this file version.',
@@ -360,13 +352,27 @@ async function loadFileView(file: PullRequestFileView, mode: FileViewMode): Prom
       })
       return
     }
-    const ranges = mode === 'context' ? changedLineRanges(file.diff, removed) : []
+    if (mode === 'context') {
+      const response = await api.renderPullRequestFile(props.repositoryId, props.number, {
+        path: file.path,
+        git_ref: gitRef,
+        mode,
+        old_path: needsOld ? (file.old_path ?? file.path) : null,
+        old_git_ref: needsOld ? baseSha : null,
+        new_path: needsNew ? file.path : null,
+        new_git_ref: needsNew ? headSha : null,
+      })
+      setFileViewData(file, mode, {
+        loading: false,
+        html: response.html,
+        lineCount: response.line_count,
+      })
+      return
+    }
     const response = await api.renderPullRequestFile(props.repositoryId, props.number, {
       path: file.path,
       git_ref: gitRef,
       mode,
-      context_lines: mode === 'context' ? 50 : null,
-      ranges,
     })
     setFileViewData(file, mode, {
       loading: false,
@@ -1612,15 +1618,15 @@ function reviewStateClass(state: string | null | undefined): string {
                     Diff
                   </button>
                   <button
-                    v-if="isMarkdownFile(file.path)"
+                    v-if="canRenderMarkdownDiff(file)"
                     type="button"
                     class="btn"
                     :class="fileMode(file) === 'context' ? 'btn-primary' : 'btn-outline-secondary'"
                     :aria-pressed="fileMode(file) === 'context'"
-                    title="Rendered context around the changed lines (+/- 50 lines)"
+                    title="Rendered diff between the before and after versions"
                     @click="setFileMode(file, 'context')"
                   >
-                    Rendered change
+                    Rendered diff
                   </button>
                   <button
                     v-if="isMarkdownFile(file.path)"
@@ -1676,7 +1682,7 @@ function reviewStateClass(state: string | null | undefined): string {
               <template v-else-if="fileMode(file) === 'context' || fileMode(file) === 'document'">
                 <div v-if="fileView(file, fileMode(file)).loading" class="text-muted small py-2">
                   <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
-                  Rendering {{ fileMode(file) === 'context' ? 'changed context' : 'document' }}...
+                  Rendering {{ fileMode(file) === 'context' ? 'diff' : 'document' }}...
                 </div>
                 <div
                   v-else-if="fileView(file, fileMode(file)).error"

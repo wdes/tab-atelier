@@ -1777,3 +1777,42 @@ table.table {
 .action-actions {
   gap: 0.4rem;
 }
+
+.pr-file-rendered .rich-diff-block {
+  margin-left: -1rem;
+  padding-left: 0.75rem;
+  border-left: 0.25rem solid transparent;
+}
+
+.pr-file-rendered .rich-diff-block-added {
+  border-left-color: var(--stove-add);
+}
+
+.pr-file-rendered .rich-diff-block-removed {
+  border-left-color: var(--stove-del);
+}
+
+.pr-file-rendered .rich-diff-block-changed {
+  border-left-color: var(--stove-warning);
+}
+
+.pr-file-rendered .rich-diff-added {
+  background: var(--stove-add-bg);
+  color: inherit;
+  text-decoration: none;
+}
+
+.pr-file-rendered .rich-diff-removed {
+  background: var(--stove-del-bg);
+  color: inherit;
+  text-decoration: line-through;
+}
+
+.pr-file-rendered .rich-diff-changed {
+  background: var(--stove-warning-bg);
+  text-decoration: underline dotted;
+}
+
+.pr-file-rendered li.rich-diff-removed {
+  list-style: none;
+}

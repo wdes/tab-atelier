@@ -10,11 +10,13 @@
 //! them pass through on purpose.
 
 mod diff;
+mod html_diff;
 mod markdown;
 mod page;
 mod pdf;
 
 pub use diff::{diff_to_comment_html, diff_to_comment_html_with_language, diff_to_html};
+pub use html_diff::{HtmlDiffError, html_diff_to_html, markdown_diff_to_html};
 pub use markdown::{
     DocumentKind, diff_hunk_to_sanitized_html, document_kind, markdown_to_html, markdown_to_sanitized_html,
     markdown_to_sanitized_html_with_path, rewrite_html_urls, rewrite_markdown_for_pdf,

@@ -493,13 +493,22 @@ pub struct PullRequestFileLineRange {
 pub struct RenderPullRequestFileRequest {
     pub path: String,
     pub git_ref: String,
-    /// `context` renders only the changed line ranges plus `context_lines`;
-    /// `document` renders the full file.
+    /// `context` renders a structural diff between the before and after
+    /// versions (when `old_*`/`new_*` are supplied) or the legacy changed line
+    /// context; `document` renders the full file.
     pub mode: String,
     #[serde(default)]
     pub context_lines: Option<u32>,
     #[serde(default)]
     pub ranges: Vec<PullRequestFileLineRange>,
+    #[serde(default)]
+    pub old_path: Option<String>,
+    #[serde(default)]
+    pub old_git_ref: Option<String>,
+    #[serde(default)]
+    pub new_path: Option<String>,
+    #[serde(default)]
+    pub new_git_ref: Option<String>,
 }
 
 /// Rendered Markdown for one pull request file view mode.

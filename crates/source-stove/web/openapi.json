@@ -4442,7 +4442,7 @@
         "requestBody": {
           "content": {
             "application/json": {
-              "description": "Markdown render mode and changed line ranges",
+              "description": "Markdown render mode, rich diff sides and changed line ranges",
               "schema": {
                 "description": "Request to render Markdown from a pull request file.",
                 "properties": {
@@ -4459,8 +4459,36 @@
                     "type": "string"
                   },
                   "mode": {
-                    "description": "`context` renders only the changed line ranges plus `context_lines`; `document` renders the full file.",
+                    "description": "`context` renders a structural diff between the before and after versions (when `old_*`/`new_*` are supplied) or the legacy changed line context; `document` renders the full file.",
                     "type": "string"
+                  },
+                  "new_git_ref": {
+                    "default": null,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "new_path": {
+                    "default": null,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "old_git_ref": {
+                    "default": null,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "old_path": {
+                    "default": null,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "path": {
                     "type": "string"

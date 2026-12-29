@@ -14,6 +14,8 @@ markdown2pdf = { version = "1.6.4", features = ["fetch", "svg"] }
 material-design-icons = "7.4.48"
 percent-encoding = "2"
 printpdf = { version = "0.11.3", default-features = false, features = ["png", "jpeg"] }
+regex = "1"
 similar = "3"
 syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 emoji-expander = "1.2.2"
+html5ever = "0.27"

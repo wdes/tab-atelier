@@ -268,7 +268,7 @@ pub fn routes() -> Vec<Route> {
             "Render Markdown from a pull request file",
         )
         .operation_id("repositories.renderPullRequestFile")
-        .body::<RenderPullRequestFileRequest>("Markdown render mode and changed line ranges")
+        .body::<RenderPullRequestFileRequest>("Markdown render mode, rich diff sides and changed line ranges")
         .ok::<PullRequestFileRenderResponse>("Rendered Markdown HTML"),
         Route::put(
             "/api/repositories/{id}/pull-requests/{number}/review",

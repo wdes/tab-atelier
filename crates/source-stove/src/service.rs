@@ -2322,6 +2322,13 @@ pub(crate) fn render_pull_request_file(
     if request.ranges.len() > MAX_RENDER_RANGES {
         return Err((400, format!("at most {MAX_RENDER_RANGES} line ranges can be rendered")));
     }
+    let has_rich_sides = request.old_path.is_some()
+        || request.old_git_ref.is_some()
+        || request.new_path.is_some()
+        || request.new_git_ref.is_some();
+    if request.mode == "context" && has_rich_sides {
+        return render_pull_request_file_diff(state, username, repository_id, number, request, actor);
+    }
     let bytes = fetch_pull_request_file_bytes(
         state,
         username,
@@ -2345,6 +2352,60 @@ pub(crate) fn render_pull_request_file(
         });
     }
     let html = render_markdown_context(&lines, &request.path, &request.ranges, context_lines)?;
+    Ok(PullRequestFileRenderResponse {
+        path: request.path.clone(),
+        git_ref: request.git_ref.clone(),
+        mode: request.mode.clone(),
+        html,
+        line_count,
+    })
+}
+
+fn render_pull_request_file_diff(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    number: u64,
+    request: &RenderPullRequestFileRequest,
+    actor: &AuditActor,
+) -> Result<PullRequestFileRenderResponse, (u16, String)> {
+    let old_path = request.old_path.as_deref();
+    let new_path = request.new_path.as_deref();
+    for path in [old_path, new_path].into_iter().flatten() {
+        if !is_markdown_path(path) {
+            return Err((400, "rendered diff is only available for Markdown files".to_owned()));
+        }
+    }
+    let old_content = match old_path {
+        Some(path) => {
+            let git_ref = request
+                .old_git_ref
+                .as_deref()
+                .ok_or_else(|| (400, "old_git_ref is required when old_path is set".to_owned()))?;
+            let bytes = fetch_pull_request_file_bytes(state, username, repository_id, number, path, git_ref, actor)?;
+            decode_text_file(&bytes)?
+        }
+        None => String::new(),
+    };
+    let new_content = match new_path {
+        Some(path) => {
+            let git_ref = request
+                .new_git_ref
+                .as_deref()
+                .ok_or_else(|| (400, "new_git_ref is required when new_path is set".to_owned()))?;
+            let bytes = fetch_pull_request_file_bytes(state, username, repository_id, number, path, git_ref, actor)?;
+            decode_text_file(&bytes)?
+        }
+        None => String::new(),
+    };
+    let path_hint = new_path.or(old_path).unwrap_or(&request.path);
+    let html = tab_atelier_render::markdown_diff_to_html(&old_content, &new_content, Some(path_hint))
+        .map_err(|error| (422, error.to_string()))?;
+    let line_count = if new_path.is_some() {
+        count_lines(&new_content)
+    } else {
+        count_lines(&old_content)
+    };
     Ok(PullRequestFileRenderResponse {
         path: request.path.clone(),
         git_ref: request.git_ref.clone(),
