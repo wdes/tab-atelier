@@ -124,7 +124,7 @@ async function assign(project: ProjectView): Promise<void> {
       if (targets.length === 0) {
         projectError.value = {
           id: project.id,
-          message: `No assignable repositories found for $${organization}`,
+          message: `No assignable repositories found for @${organization}`,
         }
         return
       }
@@ -181,7 +181,7 @@ function repositoryOptions(project: ProjectView): { value: string; label: string
   return [
     ...organizations.map((organization) => ({
       value: `${ORG_OPTION_PREFIX}${organization}`,
-      label: `$${organization} (all repositories)`,
+      label: `@${organization} (all repositories)`,
     })),
     ...unassigned.map((repository) => ({
       value: repository.id,
