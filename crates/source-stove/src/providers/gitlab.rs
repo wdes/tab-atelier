@@ -717,6 +717,72 @@ impl Provider for GitLabProvider {
         self.set_gitlab_milestone(source, repository, "issues", number, milestone_id, actor)
     }
 
+    fn fetch_action_runs(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+        offset: usize,
+        limit: usize,
+    ) -> Result<super::ActionRunsPage, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let want = offset.saturating_add(limit).clamp(1, 100);
+        let mut url = Self::project_api_url(&api, repository, &["pipelines"])?;
+        url.query_pairs_mut()
+            .append_pair("per_page", &want.to_string())
+            .append_pair("page", "1");
+        let Some(response) = self
+            .http
+            .get_optional(&url, &borrowed, actor, "GitLab pipelines", &[403, 404])?
+        else {
+            return Ok(super::ActionRunsPage {
+                runs: Vec::new(),
+                total: Some(0),
+                has_more: false,
+            });
+        };
+        let items = json_array(&response.body, "GitLab pipelines")?;
+        let all = items.iter().filter_map(parse_gitlab_action_run).collect::<Vec<_>>();
+        let start = offset.min(all.len());
+        let end = offset.saturating_add(limit).min(all.len());
+        let has_more = all.len() > end || (all.len() >= want && end == want);
+        Ok(super::ActionRunsPage {
+            runs: all[start..end].to_vec(),
+            total: None,
+            has_more,
+        })
+    }
+
+    fn fetch_action_jobs(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        run_id: &str,
+        actor: &AuditActor,
+    ) -> Result<Vec<super::ActionJob>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut url = Self::project_api_url(&api, repository, &["pipelines", run_id, "jobs"])?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let Some(response) = self
+            .http
+            .get_optional(&url, &borrowed, actor, "GitLab pipeline jobs", &[403, 404])?
+        else {
+            return Ok(Vec::new());
+        };
+        let items = json_array(&response.body, "GitLab pipeline jobs")?;
+        Ok(items.iter().filter_map(parse_gitlab_action_job).collect())
+    }
+
     fn fetch_repository_labels(
         &self,
         source: &Source,
@@ -1122,6 +1188,11 @@ fn parse_gitlab_project(item: &Value, source: &Source) -> Result<RemoteRepositor
         archived: item.get("archived").and_then(Value::as_bool).unwrap_or(false),
         has_issues: None,
         has_pull_requests: None,
+        has_actions: item.get("jobs_enabled").and_then(Value::as_bool).or_else(|| {
+            item.get("builds_access_level")
+                .and_then(Value::as_str)
+                .map(|value| value != "disabled")
+        }),
     })
 }
 
@@ -1149,4 +1220,49 @@ impl GitLabProvider {
             .put_json_accepted(&url, &borrowed, &payload, actor, "GitLab update milestone", &[])?;
         Ok(())
     }
+}
+
+fn parse_gitlab_action_run(item: &Value) -> Option<super::ActionRun> {
+    let id = item.get("id").map(ToString::to_string)?;
+    let number = item.get("iid").and_then(Value::as_u64).unwrap_or(0);
+    let ref_name = optional_str(item, "ref");
+    let title = string_field(item, "name")
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| string_field(item, "title"))
+        .unwrap_or_else(|| ref_name.clone().unwrap_or_else(|| format!("Pipeline #{number}")));
+    let pull_request_number = ref_name.as_deref().and_then(|value| {
+        value
+            .strip_prefix("refs/merge-requests/")
+            .and_then(|rest| rest.split('/').next())
+            .and_then(|value| value.parse().ok())
+    });
+    Some(super::ActionRun {
+        id,
+        number,
+        title,
+        workflow_name: "Pipeline".to_owned(),
+        status: super::normalize_action_status(&string_field(item, "status").unwrap_or_default(), None),
+        conclusion: None,
+        branch: ref_name,
+        commit_sha: optional_str(item, "sha"),
+        event: optional_str(item, "source"),
+        web_url: string_field(item, "web_url").unwrap_or_default(),
+        created_at: optional_str(item, "created_at"),
+        updated_at: optional_str(item, "updated_at"),
+        actor: None,
+        pull_request_number,
+    })
+}
+
+fn parse_gitlab_action_job(item: &Value) -> Option<super::ActionJob> {
+    let name = string_field(item, "name").unwrap_or_else(|| "job".to_owned());
+    let stage = string_field(item, "stage").unwrap_or_else(|| name.clone());
+    Some(super::ActionJob {
+        id: item.get("id").map(ToString::to_string)?,
+        name,
+        stage,
+        status: super::normalize_action_status(&string_field(item, "status").unwrap_or_default(), None),
+        web_url: optional_str(item, "web_url"),
+        steps: Vec::new(),
+    })
 }

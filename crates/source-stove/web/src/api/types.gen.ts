@@ -285,6 +285,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repositories/{id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List repository workflow runs/pipelines */
+        get: operations["repositories.actions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/repositories/{id}/actions/{run_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List jobs and steps for one workflow run/pipeline */
+        get: operations["repositories.actionJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repositories/{id}/dismiss": {
         parameters: {
             query?: never;
@@ -994,6 +1028,37 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ActionJob: {
+            id: string;
+            name: string;
+            stage: string;
+            status: string;
+            steps: components["schemas"]["ActionStep"][];
+            web_url?: string | null;
+        };
+        ActionRun: {
+            actor?: components["schemas"]["Person"] | null;
+            branch?: string | null;
+            commit_sha?: string | null;
+            conclusion?: string | null;
+            created_at?: string | null;
+            event?: string | null;
+            id: string;
+            /** Format: uint64 */
+            number: number;
+            /** Format: uint64 */
+            pull_request_number?: number | null;
+            status: string;
+            title: string;
+            updated_at?: string | null;
+            web_url: string;
+            workflow_name: string;
+        };
+        ActionStep: {
+            conclusion?: string | null;
+            name: string;
+            status: string;
+        };
         /** @description Public AI connector shape; never includes the relay token. */
         AiConnectorView: {
             allowed_tools: string[];
@@ -1322,6 +1387,7 @@ export interface components {
             description?: string | null;
             dismissed: boolean;
             favorite: boolean;
+            has_actions?: boolean | null;
             has_issues?: boolean | null;
             has_pull_requests?: boolean | null;
             id: string;
@@ -2145,6 +2211,7 @@ export interface operations {
                         description?: string | null;
                         dismissed: boolean;
                         favorite: boolean;
+                        has_actions?: boolean | null;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -2190,6 +2257,7 @@ export interface operations {
                         description?: string | null;
                         dismissed: boolean;
                         favorite: boolean;
+                        has_actions?: boolean | null;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -2270,6 +2338,63 @@ export interface operations {
             };
         };
     };
+    "repositories.actions": {
+        parameters: {
+            query?: {
+                /** @description Zero-based run offset */
+                offset?: string;
+                /** @description Maximum runs to return (1-100) */
+                limit?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workflow runs/pipelines */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": {
+                        has_more: boolean;
+                        runs: components["schemas"]["ActionRun"][];
+                        /** Format: uint64 */
+                        total?: number | null;
+                    };
+                };
+            };
+        };
+    };
+    "repositories.actionJobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource identifier. */
+                id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workflow jobs/steps */
+            200: {
+                headers: {
+                    [name: string]: JsonValue;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionJob"][];
+                };
+            };
+        };
+    };
     "repositories.dismiss": {
         parameters: {
             query?: never;
@@ -2295,6 +2420,7 @@ export interface operations {
                         description?: string | null;
                         dismissed: boolean;
                         favorite: boolean;
+                        has_actions?: boolean | null;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -2340,6 +2466,7 @@ export interface operations {
                         description?: string | null;
                         dismissed: boolean;
                         favorite: boolean;
+                        has_actions?: boolean | null;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -3077,6 +3204,7 @@ export interface operations {
                         description?: string | null;
                         dismissed: boolean;
                         favorite: boolean;
+                        has_actions?: boolean | null;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -3122,6 +3250,7 @@ export interface operations {
                         description?: string | null;
                         dismissed: boolean;
                         favorite: boolean;
+                        has_actions?: boolean | null;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;
@@ -3167,6 +3296,7 @@ export interface operations {
                         description?: string | null;
                         dismissed: boolean;
                         favorite: boolean;
+                        has_actions?: boolean | null;
                         has_issues?: boolean | null;
                         has_pull_requests?: boolean | null;
                         id: string;

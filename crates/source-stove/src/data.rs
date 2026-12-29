@@ -115,6 +115,9 @@ pub struct Repository {
     /// False when the provider reported pull requests disabled.
     #[serde(default)]
     pub has_pull_requests: Option<bool>,
+    /// False when the provider reported Actions/workflows disabled.
+    #[serde(default)]
+    pub has_actions: Option<bool>,
     /// False when the latest sync no longer returned this repository.
     #[serde(default = "default_true")]
     pub available: bool,
@@ -974,6 +977,7 @@ pub struct RepositoryView {
     pub archived: bool,
     pub has_issues: Option<bool>,
     pub has_pull_requests: Option<bool>,
+    pub has_actions: Option<bool>,
     pub setup: bool,
     pub dismissed: bool,
     pub favorite: bool,
@@ -1014,6 +1018,7 @@ impl RepositoryView {
             archived: repository.archived,
             has_issues: repository.has_issues,
             has_pull_requests: repository.has_pull_requests,
+            has_actions: repository.has_actions,
             setup: repository.setup,
             dismissed: repository.dismissed,
             favorite: repository.favorite,

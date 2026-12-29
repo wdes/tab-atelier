@@ -57,6 +57,15 @@ export function pullRequestPath(repositoryId: string, number: number): string {
   return `/repositories/${encodeURIComponent(repositoryId)}/pull-requests/${number}`
 }
 
+export function parseRepositoryActionsPath(pathname: string): string | null {
+  const match = /^\/repositories\/([^/]+)\/actions$/.exec(pathname)
+  return match ? decodeURIComponent(match[1]) : null
+}
+
+export function repositoryActionsPath(repositoryId: string): string {
+  return `/repositories/${encodeURIComponent(repositoryId)}/actions`
+}
+
 export function parseProjectPath(pathname: string): string | null {
   const match = /^\/projects\/([^/]+)$/.exec(pathname)
   return match ? decodeURIComponent(match[1]) : null
@@ -71,6 +80,7 @@ function normalize(pathname: string): string {
     knownRoutes.has(pathname) ||
     parseRepositoryItemsPath(pathname) ||
     parsePullRequestPath(pathname) ||
+    parseRepositoryActionsPath(pathname) !== null ||
     parseProjectPath(pathname) !== null
   ) {
     return pathname

@@ -1327,6 +1327,62 @@ pub async fn repository_labels(id: &str, user: AuthUser, state: Held<'_>) -> Rep
     }
 }
 
+#[get("/api/repositories/<id>/actions?<offset>&<limit>")]
+pub async fn repository_action_runs(
+    id: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let offset = offset.unwrap_or(0);
+    let limit = limit.unwrap_or(10);
+    match blocking(move || {
+        service::list_action_runs(
+            &task_state,
+            &username,
+            &repository_id,
+            offset,
+            limit,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[get("/api/repositories/<id>/actions/<run_id>/jobs")]
+pub async fn repository_action_jobs(id: &str, run_id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let run_id = run_id.to_owned();
+    match blocking(move || {
+        service::list_action_jobs(
+            &task_state,
+            &username,
+            &repository_id,
+            &run_id,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(response)) => reply(200, &response),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/api/repositories/<id>/milestones")]
 pub async fn repository_milestones(id: &str, user: AuthUser, state: Held<'_>) -> Reply {
     let state = state_of(state);
@@ -1868,6 +1924,8 @@ pub fn all() -> Vec<rocket::Route> {
         repository_pull_requests,
         repository_labels,
         repository_milestones,
+        repository_action_runs,
+        repository_action_jobs,
         repository_pull_request_detail,
         pull_request_file_review,
         pull_request_review_action,

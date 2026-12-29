@@ -18,7 +18,7 @@ use crate::data::{
     PullRequestReviewResponse, RenderPullRequestFileRequest, RepositoryView, ReviewPromptsResponse, SourceView,
     TitleResponse, UserSettingsView, WorkerSettingsResponse, WorkflowApproval, WorkflowApprovalView, WorkflowRun,
 };
-use crate::providers::ProviderDescriptor;
+use crate::providers::{ActionJob, ActionRunsPage, ProviderDescriptor};
 use crate::routes::{
     ApprovalDecisionRequest, CloneRootRequest, CreateImap, CreateSource, FolderSelection, LoginRequest, MeResponse,
     Overview, ProjectName, PullRequestReviewActionRequest, ReplaceSourceToken, RepositoryIssuesResponse,
@@ -138,6 +138,22 @@ pub fn routes() -> Vec<Route> {
         )
         .operation_id("repositories.labels")
         .ok::<LabelsResponse>("Repository labels"),
+        Route::get(
+            "/api/repositories/{id}/actions",
+            "Repositories",
+            "List repository workflow runs/pipelines",
+        )
+        .operation_id("repositories.actions")
+        .query_str("offset", "Zero-based run offset")
+        .query_str("limit", "Maximum runs to return (1-100)")
+        .ok::<ActionRunsPage>("Workflow runs/pipelines"),
+        Route::get(
+            "/api/repositories/{id}/actions/{run_id}/jobs",
+            "Repositories",
+            "List jobs and steps for one workflow run/pipeline",
+        )
+        .operation_id("repositories.actionJobs")
+        .ok::<Vec<ActionJob>>("Workflow jobs/steps"),
         Route::get(
             "/api/repositories/{id}/milestones",
             "Repositories",

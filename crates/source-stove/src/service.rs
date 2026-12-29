@@ -213,6 +213,7 @@ fn sync_source_repositories(
                         archived: remote.archived,
                         has_issues: remote.has_issues,
                         has_pull_requests: remote.has_pull_requests,
+                        has_actions: remote.has_actions,
                         available: true,
                         setup: false,
                         dismissed: false,
@@ -1703,6 +1704,60 @@ pub(crate) fn set_issue_milestone(
         actor,
         LabelTarget::Issue,
     )
+}
+
+/// List recent CI workflow runs/pipelines for one repository.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input or provider failures.
+pub(crate) fn list_action_runs(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    offset: usize,
+    limit: usize,
+    actor: &AuditActor,
+) -> Result<crate::providers::ActionRunsPage, (u16, String)> {
+    let limit = limit.clamp(1, 100);
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    provider
+        .fetch_action_runs(&source, &repository, actor, offset, limit)
+        .map_err(|error| (502, error.to_string()))
+}
+
+/// List jobs/steps of one CI workflow run/pipeline.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input or provider failures.
+pub(crate) fn list_action_jobs(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    run_id: &str,
+    actor: &AuditActor,
+) -> Result<Vec<crate::providers::ActionJob>, (u16, String)> {
+    if run_id.is_empty()
+        || run_id.len() > 80
+        || !run_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err((400, "invalid action run id".to_owned()));
+    }
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    provider
+        .fetch_action_jobs(&source, &repository, run_id, actor)
+        .map_err(|error| (502, error.to_string()))
 }
 
 /// Return repository label definitions, using the persisted cache when present.

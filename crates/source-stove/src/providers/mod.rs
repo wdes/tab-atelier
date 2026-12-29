@@ -248,6 +248,49 @@ pub struct RemoteRepository {
     pub archived: bool,
     pub has_issues: Option<bool>,
     pub has_pull_requests: Option<bool>,
+    pub has_actions: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ActionStep {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ActionJob {
+    pub id: String,
+    pub name: String,
+    pub stage: String,
+    pub status: String,
+    pub web_url: Option<String>,
+    pub steps: Vec<ActionStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ActionRun {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    pub workflow_name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub branch: Option<String>,
+    pub commit_sha: Option<String>,
+    pub event: Option<String>,
+    pub web_url: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub actor: Option<Person>,
+    pub pull_request_number: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ActionRunsPage {
+    pub runs: Vec<ActionRun>,
+    pub total: Option<u64>,
+    pub has_more: bool,
 }
 
 /// Issue and open pull/merge request totals for one repository.
@@ -601,6 +644,39 @@ pub trait Provider: Send + Sync {
         Err(ProviderError(
             "this provider does not support pull request assignees".to_owned(),
         ))
+    }
+
+    /// Fetch recent CI workflow runs/pipelines for a repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_action_runs(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ActionRunsPage, ProviderError> {
+        Err(ProviderError("this provider does not support Actions".to_owned()))
+    }
+
+    /// Fetch jobs/steps for one workflow run/pipeline.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn fetch_action_jobs(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        run_id: &str,
+        actor: &AuditActor,
+    ) -> Result<Vec<ActionJob>, ProviderError> {
+        Err(ProviderError("this provider does not support Actions".to_owned()))
     }
 
     /// Fetch one pull/merge request and its changed files as unified diffs.
@@ -1331,4 +1407,38 @@ pub(crate) fn count_patch_lines(patch: &str) -> (u64, u64) {
         }
     }
     (additions, deletions)
+}
+
+/// Normalize provider-specific run/job statuses into one UI vocabulary.
+#[must_use]
+pub fn normalize_action_status(status: &str, conclusion: Option<&str>) -> String {
+    let raw = status.trim().to_ascii_lowercase();
+    let conclusion = conclusion.map(|value| value.trim().to_ascii_lowercase());
+    let value = if matches!(raw.as_str(), "completed" | "finished" | "complete") {
+        conclusion
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "completed".to_owned())
+    } else if let Some(conclusion) = conclusion.as_deref()
+        && matches!(conclusion, "failure" | "failed" | "timed_out")
+    {
+        conclusion.to_owned()
+    } else {
+        raw
+    };
+    match value.as_str() {
+        "success" | "passed" => "success".to_owned(),
+        "failure" | "failed" | "error" | "timed_out" | "action_required" => "failure".to_owned(),
+        "cancelled" | "canceled" | "stale" | "stopped" => "cancelled".to_owned(),
+        "skipped" | "neutral" => "skipped".to_owned(),
+        "in_progress" | "running" | "preparing" => "running".to_owned(),
+        "queued"
+        | "pending"
+        | "requested"
+        | "waiting"
+        | "waiting_for_resource"
+        | "created"
+        | "scheduled"
+        | "manual" => "queued".to_owned(),
+        _ => value,
+    }
 }

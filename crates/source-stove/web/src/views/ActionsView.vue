@@ -1,0 +1,311 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { api, errorMessage } from '../api'
+import BackButton from '../components/BackButton.vue'
+import MdIcon from '../components/MdIcon.vue'
+import { formatDateTime } from '../datetime'
+import { navigate, pullRequestPath } from '../router'
+import type { ActionJob, ActionRun, RepositoryView } from '../types'
+
+const props = defineProps<{ repositoryId: string }>()
+
+interface StageGroup {
+  name: string
+  status: string
+  jobs: ActionJob[]
+}
+
+const repository = ref<RepositoryView | null>(null)
+const runs = ref<ActionRun[]>([])
+const jobsByRun = ref<Record<string, ActionJob[]>>({})
+const jobsLoading = ref<Record<string, boolean>>({})
+const jobsError = ref<Record<string, string>>({})
+const loading = ref(true)
+const loadingMore = ref(false)
+const error = ref('')
+const hasMore = ref(false)
+const jobQueue: ActionRun[] = []
+let activeJobs = 0
+
+function statusTone(status: string): string {
+  switch (status) {
+    case 'success':
+      return 'success'
+    case 'failure':
+      return 'failure'
+    case 'running':
+      return 'running'
+    case 'queued':
+      return 'queued'
+    case 'cancelled':
+    case 'skipped':
+      return 'muted'
+    default:
+      return 'queued'
+  }
+}
+
+function aggregateStatus(statuses: string[]): string {
+  const priority = ['failure', 'running', 'queued', 'cancelled', 'skipped', 'success']
+  for (const status of priority) {
+    if (statuses.includes(status)) {
+      return status
+    }
+  }
+  return statuses[0] ?? 'queued'
+}
+
+function stagesFor(run: ActionRun): StageGroup[] {
+  const jobs = jobsByRun.value[run.id] ?? []
+  const groups = new Map<string, ActionJob[]>()
+  for (const job of jobs) {
+    const key = job.stage || job.name
+    const existing = groups.get(key)
+    if (existing) {
+      existing.push(job)
+    } else {
+      groups.set(key, [job])
+    }
+  }
+  return [...groups.entries()].map(([name, stageJobs]) => ({
+    name,
+    jobs: stageJobs,
+    status: aggregateStatus(stageJobs.map((job) => job.status)),
+  }))
+}
+
+function jobTitle(job: ActionJob): string {
+  const steps = job.steps.map((step) => `${step.name}: ${step.status}`).join(', ')
+  return steps ? `${job.name} (${job.status}) - ${steps}` : `${job.name} (${job.status})`
+}
+
+function stageTitle(stage: StageGroup): string {
+  return stage.jobs.map(jobTitle).join(' | ')
+}
+
+function formatActionTime(value: string | null | undefined): string {
+  if (!value) {
+    return ''
+  }
+  const parsed = Date.parse(value)
+  return Number.isNaN(parsed) ? value : formatDateTime(Math.floor(parsed / 1000))
+}
+
+function openPr(run: ActionRun): void {
+  if (typeof run.pull_request_number !== 'number') {
+    return
+  }
+  navigate(pullRequestPath(props.repositoryId, run.pull_request_number))
+}
+
+async function loadRunJobs(run: ActionRun): Promise<void> {
+  jobsLoading.value = { ...jobsLoading.value, [run.id]: true }
+  try {
+    const jobs = await api.repositoryActionJobs(props.repositoryId, run.id)
+    jobsByRun.value = { ...jobsByRun.value, [run.id]: jobs }
+    jobsError.value = { ...jobsError.value, [run.id]: '' }
+  } catch (caught) {
+    jobsError.value = {
+      ...jobsError.value,
+      [run.id]: errorMessage(caught instanceof Error ? caught : String(caught)),
+    }
+  } finally {
+    jobsLoading.value = { ...jobsLoading.value, [run.id]: false }
+  }
+}
+
+function drainJobQueue(): void {
+  while (activeJobs < 6 && jobQueue.length > 0) {
+    const run = jobQueue.shift()
+    if (!run || jobsByRun.value[run.id] || jobsLoading.value[run.id]) {
+      continue
+    }
+    activeJobs += 1
+    void loadRunJobs(run).finally(() => {
+      activeJobs -= 1
+      drainJobQueue()
+    })
+  }
+}
+
+function queueRunJobs(newRuns: ActionRun[]): void {
+  for (const run of newRuns) {
+    if (!jobsByRun.value[run.id] && !jobsLoading.value[run.id]) {
+      jobQueue.push(run)
+    }
+  }
+  drainJobQueue()
+}
+
+async function loadRuns(reset: boolean): Promise<void> {
+  if (reset) {
+    loading.value = true
+  } else {
+    loadingMore.value = true
+  }
+  error.value = ''
+  try {
+    const offset = reset ? 0 : runs.value.length
+    const limit = reset ? 10 : 50
+    const page = await api.repositoryActionRuns(props.repositoryId, offset, limit)
+    if (reset) {
+      runs.value = page.runs
+      jobsByRun.value = {}
+      jobsError.value = {}
+    } else {
+      const known = new Set(runs.value.map((run) => run.id))
+      runs.value = [...runs.value, ...page.runs.filter((run) => !known.has(run.id))]
+    }
+    hasMore.value = page.has_more
+    queueRunJobs(page.runs)
+  } catch (caught) {
+    error.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    loading.value = false
+    loadingMore.value = false
+  }
+}
+
+onMounted(async () => {
+  try {
+    const repositories = await api.repositories()
+    repository.value = repositories.find((item) => item.id === props.repositoryId) ?? null
+  } catch {
+    repository.value = null
+  }
+  await loadRuns(true)
+})
+</script>
+
+<template>
+  <div>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+      <div class="d-flex align-items-center gap-3">
+        <BackButton fallback="/" />
+        <div>
+          <h1 class="h2 mb-1 d-flex align-items-center gap-2">
+            <MdIcon name="workflows" :size="24" />Actions
+          </h1>
+          <div class="small text-muted">
+            <span class="repo-path">{{ repository?.path ?? props.repositoryId }}</span>
+            <span v-if="repository" class="badge text-bg-dark ms-2">
+              {{ repository.provider_name }}
+            </span>
+          </div>
+        </div>
+      </div>
+      <button class="btn btn-outline-secondary" :disabled="loading" @click="loadRuns(true)">
+        <MdIcon name="refresh" :size="16" class="me-1" />Refresh
+      </button>
+    </div>
+
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+
+    <div v-if="loading" class="text-center text-muted py-5">Loading workflow runs...</div>
+
+    <template v-else>
+      <div v-if="runs.length === 0" class="alert alert-secondary">
+        No workflow runs found for this repository.
+      </div>
+
+      <div v-else class="action-list">
+        <article
+          v-for="run in runs"
+          :key="run.id"
+          class="action-row"
+          :class="`tone-${statusTone(run.status)}`"
+        >
+          <div class="action-main">
+            <div class="action-title">
+              <a
+                v-if="run.pull_request_number !== null && run.pull_request_number !== undefined"
+                :href="pullRequestPath(props.repositoryId, run.pull_request_number)"
+                class="fw-semibold"
+                @click.prevent="openPr(run)"
+              >#{{ run.pull_request_number }}</a>
+              <a
+                v-else
+                :href="run.web_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="fw-semibold"
+              >#{{ run.number }}</a>
+              <span class="ms-1">{{ run.title }}</span>
+            </div>
+            <div class="action-meta small text-muted">
+              <span>{{ run.workflow_name }}</span>
+              <span v-if="run.branch">branch <code>{{ run.branch }}</code></span>
+              <span v-if="run.commit_sha">commit <code>{{ (run.commit_sha ?? '').slice(0, 8) }}</code></span>
+              <span v-if="run.event">{{ run.event }}</span>
+              <span>{{ formatActionTime(run.created_at ?? null) }}</span>
+            </div>
+          </div>
+
+          <div v-if="run.actor" class="action-actor small text-muted">
+            <img
+              v-if="run.actor.avatar_url"
+              :src="run.actor.avatar_url"
+              :alt="run.actor.username"
+              class="action-avatar"
+              loading="lazy"
+            />
+            <span>{{ run.actor.name || run.actor.username }}</span>
+          </div>
+
+          <div class="action-stages">
+            <span v-if="jobsLoading[run.id]" class="text-muted small">
+              <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>stages
+            </span>
+            <span v-else-if="jobsError[run.id]" class="small text-danger">
+              {{ jobsError[run.id] }}
+            </span>
+            <template v-else>
+              <span
+                v-for="stage in stagesFor(run)"
+                :key="stage.name"
+                class="action-stage"
+                :class="`tone-${statusTone(stage.status)}`"
+                :title="stageTitle(stage)"
+              >
+                <span class="action-stage-name">{{ stage.name }}</span>
+                <span
+                  v-for="job in stage.jobs"
+                  :key="job.id"
+                  class="action-pip"
+                  :class="`tone-${statusTone(job.status)}`"
+                  :title="jobTitle(job)"
+                ></span>
+              </span>
+              <span v-if="stagesFor(run).length === 0" class="small text-muted">no stages</span>
+            </template>
+          </div>
+
+          <div class="action-actions">
+            <a
+              :href="run.web_url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-sm btn-outline-secondary"
+              title="Open in provider"
+              aria-label="Open in provider"
+            >
+              <MdIcon name="openNew" :size="14" />
+            </a>
+          </div>
+        </article>
+
+        <div v-if="hasMore" class="text-center mt-3">
+          <button class="btn btn-outline-secondary" :disabled="loadingMore" @click="loadRuns(false)">
+            <span
+              v-if="loadingMore"
+              class="spinner-border spinner-border-sm me-1"
+              aria-hidden="true"
+            ></span>
+            Load more (next 50)
+          </button>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>

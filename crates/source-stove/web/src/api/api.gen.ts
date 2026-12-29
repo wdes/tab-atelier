@@ -54,6 +54,8 @@ export function createApiFacade(client: BaseApiClient) {
             websocket: get('/api/ws'),
         },
         repositories: {
+            actionJobs: get('/api/repositories/{id}/actions/{run_id}/jobs'),
+            actions: get('/api/repositories/{id}/actions'),
             dismiss: post('/api/repositories/{id}/dismiss'),
             dismissed: get('/api/repositories/dismissed'),
             favorite: post('/api/repositories/{id}/favorite'),

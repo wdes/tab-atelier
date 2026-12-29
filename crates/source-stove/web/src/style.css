@@ -1581,3 +1581,134 @@ table.table {
 .pr-file-source :is(.hljs-subst, .hljs-char\.escape, .hljs-link, .hljs-params, .hljs-property, .hljs-punctuation, .hljs-section, .hljs-tag) {
   color: var(--stove-syntax-plain);
 }
+
+.action-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  background: var(--bs-body-bg);
+}
+
+.action-row {
+  display: grid;
+  grid-template-columns: minmax(240px, 1.6fr) minmax(110px, 0.6fr) minmax(240px, 2fr) auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.85rem 1rem;
+  border-left: 4px solid var(--bs-secondary-color);
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.action-row:last-child {
+  border-bottom: 0;
+}
+
+.action-row.tone-success,
+.action-stage.tone-success,
+.action-pip.tone-success {
+  --action-tone: var(--bs-success);
+}
+
+.action-row.tone-failure,
+.action-stage.tone-failure,
+.action-pip.tone-failure {
+  --action-tone: var(--bs-danger);
+}
+
+.action-row.tone-running,
+.action-stage.tone-running,
+.action-pip.tone-running {
+  --action-tone: var(--bs-warning);
+}
+
+.action-row.tone-queued,
+.action-stage.tone-queued,
+.action-pip.tone-queued {
+  --action-tone: var(--bs-info);
+}
+
+.action-row.tone-muted,
+.action-stage.tone-muted,
+.action-pip.tone-muted {
+  --action-tone: var(--bs-secondary-color);
+}
+
+.action-row.tone-success,
+.action-row.tone-failure,
+.action-row.tone-running,
+.action-row.tone-queued,
+.action-row.tone-muted {
+  border-left-color: var(--action-tone);
+}
+
+.action-title {
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.action-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 0.25rem;
+}
+
+.action-state-text {
+  font-weight: 600;
+}
+
+.action-actor {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.action-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.action-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.action-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--action-tone);
+  border-radius: 999px;
+  color: var(--action-tone);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.action-pip {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--action-tone);
+}
+
+.action-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 992px) {
+  .action-row {
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+
+  .action-actions {
+    justify-content: flex-start;
+  }
+}

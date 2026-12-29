@@ -3,7 +3,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, errorMessage } from '../api'
 import MdIcon from '../components/MdIcon.vue'
-import { navigate, repositoryItemsPath, startWorkflowFor } from '../router'
+import { navigate, repositoryActionsPath, repositoryItemsPath, startWorkflowFor } from '../router'
 import type { RepositoryView } from '../types'
 
 const repositories = ref<RepositoryView[]>([])
@@ -226,6 +226,13 @@ onMounted(load)
               @click="refreshCounts(repository)"
             >
               <MdIcon name="refresh" :size="14" class="me-1" />Refresh counts
+            </button>
+            <button
+              v-if="repository.has_actions !== false"
+              class="btn btn-sm btn-outline-primary"
+              @click="navigate(repositoryActionsPath(repository.id))"
+            >
+              <MdIcon name="workflows" :size="14" class="me-1" />Actions
             </button>
             <button class="btn btn-sm btn-outline-primary" @click="startWorkflowFor([repository.id])">
               <MdIcon name="play" :size="14" class="me-1" />Run workflow

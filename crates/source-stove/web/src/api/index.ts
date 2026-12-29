@@ -47,6 +47,10 @@ export const api = {
   repositoryPullRequests: (id: string) => generated.repositories.pullRequests({ path: { id } }),
   repositoryLabels: (id: string) => generated.repositories.labels({ path: { id } }),
   repositoryMilestones: (id: string) => generated.repositories.milestones({ path: { id } }),
+  repositoryActionRuns: (id: string, offset: number, limit: number) =>
+    generated.repositories.actions({ path: { id }, query: { offset: String(offset), limit: String(limit) } }),
+  repositoryActionJobs: (id: string, runId: string) =>
+    generated.repositories.actionJobs({ path: { id, run_id: runId } }),
   repositoryPullRequest: (id: string, number: number) =>
     generated.repositories.pullRequest({ path: { id, number: String(number) } }),
   pullRequestFileText: (id: string, number: number, path: string, gitRef: string) =>

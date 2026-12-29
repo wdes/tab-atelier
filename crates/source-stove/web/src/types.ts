@@ -80,3 +80,15 @@ export type UserSettings = JsonResponse<operations['settings.get'], 200>
 export type ActionInputDescriptor = WorkflowInputDescriptor
 export type WorkflowStepDescriptor = WorkflowStepDefinition
 export type Settings = UserSettings
+
+export type ActionJob = Schemas['ActionJob']
+
+export type ActionRun = Schemas['ActionRun']
+
+export type ActionStep = Schemas['ActionStep']
+
+export interface ActionRunsPage {
+  runs: ActionRun[]
+  total?: number | null
+  has_more: boolean
+}

@@ -9,6 +9,150 @@
       }
     },
     "schemas": {
+      "ActionJob": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ActionStep"
+            },
+            "type": "array"
+          },
+          "web_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "stage",
+          "status",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "ActionRun": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Person"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conclusion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "pull_request_number": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "web_url": {
+            "type": "string"
+          },
+          "workflow_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "status",
+          "title",
+          "web_url",
+          "workflow_name"
+        ],
+        "type": "object"
+      },
+      "ActionStep": {
+        "properties": {
+          "conclusion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
       "AiConnectorView": {
         "description": "Public AI connector shape; never includes the relay token.",
         "properties": {
@@ -968,6 +1112,12 @@
           },
           "favorite": {
             "type": "boolean"
+          },
+          "has_actions": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "has_issues": {
             "type": [
@@ -2773,6 +2923,12 @@
                     "favorite": {
                       "type": "boolean"
                     },
+                    "has_actions": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -2910,6 +3066,12 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "has_actions": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "has_issues": {
                       "type": [
@@ -3069,6 +3231,123 @@
         ]
       }
     },
+    "/api/repositories/{id}/actions": {
+      "get": {
+        "operationId": "repositories.actions",
+        "parameters": [
+          {
+            "description": "Zero-based run offset",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum runs to return (1-100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "runs": {
+                      "items": {
+                        "$ref": "#/components/schemas/ActionRun"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "format": "uint64",
+                      "minimum": 0.0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "has_more",
+                    "runs"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workflow runs/pipelines"
+          }
+        },
+        "summary": "List repository workflow runs/pipelines",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/api/repositories/{id}/actions/{run_id}/jobs": {
+      "get": {
+        "operationId": "repositories.actionJobs",
+        "parameters": [
+          {
+            "description": "Resource identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActionJob"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Workflow jobs/steps"
+          }
+        },
+        "summary": "List jobs and steps for one workflow run/pipeline",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
     "/api/repositories/{id}/dismiss": {
       "post": {
         "operationId": "repositories.dismiss",
@@ -3113,6 +3392,12 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "has_actions": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "has_issues": {
                       "type": [
@@ -3244,6 +3529,12 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "has_actions": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "has_issues": {
                       "type": [
@@ -4910,6 +5201,12 @@
                     "favorite": {
                       "type": "boolean"
                     },
+                    "has_actions": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -5041,6 +5338,12 @@
                     "favorite": {
                       "type": "boolean"
                     },
+                    "has_actions": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "has_issues": {
                       "type": [
                         "boolean",
@@ -5171,6 +5474,12 @@
                     },
                     "favorite": {
                       "type": "boolean"
+                    },
+                    "has_actions": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "has_issues": {
                       "type": [

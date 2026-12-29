@@ -6,8 +6,9 @@ import AppFooter from './components/AppFooter.vue'
 import MdIcon from './components/MdIcon.vue'
 import { loadIcons } from './icons'
 import { setTimeZone } from './datetime'
-import { currentPath, navigate, parseProjectPath, parsePullRequestPath, parseRepositoryItemsPath, projectPath } from './router'
+import { currentPath, navigate, parseProjectPath, parsePullRequestPath, parseRepositoryActionsPath, parseRepositoryItemsPath, projectPath } from './router'
 import { connectRealtime, disconnectRealtime } from './realtime'
+import ActionsView from './views/ActionsView.vue'
 import ApprovalView from './views/ApprovalsView.vue'
 import AuditView from './views/AuditView.vue'
 import DismissedView from './views/DismissedView.vue'
@@ -43,6 +44,7 @@ const links = [
 ]
 
 const itemRoute = computed(() => parseRepositoryItemsPath(currentPath.value))
+const actionsRoute = computed(() => parseRepositoryActionsPath(currentPath.value))
 const pullRequestRoute = computed(() => parsePullRequestPath(currentPath.value))
 const projectRoute = computed(() => parseProjectPath(currentPath.value))
 
@@ -251,6 +253,11 @@ async function signOut(): Promise<void> {
           :key="`${itemRoute.kind}:${itemRoute.id}`"
           :repository-id="itemRoute.id"
           :kind="itemRoute.kind"
+        />
+        <ActionsView
+          v-else-if="actionsRoute"
+          :key="actionsRoute"
+          :repository-id="actionsRoute"
         />
       </main>
     </template>

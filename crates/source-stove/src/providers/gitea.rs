@@ -775,6 +775,89 @@ impl Provider for GiteaProvider {
         self.set_gitea_issue_milestone(source, repository, number, milestone_id, actor)
     }
 
+    fn fetch_action_runs(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        actor: &AuditActor,
+        offset: usize,
+        limit: usize,
+    ) -> Result<super::ActionRunsPage, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let want = offset.saturating_add(limit).clamp(1, 100);
+        let mut url = Self::repo_api_url(&api, repository, &["actions", "runs"])?;
+        url.query_pairs_mut()
+            .append_pair("limit", &want.to_string())
+            .append_pair("page", "1");
+        let Some(response) = self
+            .http
+            .get_optional(&url, &borrowed, actor, "Gitea workflow runs", &[403, 404])?
+        else {
+            return Ok(super::ActionRunsPage {
+                runs: Vec::new(),
+                total: Some(0),
+                has_more: false,
+            });
+        };
+        let value: Value = response.json("Gitea workflow runs")?;
+        let total = value.get("total_count").and_then(Value::as_u64);
+        let all = value
+            .get("workflow_runs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(parse_gitea_action_run)
+            .collect::<Vec<_>>();
+        let start = offset.min(all.len());
+        let end = offset.saturating_add(limit).min(all.len());
+        let has_more = total.map_or(all.len() > end, |total| total > end as u64);
+        Ok(super::ActionRunsPage {
+            runs: all[start..end].to_vec(),
+            total,
+            has_more,
+        })
+    }
+
+    fn fetch_action_jobs(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        run_id: &str,
+        actor: &AuditActor,
+    ) -> Result<Vec<super::ActionJob>, ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let mut url = Self::repo_api_url(&api, repository, &["actions", "runs", run_id, "jobs"])?;
+        url.query_pairs_mut()
+            .append_pair("limit", "100")
+            .append_pair("page", "1");
+        let Some(response) = self
+            .http
+            .get_optional(&url, &borrowed, actor, "Gitea workflow jobs", &[403, 404])?
+        else {
+            return Ok(Vec::new());
+        };
+        let value: Value = response.json("Gitea workflow jobs")?;
+        Ok(value
+            .get("jobs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(parse_gitea_action_job)
+            .collect())
+    }
+
     fn fetch_repository_labels(
         &self,
         source: &Source,
@@ -1211,6 +1294,7 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         .unwrap_or(false);
     let has_issues = item.get("has_issues").and_then(Value::as_bool);
     let has_pull_requests = item.get("has_pull_requests").and_then(Value::as_bool);
+    let has_actions = item.get("has_actions").and_then(Value::as_bool);
     Ok(RemoteRepository {
         external_id: id_string(item, context)?,
         path,
@@ -1222,6 +1306,7 @@ fn parse_gitea_repo(item: &Value, source: &Source) -> Result<RemoteRepository, P
         archived,
         has_issues,
         has_pull_requests,
+        has_actions,
     })
 }
 
@@ -1247,5 +1332,74 @@ impl GiteaProvider {
             .http
             .patch_json_accepted(&url, &borrowed, &payload, actor, "Gitea update milestone", &[])?;
         Ok(())
+    }
+}
+
+fn parse_gitea_action_run(item: &Value) -> super::ActionRun {
+    let id = item.get("id").map_or_else(|| "0".to_owned(), ToString::to_string);
+    let conclusion = string_field(item, "conclusion").filter(|value| !value.is_empty());
+    let status =
+        super::normalize_action_status(&string_field(item, "status").unwrap_or_default(), conclusion.as_deref());
+    let number = item.get("run_number").and_then(Value::as_u64).unwrap_or(0);
+    let workflow_name = string_field(item, "path").unwrap_or_else(|| "Workflow run".to_owned());
+    let title = string_field(item, "display_title")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| workflow_name.clone());
+    let pull_request_number = item
+        .get("pull_requests")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .and_then(|pr| pr.get("number"))
+        .and_then(Value::as_u64);
+    super::ActionRun {
+        id,
+        number,
+        title,
+        workflow_name,
+        status,
+        conclusion,
+        branch: optional_str(item, "head_branch"),
+        commit_sha: optional_str(item, "head_sha"),
+        event: optional_str(item, "event"),
+        web_url: string_field(item, "html_url").unwrap_or_default(),
+        created_at: optional_str(item, "created_at"),
+        updated_at: optional_str(item, "updated_at"),
+        actor: item
+            .get("actor")
+            .and_then(|user| parse_person(user, &["login", "username"], &["full_name", "login", "username"])),
+        pull_request_number,
+    }
+}
+
+fn parse_gitea_action_job(item: &Value) -> super::ActionJob {
+    let name = string_field(item, "name").unwrap_or_else(|| "job".to_owned());
+    let conclusion = string_field(item, "conclusion").filter(|value| !value.is_empty());
+    let status =
+        super::normalize_action_status(&string_field(item, "status").unwrap_or_default(), conclusion.as_deref());
+    let steps = item
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|step| {
+            let conclusion = string_field(step, "conclusion").filter(|value| !value.is_empty());
+            super::ActionStep {
+                name: string_field(step, "name").unwrap_or_default(),
+                status: super::normalize_action_status(
+                    &string_field(step, "status").unwrap_or_default(),
+                    conclusion.as_deref(),
+                ),
+                conclusion,
+            }
+        })
+        .collect();
+    super::ActionJob {
+        id: item.get("id").map_or_else(|| "0".to_owned(), ToString::to_string),
+        stage: name.clone(),
+        name,
+        status,
+        web_url: optional_str(item, "html_url"),
+        steps,
     }
 }

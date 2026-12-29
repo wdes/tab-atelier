@@ -151,6 +151,7 @@ fn data_store_roundtrips_and_views_hide_secrets() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let user = store.user_mut("alice");
     user.sources.push(source);
@@ -429,6 +430,7 @@ fn github_pull_request_detail_includes_comments_and_resolved_threads() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let detail = registry
         .get("github")
@@ -582,6 +584,7 @@ fn gitea_pull_request_detail_includes_comments_and_resolved_threads() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let detail = registry
         .get("gitea")
@@ -700,6 +703,7 @@ fn gitlab_pull_request_detail_includes_comments_and_resolved_threads() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let detail = registry
         .get("gitlab")
@@ -810,6 +814,7 @@ fn apply_event_publishes_scoped_realtime_update_for_matching_instance() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let repo_two = Repository {
         id: "repo-two".to_owned(),
@@ -1299,6 +1304,7 @@ fn update_github_actions_script_produces_diff_output() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let action = crate::workflows::find("update-gh-actions").unwrap();
     let inputs = BTreeMap::new();
@@ -1391,6 +1397,7 @@ fn open_pr_workflow_opens_pull_requests_on_github_gitea_and_gitlab() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let update_workflow = crate::workflows::find("update-gh-actions").unwrap();
     let no_inputs = BTreeMap::new();
@@ -1644,6 +1651,7 @@ fn validate_yaml_action_validates_text_and_repository_files() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let mut inputs = BTreeMap::new();
     inputs.insert(
@@ -1817,6 +1825,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
 
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         user.repositories.push(Repository {
             id: "repo-gitlab".to_owned(),
@@ -1840,6 +1849,7 @@ fn http_api_workflow_runs_execute_single_list_and_composite_targets() {
 
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -2381,6 +2391,7 @@ fn provider_layers_list_issues_and_pull_requests_with_approvals() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let provider = registry.get("github").unwrap();
     let mut issues = provider
@@ -2609,6 +2620,7 @@ fn http_api_repository_issues_pull_requests_and_icons() {
 
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -2711,6 +2723,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
 
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -2903,6 +2916,7 @@ fn listing_cache_ttl_email_invalidation_zero_count_and_50_item_limit() {
 
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -3101,6 +3115,7 @@ fn outbound_http_records_provider_routes_actors_and_errors() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let provider = registry.get("github").unwrap();
     provider
@@ -3266,6 +3281,7 @@ fn gitea_disabled_issues_counts_as_zero() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let counts = registry
         .get("gitea")
@@ -3708,6 +3724,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     assert_eq!(
         provider
@@ -3752,6 +3769,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     assert_eq!(
         provider
@@ -3796,6 +3814,7 @@ fn provider_layers_list_repositories_and_fetch_counts() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     assert_eq!(
         provider
@@ -3837,6 +3856,7 @@ fn poll_all_imap_refreshes_counts_from_new_mail() {
 
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         user.imap_accounts.push(ImapAccount {
             id: "imap-poll".to_owned(),
@@ -3997,6 +4017,7 @@ fn apply_event_refreshes_only_enabled_repositories() {
 
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let disabled = Repository {
         id: "repo-disabled".to_owned(),
@@ -4342,6 +4363,7 @@ fn gitea_pull_request_detail_reads_raw_diff_without_inline_patch() {
         last_event_at: None,
         has_issues: Some(true),
         has_pull_requests: Some(true),
+        has_actions: None,
     };
     let detail = registry
         .get("gitea")
@@ -4453,6 +4475,7 @@ fn providers_fetch_repository_file_bytes_at_ref() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
 
     let github_source = source_for("github", &github.base_url);
@@ -4579,6 +4602,7 @@ fn pull_request_image_endpoint_proxies_bytes_with_safe_headers() {
             last_event_at: None,
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -4766,6 +4790,7 @@ fn pull_request_detail_serves_diffs_and_resets_review_on_hash_change() {
 
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -5507,6 +5532,7 @@ fn http_api_refreshes_token_scopes_and_workflow_preflight_refuses() {
             last_event_at: None,
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -5712,6 +5738,7 @@ fn providers_submit_pull_request_reviews_with_expected_events() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
 
     let github_mock = MockServer::start(|request| {
@@ -5869,6 +5896,7 @@ fn providers_assign_pull_request_to_self() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
 
     let github_mock = MockServer::start(|request| {
@@ -6002,6 +6030,7 @@ fn providers_list_and_update_repository_labels() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let labels = registry
         .get("github")
@@ -6235,6 +6264,7 @@ fn providers_list_and_update_repository_milestones() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let milestones = registry
         .get("github")
@@ -6493,6 +6523,7 @@ fn pull_request_detail_caches_labels_and_refreshes_for_unknown_label() {
             last_event_at: None,
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -6758,6 +6789,7 @@ fn pull_request_list_defers_and_caches_assignees() {
             last_event_at: None,
             has_issues: None,
             has_pull_requests: None,
+            has_actions: None,
         });
         data.save().unwrap();
     }
@@ -6811,6 +6843,7 @@ fn providers_fetch_pull_request_assignees_on_demand() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     let github = MockServer::start(|request| {
         if request.method == "GET" && request.path == "/api/v3/repos/acme/widget/pulls/20" {
@@ -6901,6 +6934,7 @@ fn repository_favorites_toggle_and_sort_first() {
         last_event_at: None,
         has_issues: None,
         has_pull_requests: None,
+        has_actions: None,
     };
     {
         let mut data = state.lock_data();
