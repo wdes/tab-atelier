@@ -783,6 +783,57 @@ impl Provider for GitLabProvider {
         Ok(items.iter().filter_map(parse_gitlab_action_job).collect())
     }
 
+    fn retry_action_run(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        run_id: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let url = Self::project_api_url(&api, repository, &["pipelines", run_id, "retry"])?;
+        self.http.post_json_accepted(
+            &url,
+            &borrowed,
+            &serde_json::json!({}),
+            actor,
+            "GitLab retry failed pipeline jobs",
+            &[],
+        )?;
+        Ok(())
+    }
+
+    fn retry_action_job(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        _run_id: &str,
+        job_id: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let url = Self::project_api_url(&api, repository, &["jobs", job_id, "retry"])?;
+        self.http.post_json_accepted(
+            &url,
+            &borrowed,
+            &serde_json::json!({}),
+            actor,
+            "GitLab retry pipeline job",
+            &[],
+        )?;
+        Ok(())
+    }
+
     fn fetch_repository_labels(
         &self,
         source: &Source,

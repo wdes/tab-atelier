@@ -1725,3 +1725,55 @@ table.table {
     justify-content: flex-start;
   }
 }
+
+@property --action-border-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.action-row.tone-running {
+  border-left-width: 5px;
+  border-left-color: var(--bs-warning);
+}
+
+.action-stage.tone-running {
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--bs-body-bg), var(--bs-body-bg)) padding-box,
+    conic-gradient(
+        from var(--action-border-angle),
+        var(--bs-warning),
+        rgba(255, 193, 7, 0.16),
+        var(--bs-warning) 55%,
+        rgba(255, 193, 7, 0.16)
+      )
+      border-box;
+  animation: action-border-spin 1.2s linear infinite;
+}
+
+@keyframes action-border-spin {
+  to {
+    --action-border-angle: 360deg;
+  }
+}
+
+.action-stage-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 0.15rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  line-height: 1;
+}
+
+.action-stage-retry:disabled {
+  opacity: 0.6;
+}
+
+.action-actions {
+  gap: 0.4rem;
+}

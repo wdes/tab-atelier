@@ -73,6 +73,8 @@ export function createApiFacade(client: BaseApiClient) {
             refresh: post('/api/repositories/{id}/refresh'),
             renderPullRequestFile: post('/api/repositories/{id}/pull-requests/{number}/file-render'),
             restore: post('/api/repositories/{id}/restore'),
+            retryActionJob: post('/api/repositories/{id}/actions/{run_id}/jobs/{job_id}/retry'),
+            retryActionRun: post('/api/repositories/{id}/actions/{run_id}/retry'),
             reviewAction: post('/api/repositories/{id}/pull-requests/{number}/review-action'),
             reviewFile: put('/api/repositories/{id}/pull-requests/{number}/review'),
             setIssueLabels: put('/api/repositories/{id}/issues/{number}/labels'),

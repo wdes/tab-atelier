@@ -1097,6 +1097,57 @@ impl Provider for GitHubProvider {
             .collect())
     }
 
+    fn retry_action_run(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        run_id: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let url = Self::repo_api_url(&api, repository, &["actions", "runs", run_id, "rerun-failed-jobs"])?;
+        self.http.post_json_accepted(
+            &url,
+            &borrowed,
+            &serde_json::json!({"enable_debug_logging": false}),
+            actor,
+            "GitHub rerun failed workflow jobs",
+            &[],
+        )?;
+        Ok(())
+    }
+
+    fn retry_action_job(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        _run_id: &str,
+        job_id: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        let api = Self::api_base(source)?;
+        let headers = Self::headers(source);
+        let borrowed = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        let url = Self::repo_api_url(&api, repository, &["actions", "jobs", job_id, "rerun"])?;
+        self.http.post_json_accepted(
+            &url,
+            &borrowed,
+            &serde_json::json!({}),
+            actor,
+            "GitHub rerun workflow job",
+            &[],
+        )?;
+        Ok(())
+    }
+
     fn fetch_repository_labels(
         &self,
         source: &Source,

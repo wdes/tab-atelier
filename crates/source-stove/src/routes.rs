@@ -1371,6 +1371,62 @@ pub async fn repository_action_runs(
     }
 }
 
+#[post("/api/repositories/<id>/actions/<run_id>/retry")]
+pub async fn repository_action_retry(id: &str, run_id: &str, user: AuthUser, state: Held<'_>) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let run_id = run_id.to_owned();
+    match blocking(move || {
+        service::retry_action_run(
+            &task_state,
+            &username,
+            &repository_id,
+            &run_id,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(())) => reply(200, &serde_json::json!({ "ok": true })),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
+#[post("/api/repositories/<id>/actions/<run_id>/jobs/<job_id>/retry")]
+pub async fn repository_action_job_retry(
+    id: &str,
+    run_id: &str,
+    job_id: &str,
+    user: AuthUser,
+    state: Held<'_>,
+) -> Reply {
+    let state = state_of(state);
+    let task_state = Arc::clone(&state);
+    let username = user.username.clone();
+    let repository_id = id.to_owned();
+    let run_id = run_id.to_owned();
+    let job_id = job_id.to_owned();
+    match blocking(move || {
+        service::retry_action_job(
+            &task_state,
+            &username,
+            &repository_id,
+            &run_id,
+            &job_id,
+            &AuditActor::user(&username),
+        )
+    })
+    .await
+    {
+        Ok(Ok(())) => reply(200, &serde_json::json!({ "ok": true })),
+        Ok(Err((status, message))) => api_error(status, &message),
+        Err(error) => api_error(500, &error),
+    }
+}
+
 #[get("/api/repositories/<id>/actions/<run_id>/jobs")]
 pub async fn repository_action_jobs(id: &str, run_id: &str, user: AuthUser, state: Held<'_>) -> Reply {
     let state = state_of(state);
@@ -1938,6 +1994,8 @@ pub fn all() -> Vec<rocket::Route> {
         repository_milestones,
         repository_action_runs,
         repository_action_jobs,
+        repository_action_retry,
+        repository_action_job_retry,
         repository_pull_request_detail,
         pull_request_file_review,
         pull_request_review_action,

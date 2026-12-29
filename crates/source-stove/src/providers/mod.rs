@@ -679,6 +679,39 @@ pub trait Provider: Send + Sync {
         Err(ProviderError("this provider does not support Actions".to_owned()))
     }
 
+    /// Re-run all failed jobs of one workflow run/pipeline.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn retry_action_run(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        run_id: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        Err(ProviderError("this provider does not support Actions".to_owned()))
+    }
+
+    /// Re-run one failed job of a workflow run/pipeline.
+    ///
+    /// # Errors
+    ///
+    /// Returns a provider/API error.
+    #[allow(unused_variables)]
+    fn retry_action_job(
+        &self,
+        source: &Source,
+        repository: &Repository,
+        run_id: &str,
+        job_id: &str,
+        actor: &AuditActor,
+    ) -> Result<(), ProviderError> {
+        Err(ProviderError("this provider does not support Actions".to_owned()))
+    }
+
     /// Fetch one pull/merge request and its changed files as unified diffs.
     ///
     /// # Errors

@@ -147,6 +147,20 @@ pub fn routes() -> Vec<Route> {
         .query_str("offset", "Zero-based run offset")
         .query_str("limit", "Maximum runs to return (1-100)")
         .ok::<ActionRunsPage>("Workflow runs/pipelines"),
+        Route::post(
+            "/api/repositories/{id}/actions/{run_id}/retry",
+            "Repositories",
+            "Re-run all failed jobs of a workflow run/pipeline",
+        )
+        .operation_id("repositories.retryActionRun")
+        .ok::<serde_json::Value>("Rerun requested"),
+        Route::post(
+            "/api/repositories/{id}/actions/{run_id}/jobs/{job_id}/retry",
+            "Repositories",
+            "Re-run one failed workflow job",
+        )
+        .operation_id("repositories.retryActionJob")
+        .ok::<serde_json::Value>("Rerun requested"),
         Route::get(
             "/api/repositories/{id}/actions/{run_id}/jobs",
             "Repositories",

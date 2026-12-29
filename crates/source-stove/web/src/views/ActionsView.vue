@@ -25,6 +25,9 @@ const jobsError = ref<Record<string, string>>({})
 const loading = ref(true)
 const loadingMore = ref(false)
 const error = ref('')
+const actionError = ref('')
+const retryingRun = ref<string | null>(null)
+const retryingStage = ref<string | null>(null)
 const hasMore = ref(false)
 const nowSec = ref(Math.floor(Date.now() / 1000))
 const lastUpdatedAt = ref(Math.floor(Date.now() / 1000))
@@ -132,6 +135,58 @@ function applyActionsUpdate(update: ActionsUpdate): void {
   for (const run of update.runs) {
     jobsLoading.value = { ...jobsLoading.value, [run.id]: false }
     jobsError.value = { ...jobsError.value, [run.id]: '' }
+  }
+}
+
+function hasFailedAction(run: ActionRun): boolean {
+  return run.status === 'failure' || stagesFor(run).some((stage) => stage.status === 'failure')
+}
+
+async function refreshCurrent(): Promise<void> {
+  const limit = Math.min(100, Math.max(runs.value.length, 10))
+  const page = await api.repositoryActionRuns(props.repositoryId, 0, limit)
+  runs.value = page.runs
+  hasMore.value = page.has_more
+  jobsByRun.value = {}
+  jobsError.value = {}
+  lastUpdatedAt.value = Math.floor(Date.now() / 1000)
+  nowSec.value = lastUpdatedAt.value
+  queueRunJobs(page.runs)
+}
+
+async function retryRun(run: ActionRun): Promise<void> {
+  if (retryingRun.value !== null) {
+    return
+  }
+  retryingRun.value = run.id
+  actionError.value = ''
+  try {
+    await api.retryRepositoryActionRun(props.repositoryId, run.id)
+    await refreshCurrent()
+  } catch (caught) {
+    actionError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    retryingRun.value = null
+  }
+}
+
+async function retryStage(run: ActionRun, stage: StageGroup): Promise<void> {
+  const failed = stage.jobs.filter((job) => job.status === 'failure')
+  if (failed.length === 0 || retryingStage.value !== null) {
+    return
+  }
+  const key = `${run.id}:${stage.name}`
+  retryingStage.value = key
+  actionError.value = ''
+  try {
+    for (const job of failed) {
+      await api.retryRepositoryActionJob(props.repositoryId, run.id, job.id)
+    }
+    await refreshCurrent()
+  } catch (caught) {
+    actionError.value = errorMessage(caught instanceof Error ? caught : String(caught))
+  } finally {
+    retryingStage.value = null
   }
 }
 
@@ -270,6 +325,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <div v-if="actionError" class="alert alert-danger">{{ actionError }}</div>
 
     <div v-if="loading" class="text-center text-muted py-5">Loading workflow runs...</div>
 
@@ -345,12 +401,44 @@ onBeforeUnmount(() => {
                   :class="`tone-${statusTone(job.status)}`"
                   :title="jobTitle(job)"
                 ></span>
+                <button
+                  v-if="stage.status === 'failure'"
+                  type="button"
+                  class="action-stage-retry"
+                  :disabled="retryingStage === `${run.id}:${stage.name}`"
+                  title="Re-run failed action(s)"
+                  aria-label="Re-run failed action(s)"
+                  @click.stop="retryStage(run, stage)"
+                >
+                  <span
+                    v-if="retryingStage === `${run.id}:${stage.name}`"
+                    class="spinner-border spinner-border-sm"
+                    aria-hidden="true"
+                  ></span>
+                  <MdIcon v-else name="refresh" :size="11" />
+                </button>
               </span>
               <span v-if="stagesFor(run).length === 0" class="small text-muted">no stages</span>
             </template>
           </div>
 
           <div class="action-actions">
+            <button
+              v-if="hasFailedAction(run)"
+              type="button"
+              class="btn btn-sm btn-outline-warning"
+              :disabled="retryingRun === run.id"
+              title="Re-run all failed actions"
+              aria-label="Re-run all failed actions"
+              @click="retryRun(run)"
+            >
+              <span
+                v-if="retryingRun === run.id"
+                class="spinner-border spinner-border-sm"
+                aria-hidden="true"
+              ></span>
+              <MdIcon v-else name="refresh" :size="14" />
+            </button>
             <a
               :href="run.web_url"
               target="_blank"

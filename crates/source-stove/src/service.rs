@@ -1838,6 +1838,65 @@ fn watch_action_runs(state: &AppState, username: &str, repository_id: &str) {
     }
 }
 
+fn valid_action_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+/// Re-run failed jobs of one CI workflow run/pipeline.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input or provider failures.
+pub(crate) fn retry_action_run(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    run_id: &str,
+    actor: &AuditActor,
+) -> Result<(), (u16, String)> {
+    if !valid_action_id(run_id) {
+        return Err((400, "invalid action run id".to_owned()));
+    }
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    provider
+        .retry_action_run(&source, &repository, run_id, actor)
+        .map_err(|error| (502, error.to_string()))
+}
+
+/// Re-run one failed job of a CI workflow run/pipeline.
+///
+/// # Errors
+///
+/// Returns `(status, message)` for invalid input or provider failures.
+pub(crate) fn retry_action_job(
+    state: &AppState,
+    username: &str,
+    repository_id: &str,
+    run_id: &str,
+    job_id: &str,
+    actor: &AuditActor,
+) -> Result<(), (u16, String)> {
+    if !valid_action_id(run_id) || !valid_action_id(job_id) {
+        return Err((400, "invalid action run or job id".to_owned()));
+    }
+    let (repository, source, _) = repository_listing_context(state, username, repository_id)?;
+    let provider = state
+        .providers
+        .get(&source.provider)
+        .ok_or_else(|| (500, format!("unknown provider `{}`", source.provider)))?;
+    provider
+        .retry_action_job(&source, &repository, run_id, job_id, actor)
+        .map_err(|error| (502, error.to_string()))
+}
+
 /// List jobs/steps of one CI workflow run/pipeline.
 ///
 /// # Errors

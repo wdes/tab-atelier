@@ -51,6 +51,10 @@ export const api = {
     generated.repositories.actions({ path: { id }, query: { offset: String(offset), limit: String(limit) } }),
   repositoryActionJobs: (id: string, runId: string) =>
     generated.repositories.actionJobs({ path: { id, run_id: runId } }),
+  retryRepositoryActionRun: (id: string, runId: string) =>
+    generated.repositories.retryActionRun({ path: { id, run_id: runId } }),
+  retryRepositoryActionJob: (id: string, runId: string, jobId: string) =>
+    generated.repositories.retryActionJob({ path: { id, run_id: runId, job_id: jobId } }),
   repositoryPullRequest: (id: string, number: number) =>
     generated.repositories.pullRequest({ path: { id, number: String(number) } }),
   pullRequestFileText: (id: string, number: number, path: string, gitRef: string) =>
